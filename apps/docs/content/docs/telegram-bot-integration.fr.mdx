@@ -16,7 +16,7 @@ La prise en charge de Telegram est [maintenue par la communauté](/community-mai
 ## Avant de commencer
 
 - Un propriétaire ou un administrateur de l'espace de travail Multica doit connecter le bot.
-- Le serveur API doit pouvoir joindre `https://api.telegram.org`.
+- Le serveur API doit pouvoir joindre `https://api.telegram.org`. ou un [relais Telegram](#telegram-relay) configuré.
 - Vous avez besoin du jeton de bot délivré par @BotFather. Traitez-le comme un mot de passe.
 
 ## Connecter le bot
@@ -55,7 +55,7 @@ La première fois qu'un membre écrit au bot, celui-ci lui envoie un lien d'asso
 
 Dans un groupe, le bot ne publie jamais publiquement ce lien, qui donne accès à quiconque le détient. Il demande d'abord à l'expéditeur de démarrer une conversation privée.
 
-Seuls les membres actuels de l'espace de travail peuvent utiliser le bot. L'appartenance est revérifiée à chaque message.
+Seuls les membres actuels de l'espace de travail et les [invités](#accès-invités) du propriétaire de l'agent peuvent utiliser le bot. L'appartenance est revérifiée à chaque message.
 
 ## Confier du travail à l'agent dans Telegram [#utiliser-le-bot]
 
@@ -123,9 +123,65 @@ Sans stockage objet, le bot répond aux médias en indiquant qu'ils ne sont pas 
 </Accordion>
 </Accordions>
 
+## Accès invités
+
+L'accès invités permet au propriétaire de l'agent d'autoriser une personne sans compte Multica, par exemple un client ou un partenaire, à échanger avec cet agent via le bot.
+
+<Callout type="warning">
+Les messages d'un invité font travailler l'agent avec ses outils, ses skills et son runtime habituels, exactement comme ceux d'un membre. Accorder un accès invité revient à laisser cette personne utiliser cet agent. N'invitez que des personnes de confiance.
+</Callout>
+
+### Créer une invitation
+
+Seul le propriétaire de l'agent peut inviter des invités ou révoquer leur accès. Les propriétaires et administrateurs de l'espace de travail qui ne sont pas propriétaires de l'agent ne le peuvent pas, pas plus que le membre qui a connecté le bot. Les invités ne peuvent être invités que si tout l'espace de travail peut exécuter l'agent (**Qui peut exécuter cet agent** réglé sur **Espace de travail**). Pour un agent réservé à son propriétaire ou à des personnes précises, Multica refuse de créer une invitation. Le panneau **Accès invités** affiche alors « Les visiteurs suivent les autorisations de cet agent. Partagez l’agent avec tout l’espace de travail pour inviter des visiteurs. » et désactive le champ du nom du visiteur ainsi que **Créer une invitation** ; les invités et invitations existants peuvent toujours être révoqués.
+
+1. Ouvrez **Agents**, sélectionnez l'agent, puis ouvrez **Intégrations**. Le panneau **Accès invités** apparaît sous le bot Telegram connecté.
+2. Saisissez un nom de visiteur (obligatoire, 80 caractères au maximum). Il identifie l'invité dans Multica et est visible par le propriétaire.
+3. Cliquez sur **Créer une invitation**. Le code d'invitation n'est affiché qu'une fois : copiez le lien Telegram ou le code avant de fermer la boîte de dialogue. Il ne pourra plus être affiché.
+4. Transmettez-le à l'invité de façon privée.
+
+Une invitation ne sert qu'une fois et expire au bout de 24 heures. Tant qu'elle n'a pas été utilisée, vous pouvez la révoquer depuis la liste **Invitations**. Elle cesse aussi de fonctionner si l'agent est archivé ou change de propriétaire.
+
+### Association en tant qu'invité
+
+L'association se fait uniquement dans une conversation privée avec le bot. L'invité ouvre le lien Telegram et appuie sur **Start**, ou envoie :
+
+```text
+/pair <invite-code>
+```
+
+Le bot confirme l'association, ou répond que l'invitation est invalide ou expirée. Les messages contenant une commande d'association ou un lien d'invitation ne parviennent jamais à l'agent ni à l'historique de la conversation. Un code d'invitation collé seul, sans commande, n'associe jamais personne : où qu'il apparaisse, en conversation privée ou en groupe, dans le texte d'un message, une légende ou une réponse citée, il est remplacé par `[redacted]` avant d'être enregistré ou montré à l'agent. C'est aussi le cas lorsque le code est accolé à d'autres caractères, comme `invite-<code>`. Seuls `/pair`, le lien Telegram ou `/start <invite-code>` permettent l'association.
+
+Ne publiez jamais un code ou un lien d'invitation dans un groupe. L'association est refusée dans un groupe : le bot ignore le message sans répondre, mais tous les membres du groupe ont peut-être déjà vu le code. Dans ce cas, révoquez l'invitation et créez-en une nouvelle.
+
+Les tentatives d'association sont limitées, codes mal saisis compris : environ cinq par expéditeur toutes les 15 minutes. Lorsque cette limite est atteinte, ou que l'association ne peut pas être vérifiée pour le moment, le bot répond que l'association est temporairement indisponible ; réessayez dans quelques minutes. Jusqu'à la fin de la période, même un code correct n'est pas accepté.
+
+### Ce que les invités peuvent faire
+
+- Échanger avec l'agent dans une conversation privée avec le bot, et dans les groupes dont le bot fait partie. En groupe, les règles sont les mêmes que pour les membres : @mentionnez le bot ou répondez à l'un de ses messages.
+- Utiliser `/new` et `/clear`.
+
+Le contexte des conversations de groupe est partagé avec tous les participants, invités compris : la discussion Multica continue du groupe, les messages récents du groupe et les réponses du bot. Tenez-en compte avant d'ajouter un invité à un groupe, ou d'ajouter le bot à un groupe qui compte des invités.
+
+Les invités ne peuvent pas utiliser `/issue` : la commande est ignorée. Leurs tours s'exécutent sans les connexions MCP personnelles d'aucun membre. Les invités suivent la permission d'exécution de l'agent comme des membres ordinaires : un invité ne peut utiliser l'agent que tant qu'il est partagé avec tout l'espace de travail. Si l'agent est ensuite réservé à son propriétaire ou à des personnes précises, les invités sont bloqués dès leur message suivant, ignoré sans réponse, comme pour un membre sans permission. Leurs accès sont conservés, et partager de nouveau l'agent avec l'espace de travail leur rend l'accès.
+
+L'association d'un compte membre l'emporte toujours sur un accès invité. Un compte Telegram déjà associé à un membre ne peut pas s'associer en tant qu'invité ; une fois associé, il agit en tant que ce membre.
+
+### Visibilité
+
+Une conversation privée entre un invité et le bot n'est visible que par le propriétaire actuel de l'agent, en lecture seule. Les autres membres, y compris les administrateurs de l'espace de travail et le membre qui a connecté le bot, ne peuvent pas l'ouvrir. Une discussion de groupe reste visible par le membre qui a connecté le bot et par le propriétaire de l'agent, même après qu'un invité y a écrit.
+
+### Révoquer l'accès
+
+Dans **Invités**, cliquez sur **Révoquer** à côté d'un invité. Le bot n'accepte plus ses nouveaux messages et ne livre pas les réponses encore en attente pour lui. Multica arrête aussi, dans la mesure du possible, les exécutions de l'agent en file d'attente ou en cours pour cet invité. L'historique et les pièces jointes sont conservés. La révocation est définitive ; pour rétablir l'accès, créez une nouvelle invitation.
+
+Si le propriétaire de l'agent quitte l'espace de travail ou en est retiré, tous les invités de cet agent sont révoqués, toutes ses invitations en cours cessent de fonctionner et les exécutions en file d'attente ou en cours de ces invités sont arrêtées, dans la mesure du possible. L'historique, les pièces jointes et les fiches des invités sont conservés. Un nouveau propriétaire doit inviter les invités de nouveau.
+
+Déconnecter le bot révoque tous les invités et toutes les invitations en cours de cette connexion et arrête les exécutions lancées par ses invités ; une reconnexion ne les rétablit pas. Dans l'application, changer de bot impose de le déconnecter d'abord : les invités doivent donc être invités de nouveau. Si le jeton d'un autre bot est connecté à l'agent sans déconnexion préalable (via l'API), les accès invités et les invitations en cours sont conservés, car les identifiants utilisateur Telegram sont les mêmes pour tous les bots. Le lien Telegram d'une invitation antérieure pointe toujours vers l'ancien bot : l'invité envoie alors `/pair <invite-code>` au nouveau bot.
+
 ## Gérer les connexions
 
-Ouvrez **Paramètres → Messagerie → Telegram** pour voir les bots connectés. Les propriétaires et administrateurs peuvent en déconnecter un. La déconnexion arrête le long polling et les réponses sortantes, mais conserve les conversations Multica et les enregistrements d'audit.
+Ouvrez **Paramètres → Messagerie → Telegram** pour voir les bots connectés. Les propriétaires et administrateurs peuvent en déconnecter un. La déconnexion arrête le long polling et les réponses sortantes et révoque tous les accès invités, mais conserve les conversations Multica et les enregistrements d'audit.
 
 ## Configuration en auto-hébergement
 
@@ -137,7 +193,18 @@ MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 
 Générez-en une avec `openssl rand -base64 32`. Conservez-la durablement : la perdre ou la renouveler rend illisibles les jetons de bot existants et oblige à reconnecter chaque bot.
 
-Les liens d'association utilisent `MULTICA_APP_URL`, ou à défaut `FRONTEND_ORIGIN`. L'adresse obtenue doit être accessible aux membres. Le réseau ou le proxy du serveur doit autoriser l'accès HTTPS à `api.telegram.org` ; Go respecte les variables d'environnement standard `HTTPS_PROXY` et `NO_PROXY`.
+Les liens d'association utilisent `MULTICA_APP_URL`, ou à défaut `FRONTEND_ORIGIN`. L'adresse obtenue doit être accessible aux membres. Pour un accès direct, le réseau ou le proxy du serveur doit autoriser HTTPS vers `api.telegram.org` ; Go respecte les variables standard `HTTPS_PROXY` et `NO_PROXY`. Avec un relais, le serveur doit plutôt pouvoir joindre ce relais via HTTPS.
+
+### Relais Telegram facultatif [#telegram-relay]
+
+Si le serveur ne peut pas joindre Telegram directement, configurez un relais HTTPS de confiance compatible avec le protocole de relais de Multica. Définissez les deux variables ensemble ; laissez-les vides pour un accès direct. Une configuration incomplète ou invalide est refusée, sans bascule silencieuse vers une connexion directe.
+
+```dotenv
+MULTICA_TELEGRAM_RELAY_URL=https://relay.example.com/telegram
+MULTICA_TELEGRAM_RELAY_API_KEY=<relay-authentication-key>
+```
+
+Utilisez une URL HTTPS sans identifiants intégrés, paramètres de requête ni fragment. Les appels Bot API et les téléchargements passent par le relais, qui reçoit le jeton du bot, le contenu des messages et les médias. La clé du relais authentifie Multica auprès du relais ; ce n'est pas le jeton du bot. Faites confiance à son opérateur et gardez les deux identifiants hors des journaux et des dépôts. Les redirections du relais ne sont pas suivies.
 
 ## Dépannage
 

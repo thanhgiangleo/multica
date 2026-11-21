@@ -844,6 +844,12 @@ func main() {
 		Hooks:      hooksForDirection(direction),
 		Conditions: conditionsForDirection(direction),
 	}
+	// zbs: the fork set runs after upstream (before it on down).
+	zbsOptions, err := zbsRunOptions(direction)
+	if err != nil {
+		slog.Error("failed to find zbs migration files", "error", err)
+		os.Exit(1)
+	}
 	startupCtx, stopStartup := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopStartup()
 	retryOptions := startupSettings.RetryOptions()
@@ -860,7 +866,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	migrationErr := runMigrations(startupCtx, pool, options)
+	migrationErr := runAllMigrations(startupCtx, pool, options, zbsOptions)
 	if migrationErr != nil && startupSettings.StartupTimeout > 0 && dbstartup.IsTransientDatabaseError(migrationErr) {
 		slog.Warn("migration interrupted by database unavailability; retrying", "error", migrationErr)
 		migrationRetryOptions := startupSettings.RetryOptions()
@@ -877,7 +883,7 @@ func main() {
 			if err := pool.Ping(attemptCtx); err != nil {
 				return fmt.Errorf("ping database: %w", err)
 			}
-			return runMigrations(attemptCtx, pool, options)
+			return runAllMigrations(attemptCtx, pool, options, zbsOptions)
 		})
 	}
 	if migrationErr != nil {

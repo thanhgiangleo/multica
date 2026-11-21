@@ -38,6 +38,7 @@ import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
 import { createLogger } from "@multica/core/logger";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useLocale, useT } from "../../i18n";
+import { ChannelReadOnlyPill, isChannelSessionUndeletable } from "../../zbs/chat"; // zbs
 
 const apiLogger = createLogger("chat.api");
 
@@ -270,8 +271,9 @@ export function ChatThreadList({
     // and the hover strip with it — so they cannot drift. The archived view
     // is the only place hard-delete lives; the history view offers the
     // reversible archive instead.
-    const rowActions: RowActionItem[] =
-      view === "archived"
+    const rowActions: RowActionItem[] = session.read_only
+      ? []
+      : view === "archived"
         ? [
             {
               key: "unarchive",
@@ -280,13 +282,13 @@ export function ChatThreadList({
               onSelect: () =>
                 setArchived.mutate({ sessionId: session.id, archived: false }),
             },
-            {
+            ...(isChannelSessionUndeletable(session) ? [] : [{
               key: "delete",
               icon: <Trash2 className="size-3.5" />,
               label: t(($) => $.session_history.row_delete_aria),
               danger: true,
               onSelect: () => setConfirmingDeleteId(session.id),
-            },
+            }]),
           ]
         : [
             {
@@ -386,6 +388,9 @@ export function ChatThreadList({
             <span className={cn("min-w-0 flex-1 truncate text-body", unread > 0 ? "font-semibold text-foreground" : "font-medium")}>
               {titleText}
             </span>
+            {session.read_only && (
+              <ChannelReadOnlyPill className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground" />
+            )}
             <span className="ml-auto shrink-0 text-micro text-muted-foreground">{timeText}</span>
           </div>
 
@@ -451,7 +456,7 @@ export function ChatThreadList({
             below, which a pointer without hover can never reach. It takes real
             layout space (rather than overlaying the preview) and gives way to
             the hover strip on a hover-capable pointer. */}
-        {!isConfirmingAction && (
+        {!isConfirmingAction && rowActions.length > 0 && (
           <RowActionsMenu
             label={t(($) => $.list.row_actions_aria)}
             groups={[rowActions]}
@@ -461,7 +466,7 @@ export function ChatThreadList({
         {/* Hover actions — absolutely positioned so showing/hiding them never
             changes the row height (which was making the list jump). Keyboard
             focus reveals them too, so they are reachable without a mouse. */}
-        {!isConfirmingAction && (
+        {!isConfirmingAction && rowActions.length > 0 && (
           <div className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded-md bg-gradient-to-l from-accent from-40% to-transparent pl-10 pr-1 [@media(hover:hover)]:group-hover/row:flex [@media(hover:hover)]:group-focus-within/row:flex">
             {rowActions.map((action) => (
               <RowAction

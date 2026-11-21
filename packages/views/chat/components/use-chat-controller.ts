@@ -223,6 +223,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
   const { data: sessions = [], isSuccess: sessionsLoaded } = useQuery(
     chatSessionsOptions(wsId),
   );
+  const activeSessionReadOnly =
+    sessions.find((session) => session.id === activeSessionId)?.read_only === true;
   const { data: projects = [], isSuccess: projectsLoaded } = useQuery(
     projectListOptions(wsId),
   );
@@ -238,10 +240,10 @@ export function useChatController(opts?: { isActive?: boolean }) {
   const allMessages = [...messagePages].reverse().flatMap((page) => page.messages);
 
   const { data: pendingTask, isLoading: pendingTaskLoading } = useQuery(
-    pendingChatTaskOptions(activeSessionId ?? ""),
+    pendingChatTaskOptions(activeSessionId ?? "", !activeSessionReadOnly),
   );
   const showSkeleton =
-    !!activeSessionId && (messagesLoading || pendingTaskLoading);
+    !!activeSessionId && (messagesLoading || (!activeSessionReadOnly && pendingTaskLoading));
   const messages = hideQueuedChatMessages(allMessages, pendingTask);
   const olderMessageCount = messagePages
     .slice(1)
@@ -263,7 +265,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
   // mark-read below.)
   const appForeground = useAppForeground();
   const { restoreDraftRequest, enqueueLocalRestore, handleRestoreDraftApplied } =
-    useChatDraftRestore(activeSessionId, isActive && appForeground);
+    useChatDraftRestore(activeSessionId, isActive && appForeground && !activeSessionReadOnly);
   const {
     cancelChatTask,
     handleEditQueuedTask,
@@ -413,7 +415,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
   const currentHasUnread =
     sessions.find((s) => s.id === activeSessionId)?.has_unread ?? false;
   useEffect(() => {
-    if (!isActive || !appForeground || !activeSessionId) return;
+    if (!isActive || !appForeground || !activeSessionId || activeSessionReadOnly) return;
     if (!currentHasUnread) return;
     const sessionId = activeSessionId;
     const timer = setTimeout(() => {
@@ -423,7 +425,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     }, 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- markRead ref stable
-  }, [isActive, appForeground, activeSessionId, currentHasUnread]);
+  }, [isActive, appForeground, activeSessionId, currentHasUnread, activeSessionReadOnly]);
 
   const sessionPromiseRef = useRef<Promise<string | null> | null>(null);
   const ensureSession = useCallback(
@@ -499,6 +501,13 @@ export function useChatController(opts?: { isActive?: boolean }) {
     ): Promise<boolean> => {
       if (!activeAgent) {
         apiLogger.warn("sendChatMessage skipped: no active agent");
+        return false;
+      }
+      if (activeSessionReadOnly) {
+        apiLogger.warn("sendChatMessage skipped: session is read-only", {
+          sessionId: activeSessionId,
+          agentId: activeAgent.id,
+        });
         return false;
       }
       // Read-only conversation: the agent is retired and can no longer pick up
@@ -668,6 +677,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     [
       activeSessionId,
       activeAgent,
+      activeSessionReadOnly,
       isAgentArchived,
       isAgentAccessRevoked,
       pendingTask,
@@ -835,6 +845,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     wsId,
     user,
     agents,
+    members,
     availableAgents,
     agentsSettled,
     sessions,
@@ -847,6 +858,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       setSessionProject.isPending || (!!activeSessionId && !currentSession),
     currentSession,
     isSessionArchived,
+    isReadOnly: activeSessionReadOnly,
     isAgentArchived,
     isAgentAccessRevoked,
     isAgentRuntimeBound,

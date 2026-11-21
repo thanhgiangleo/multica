@@ -348,6 +348,8 @@ type ChannelChatContextGeneration struct {
 	LastMessageID          pgtype.Text        `json:"last_message_id"`
 	LastThreadID           pgtype.Text        `json:"last_thread_id"`
 	LastSenderID           pgtype.Text        `json:"last_sender_id"`
+	GuestShadowUserID      pgtype.UUID        `json:"zbs_guest_shadow_user_id"`
+	GuestGrantGeneration   pgtype.Int8        `json:"zbs_guest_grant_generation"`
 }
 
 type ChannelChatSessionBinding struct {
@@ -464,18 +466,20 @@ type ChannelReplyDelivery struct {
 }
 
 type ChannelTaskDelivery struct {
-	TaskID           pgtype.UUID        `json:"task_id"`
-	BindingID        pgtype.UUID        `json:"binding_id"`
-	InstallationID   pgtype.UUID        `json:"installation_id"`
-	ChannelType      string             `json:"channel_type"`
-	ChannelChatID    string             `json:"channel_chat_id"`
-	ChatType         string             `json:"chat_type"`
-	ChannelMessageID pgtype.Text        `json:"channel_message_id"`
-	ChannelThreadID  pgtype.Text        `json:"channel_thread_id"`
-	RouteRevision    int64              `json:"route_revision"`
-	Config           []byte             `json:"config"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	ChannelSenderID  pgtype.Text        `json:"channel_sender_id"`
+	TaskID               pgtype.UUID        `json:"task_id"`
+	BindingID            pgtype.UUID        `json:"binding_id"`
+	InstallationID       pgtype.UUID        `json:"installation_id"`
+	ChannelType          string             `json:"channel_type"`
+	ChannelChatID        string             `json:"channel_chat_id"`
+	ChatType             string             `json:"chat_type"`
+	ChannelMessageID     pgtype.Text        `json:"channel_message_id"`
+	ChannelThreadID      pgtype.Text        `json:"channel_thread_id"`
+	RouteRevision        int64              `json:"route_revision"`
+	Config               []byte             `json:"config"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	ChannelSenderID      pgtype.Text        `json:"channel_sender_id"`
+	GuestShadowUserID    pgtype.UUID        `json:"zbs_guest_shadow_user_id"`
+	GuestGrantGeneration pgtype.Int8        `json:"zbs_guest_grant_generation"`
 }
 
 type ChannelTypingReaction struct {
@@ -536,6 +540,9 @@ type ChatMessage struct {
 	ChannelOutboundChatID         pgtype.Text        `json:"channel_outbound_chat_id"`
 	ChannelOutboundMessageIds     []string           `json:"channel_outbound_message_ids"`
 	ChannelTypingSettled          bool               `json:"channel_typing_settled"`
+	SenderUserID                  pgtype.UUID        `json:"zbs_sender_user_id"`
+	SenderExternalID              pgtype.Text        `json:"zbs_sender_external_id"`
+	SenderDisplayName             pgtype.Text        `json:"zbs_sender_display_name"`
 }
 
 type ChatPinnedAgent struct {
@@ -548,23 +555,26 @@ type ChatPinnedAgent struct {
 }
 
 type ChatSession struct {
-	ID                  pgtype.UUID        `json:"id"`
-	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
-	AgentID             pgtype.UUID        `json:"agent_id"`
-	CreatorID           pgtype.UUID        `json:"creator_id"`
-	Title               string             `json:"title"`
-	SessionID           pgtype.Text        `json:"session_id"`
-	WorkDir             pgtype.Text        `json:"work_dir"`
-	Status              string             `json:"status"`
-	CreatedAt           pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
-	UnreadSince         pgtype.Timestamptz `json:"unread_since"`
-	RuntimeID           pgtype.UUID        `json:"runtime_id"`
-	LastReadAt          pgtype.Timestamptz `json:"last_read_at"`
-	IsAgentIntro        bool               `json:"is_agent_intro"`
-	PinnedAt            pgtype.Timestamptz `json:"pinned_at"`
-	ProjectID           pgtype.UUID        `json:"project_id"`
-	ExplicitlyCreatedAt pgtype.Timestamptz `json:"explicitly_created_at"`
+	ID                    pgtype.UUID        `json:"id"`
+	WorkspaceID           pgtype.UUID        `json:"workspace_id"`
+	AgentID               pgtype.UUID        `json:"agent_id"`
+	CreatorID             pgtype.UUID        `json:"creator_id"`
+	Title                 string             `json:"title"`
+	SessionID             pgtype.Text        `json:"session_id"`
+	WorkDir               pgtype.Text        `json:"work_dir"`
+	Status                string             `json:"status"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+	UnreadSince           pgtype.Timestamptz `json:"unread_since"`
+	RuntimeID             pgtype.UUID        `json:"runtime_id"`
+	LastReadAt            pgtype.Timestamptz `json:"last_read_at"`
+	IsAgentIntro          bool               `json:"is_agent_intro"`
+	PinnedAt              pgtype.Timestamptz `json:"pinned_at"`
+	ProjectID             pgtype.UUID        `json:"project_id"`
+	ExplicitlyCreatedAt   pgtype.Timestamptz `json:"explicitly_created_at"`
+	SourceChannelType     pgtype.Text        `json:"zbs_source_channel_type"`
+	SourceChannelChatType pgtype.Text        `json:"zbs_source_channel_chat_type"`
+	HasGuestHistory       bool               `json:"zbs_has_guest_history"`
 }
 
 type ClientUsageDaily struct {
@@ -1648,6 +1658,42 @@ type TaskUsageHourlyRollupState struct {
 	LastError         pgtype.Text        `json:"last_error"`
 }
 
+type TelegramGuestAttempt struct {
+	ScopeHash   string             `json:"scope_hash"`
+	WindowStart pgtype.Timestamptz `json:"window_start"`
+	Attempts    int32              `json:"attempts"`
+}
+
+type TelegramGuestGrant struct {
+	InstallationID      pgtype.UUID        `json:"installation_id"`
+	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
+	AgentID             pgtype.UUID        `json:"agent_id"`
+	TelegramUserID      string             `json:"telegram_user_id"`
+	ShadowUserID        pgtype.UUID        `json:"shadow_user_id"`
+	Alias               string             `json:"alias"`
+	TelegramDisplayName string             `json:"telegram_display_name"`
+	InviteID            pgtype.UUID        `json:"invite_id"`
+	GrantGeneration     int64              `json:"grant_generation"`
+	GrantedAt           pgtype.Timestamptz `json:"granted_at"`
+	RevokedAt           pgtype.Timestamptz `json:"revoked_at"`
+	RevokedByUserID     pgtype.UUID        `json:"revoked_by_user_id"`
+}
+
+type TelegramGuestInvite struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	InstallationID  pgtype.UUID        `json:"installation_id"`
+	AgentID         pgtype.UUID        `json:"agent_id"`
+	CodeHash        string             `json:"code_hash"`
+	IssuedByUserID  pgtype.UUID        `json:"issued_by_user_id"`
+	Alias           string             `json:"alias"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	ConsumedAt      pgtype.Timestamptz `json:"consumed_at"`
+	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
+	RevokedByUserID pgtype.UUID        `json:"revoked_by_user_id"`
+}
+
 type User struct {
 	ID                      pgtype.UUID        `json:"id"`
 	Name                    string             `json:"name"`
@@ -1664,6 +1710,7 @@ type User struct {
 	ProfileDescription      string             `json:"profile_description"`
 	// User-preferred IANA timezone for report rendering (Viewing tz). NULL means "use the browser-detected tz at render time". Affects dashboards, charts, and any "today" label shown to this user. Does not affect data materialisation — all rollups remain in UTC.
 	Timezone pgtype.Text `json:"timezone"`
+	IsShadow bool        `json:"zbs_is_shadow"`
 }
 
 type UserComposioConnection struct {
@@ -1841,4 +1888,107 @@ type WorkspaceShareLink struct {
 	UseCount    int32              `json:"use_count"`
 	IsActive    bool               `json:"is_active"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type ZaloGuestAttempt struct {
+	ScopeHash   string             `json:"scope_hash"`
+	WindowStart pgtype.Timestamptz `json:"window_start"`
+	Attempts    int32              `json:"attempts"`
+}
+
+type ZaloGuestGrant struct {
+	InstallationID  pgtype.UUID        `json:"installation_id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	AgentID         pgtype.UUID        `json:"agent_id"`
+	ZaloUserID      string             `json:"zalo_user_id"`
+	ShadowUserID    pgtype.UUID        `json:"shadow_user_id"`
+	Alias           string             `json:"alias"`
+	ZaloDisplayName string             `json:"zalo_display_name"`
+	InviteID        pgtype.UUID        `json:"invite_id"`
+	GrantGeneration int64              `json:"grant_generation"`
+	GrantedAt       pgtype.Timestamptz `json:"granted_at"`
+	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
+	RevokedByUserID pgtype.UUID        `json:"revoked_by_user_id"`
+}
+
+type ZaloGuestInvite struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	InstallationID  pgtype.UUID        `json:"installation_id"`
+	AgentID         pgtype.UUID        `json:"agent_id"`
+	CodeHash        string             `json:"code_hash"`
+	IssuedByUserID  pgtype.UUID        `json:"issued_by_user_id"`
+	Alias           string             `json:"alias"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	ConsumedAt      pgtype.Timestamptz `json:"consumed_at"`
+	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
+	RevokedByUserID pgtype.UUID        `json:"revoked_by_user_id"`
+}
+
+type ZaloUpdateInbox struct {
+	ID             int64              `json:"id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	InstallationID pgtype.UUID        `json:"installation_id"`
+	Generation     string             `json:"generation"`
+	MessageID      string             `json:"message_id"`
+	EventID        string             `json:"event_id"`
+	ChatID         string             `json:"chat_id"`
+	Payload        []byte             `json:"payload"`
+	Status         string             `json:"status"`
+	Attempts       int32              `json:"attempts"`
+	NextAttemptAt  pgtype.Timestamptz `json:"next_attempt_at"`
+	OwnerToken     pgtype.UUID        `json:"owner_token"`
+	LeaseUntil     pgtype.Timestamptz `json:"lease_until"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
+}
+
+type ZbsGatewayDailyTelegramDelivery struct {
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	RequestID     pgtype.UUID        `json:"request_id"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	Cutoff        pgtype.Date        `json:"cutoff"`
+	ContentSha256 string             `json:"content_sha256"`
+	Status        string             `json:"status"`
+	MessageID     pgtype.Int8        `json:"message_id"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ZbsGatewayDailyTelegramRule struct {
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	OwnerUserID    pgtype.UUID        `json:"owner_user_id"`
+	AgentID        pgtype.UUID        `json:"agent_id"`
+	InstallationID pgtype.UUID        `json:"installation_id"`
+	TelegramBotID  string             `json:"telegram_bot_id"`
+	TelegramChatID string             `json:"telegram_chat_id"`
+	Enabled        bool               `json:"enabled"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ZbsTelegramIssueAlertDelivery struct {
+	RuleID        pgtype.UUID        `json:"rule_id"`
+	ActivityKey   string             `json:"activity_key"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	OccurredAt    pgtype.Timestamptz `json:"occurred_at"`
+	Status        string             `json:"status"`
+	Attempts      int32              `json:"attempts"`
+	NextAttemptAt pgtype.Timestamptz `json:"next_attempt_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	MessageID     pgtype.Int8        `json:"message_id"`
+	ErrorKind     string             `json:"error_kind"`
+}
+
+type ZbsTelegramIssueAlertRule struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	AgentID         pgtype.UUID        `json:"agent_id"`
+	InstallationID  pgtype.UUID        `json:"installation_id"`
+	RecipientUserID pgtype.UUID        `json:"recipient_user_id"`
+	TelegramBotID   string             `json:"telegram_bot_id"`
+	TelegramChatID  string             `json:"telegram_chat_id"`
+	EnabledAt       pgtype.Timestamptz `json:"enabled_at"`
+	Enabled         bool               `json:"enabled"`
+	TestRequested   bool               `json:"test_requested"`
 }

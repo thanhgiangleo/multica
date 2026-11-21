@@ -67,6 +67,30 @@ func (s staticPATResolver) ResolveToken(_ context.Context, token string) (string
 	return userID, ok
 }
 
+type shadowPATResolver struct {
+	staticPATResolver
+	shadow bool
+	err    error
+}
+
+func (s shadowPATResolver) IsShadowUser(context.Context, string) (bool, error) {
+	return s.shadow, s.err
+}
+
+func (s staticPATResolver) IsShadowUser(context.Context, string) (bool, error) { return false, nil }
+
+func TestAuthenticateTokenRejectsShadowByDatabase(t *testing.T) {
+	id := "9b863492-e4f9-48d8-9e43-a9d77caed94d"
+	resolver := shadowPATResolver{staticPATResolver: staticPATResolver{"mul_shadow": id}, shadow: true}
+	if user, errorMessage := authenticateToken("mul_shadow", resolver, context.Background()); user != "" || !strings.Contains(errorMessage, "invalid token") {
+		t.Fatalf("shadow PAT authenticated: user=%q error=%q", user, errorMessage)
+	}
+	token := makeTestTokenForUser(t, id, "normal@example.com")
+	if user, errorMessage := authenticateToken(token, resolver, context.Background()); user != "" || !strings.Contains(errorMessage, "invalid token") {
+		t.Fatalf("shadow JWT authenticated: user=%q error=%q", user, errorMessage)
+	}
+}
+
 func TestAuthenticateTokenRejectsTemporarilyDisabledJWTUser(t *testing.T) {
 	token := makeTestTokenForUser(t, "514492f7-b30f-4147-bd33-c0e8ce5d6d4f", "")
 
@@ -76,6 +100,15 @@ func TestAuthenticateTokenRejectsTemporarilyDisabledJWTUser(t *testing.T) {
 	}
 	if !strings.Contains(errMsg, "account disabled") {
 		t.Fatalf("expected account disabled error, got %q", errMsg)
+	}
+}
+
+func TestAuthenticateTokenRejectsShadowJWT(t *testing.T) {
+	token := makeTestTokenForUser(t, "4de1cff7-b4c6-4c91-8683-26dc1e8fbc4f", "guest.4de1cff7-b4c6-4c91-8683-26dc1e8fbc4f@channel.invalid")
+
+	uid, errMsg := authenticateToken(token, nil, context.Background())
+	if uid != "" || !strings.Contains(errMsg, "invalid token") {
+		t.Fatalf("shadow JWT authenticated: user=%q error=%q", uid, errMsg)
 	}
 }
 
@@ -655,5 +688,89 @@ func TestReadPump_AcceptsFrameUnderReadLimit(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "pong") {
 		t.Fatalf("got %s, want a pong frame", raw)
+	}
+}
+
+func connectWSToWorkspace(t *testing.T, server *httptest.Server, workspaceID string) *websocket.Conn {
+	t.Helper()
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws?workspace_id=" + workspaceID
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("failed to connect WebSocket: %v", err)
+	}
+	authMsg, _ := json.Marshal(map[string]any{
+		"type":    "auth",
+		"payload": map[string]string{"token": makeTestToken(t)},
+	})
+	if err := conn.WriteMessage(websocket.TextMessage, authMsg); err != nil {
+		t.Fatalf("failed to send auth message: %v", err)
+	}
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, ack, err := conn.ReadMessage(); err != nil || !strings.Contains(string(ack), "auth_ack") {
+		t.Fatalf("auth_ack: %s, %v", ack, err)
+	}
+	conn.SetReadDeadline(time.Time{})
+	return conn
+}
+
+// Chat transcripts are workspace data: a user with sockets open for two
+// workspaces must receive a workspace-scoped send only on the socket bound to
+// that workspace, while SendToUser keeps reaching both (personal events).
+func TestSendToUserInWorkspace_OnlyReachesSocketsBoundToWorkspace(t *testing.T) {
+	hub, server := newTestHub(t)
+	defer server.Close()
+
+	inWS := connectWSToWorkspace(t, server, "ws-a")
+	defer inWS.Close()
+	otherWS := connectWSToWorkspace(t, server, "ws-b")
+	defer otherWS.Close()
+	waitFor(t, "both clients registered", func() bool { return totalClients(hub) == 2 })
+	waitFor(t, "user_workspace rooms", func() bool {
+		hub.mu.RLock()
+		defer hub.mu.RUnlock()
+		return len(hub.rooms[sk(ScopeWorkspaceMember, WorkspaceMemberScopeID("ws-a", testUserID))]) == 1 &&
+			len(hub.rooms[sk(ScopeWorkspaceMember, WorkspaceMemberScopeID("ws-b", testUserID))]) == 1
+	})
+
+	scoped := []byte(`{"type":"chat:message","payload":{"chat_session_id":"c1"}}`)
+	SendToUserInWorkspace(hub, testUserID, "ws-a", scoped)
+	personal := []byte(`{"type":"inbox:new"}`)
+	hub.SendToUser(testUserID, personal)
+
+	inWS.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, got, err := inWS.ReadMessage(); err != nil || string(got) != string(scoped) {
+		t.Fatalf("ws-a first frame = %s, %v; want the scoped chat frame", got, err)
+	}
+	if _, got, err := inWS.ReadMessage(); err != nil || string(got) != string(personal) {
+		t.Fatalf("ws-a second frame = %s, %v; want the personal frame", got, err)
+	}
+	otherWS.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, got, err := otherWS.ReadMessage(); err != nil || string(got) != string(personal) {
+		t.Fatalf("ws-b first frame = %s, %v; want only the personal frame (chat frame must not cross workspaces)", got, err)
+	}
+}
+
+func TestSendToUserInWorkspace_IgnoresEmptyIdentity(t *testing.T) {
+	SendToUserInWorkspace(nil, "u", "ws", []byte("x")) // must not panic
+	SendToUserInWorkspace(NewHub(), "", "ws", []byte("x"))
+	SendToUserInWorkspace(NewHub(), "u", "", []byte("x"))
+}
+
+func TestClientCannotSubscribeToUserWorkspaceScope(t *testing.T) {
+	_, server := newTestHub(t)
+	defer server.Close()
+	conn := connectWSToWorkspace(t, server, "ws-a")
+	defer conn.Close()
+	frame, _ := json.Marshal(map[string]any{
+		"type":    "subscribe",
+		"payload": map[string]string{"scope": ScopeWorkspaceMember, "id": WorkspaceMemberScopeID("ws-a", "victim")},
+	})
+	if err := conn.WriteMessage(websocket.TextMessage, frame); err != nil {
+		t.Fatal(err)
+	}
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, got, err := conn.ReadMessage()
+	if err != nil || !strings.Contains(string(got), "subscribe_error") {
+		t.Fatalf("explicit user_workspace subscribe = %s, %v; want subscribe_error", got, err)
 	}
 }

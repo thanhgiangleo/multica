@@ -46,6 +46,8 @@ type SessionQueries interface {
 	GetChannelChatSessionBinding(ctx context.Context, arg db.GetChannelChatSessionBindingParams) (db.ChannelChatSessionBinding, error)
 	LockWorkspaceForChatSessionCreate(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error)
 	CreateChatSession(ctx context.Context, arg db.CreateChatSessionParams) (db.ChatSession, error)
+	SetChatSessionChannelSource(ctx context.Context, arg db.SetChatSessionChannelSourceParams) (db.ChatSession, error)
+	MarkChatSessionGuestHistory(ctx context.Context, id pgtype.UUID) error
 	CreateChannelChatSessionBinding(ctx context.Context, arg db.CreateChannelChatSessionBindingParams) (db.ChannelChatSessionBinding, error)
 	CreateChannelChatSessionBindingGeneration(ctx context.Context, arg db.CreateChannelChatSessionBindingGenerationParams) (db.ChannelChatSessionBinding, error)
 	LockCurrentChannelChatSessionBinding(ctx context.Context, arg db.LockCurrentChannelChatSessionBindingParams) (db.ChannelChatSessionBinding, error)
@@ -157,8 +159,10 @@ func (a dbSessionQueries) ListUnownedChannelChatContextRevisions(ctx context.Con
 	contexts := make([]PendingContext, 0, len(rows))
 	for _, row := range rows {
 		contexts = append(contexts, PendingContext{
-			Revision:        row.ContextRevision,
-			InitiatorUserID: row.InitiatorUserID,
+			Revision:             row.ContextRevision,
+			InitiatorUserID:      row.InitiatorUserID,
+			GuestShadowUserID:    row.GuestShadowUserID,
+			GuestGrantGeneration: row.GuestGrantGeneration.Int64,
 		})
 	}
 	return contexts, nil
@@ -341,6 +345,9 @@ func (s *ChatSession) createSessionAndBinding(ctx context.Context, in EnsureSess
 	if err != nil {
 		return pgtype.UUID{}, fmt.Errorf("create chat session: %w", err)
 	}
+	if err := s.snapshotChannelSource(ctx, qtx, session.ID, in.ChatType); err != nil {
+		return pgtype.UUID{}, fmt.Errorf("snapshot chat channel source: %w", err)
+	}
 	bindingConfig := in.BindingConfig
 	if len(bindingConfig) == 0 {
 		bindingConfig = []byte("{}")
@@ -400,6 +407,12 @@ type AppendInput struct {
 	ClaimToken          pgtype.UUID
 	MediaPendingSeconds float64
 	ForceFresh          bool
+	SenderExternalID    string
+	SenderDisplayName   string
+	// SenderGuestGeneration is the active grant generation when Sender is a
+	// Telegram guest shadow user; zero for workspace members. It is snapshotted
+	// on the context generation so recovery fences the same grant.
+	SenderGuestGeneration int64
 	// BeforeCommit adds work that must be atomic with this message and its
 	// context-generation change. Native slash commands use it to snapshot and
 	// enqueue the task before the message becomes visible.
@@ -413,7 +426,9 @@ type StartSessionInput struct {
 	// Initiator is the authenticated sender of the /new command. Sender in the
 	// embedded EnsureSessionInput remains the owner of the newly created Chat.
 	Initiator pgtype.UUID
-	Body      string
+	// InitiatorGuestGeneration mirrors AppendInput.SenderGuestGeneration.
+	InitiatorGuestGeneration int64
+	Body                     string
 	// CommandText is the current member-authored instruction before adapter
 	// context enrichment. It is used only for the initial Chat title; Body
 	// remains the canonical persisted/agent-visible content.
@@ -427,6 +442,8 @@ type StartSessionInput struct {
 	MediaPendingSeconds    float64
 	PersistMessage         bool
 	HistoryBoundaryPending bool
+	SenderExternalID       string
+	SenderDisplayName      string
 	BeforeWrite            func(context.Context, pgx.Tx) error
 	// BeforeCommit can add work that must be atomic with the route rotation and
 	// first message. The newly created session is visible through tx, but none of
@@ -503,6 +520,9 @@ func (s *ChatSession) StartSession(ctx context.Context, in StartSessionInput) (S
 	if err != nil {
 		return StartSessionResult{}, fmt.Errorf("create started chat session: %w", err)
 	}
+	if err := s.snapshotChannelSource(ctx, qtx, session.ID, in.ChatType); err != nil {
+		return StartSessionResult{}, fmt.Errorf("snapshot started chat channel source: %w", err)
+	}
 	if _, err := qtx.MarkChatSessionExplicitlyCreated(ctx, session.ID); err != nil {
 		return StartSessionResult{}, fmt.Errorf("mark started chat explicit: %w", err)
 	}
@@ -530,8 +550,13 @@ func (s *ChatSession) StartSession(ctx context.Context, in StartSessionInput) (S
 	result.Append.RouteRevision = binding.RouteRevision
 	result.Append.ContextRevision = 1
 	if in.PersistMessage {
+		if err := markGuestHistory(ctx, qtx, session.ID, in.InitiatorGuestGeneration); err != nil {
+			return StartSessionResult{}, fmt.Errorf("mark started chat guest history: %w", err)
+		}
 		if _, err := qtx.SetChannelChatContextInitiator(ctx, db.SetChannelChatContextInitiatorParams{
 			ChatSessionID: session.ID, Revision: 1, InitiatorUserID: in.Initiator,
+			GuestShadowUserID:    guestSnapshotUser(in.Initiator, in.InitiatorGuestGeneration),
+			GuestGrantGeneration: guestSnapshotGeneration(in.InitiatorGuestGeneration),
 		}); err != nil {
 			return StartSessionResult{}, fmt.Errorf("snapshot started chat initiator: %w", err)
 		}
@@ -540,6 +565,9 @@ func (s *ChatSession) StartSession(ctx context.Context, in StartSessionInput) (S
 			ChannelMediaPendingSecs: pgtype.Float8{Float64: in.MediaPendingSeconds, Valid: in.MediaPendingSeconds > 0},
 			ChannelIngested:         pgtype.Bool{Bool: true, Valid: true},
 			ChannelContextRevision:  pgtype.Int8{Int64: 1, Valid: true},
+			SenderUserID:            in.Initiator,
+			SenderExternalID:        textOrNull(in.SenderExternalID),
+			SenderDisplayName:       textOrNull(in.SenderDisplayName),
 		})
 		if err != nil {
 			return StartSessionResult{}, fmt.Errorf("create first chat message: %w", err)
@@ -548,7 +576,7 @@ func (s *ChatSession) StartSession(ctx context.Context, in StartSessionInput) (S
 			return StartSessionResult{}, fmt.Errorf("touch started chat: %w", err)
 		}
 		result.Append.MessageID = msg.ID
-		result.Append.PendingContexts = []PendingContext{{Revision: 1, InitiatorUserID: in.Initiator}}
+		result.Append.PendingContexts = []PendingContext{{Revision: 1, InitiatorUserID: in.Initiator, GuestShadowUserID: guestSnapshotUser(in.Initiator, in.InitiatorGuestGeneration), GuestGrantGeneration: in.InitiatorGuestGeneration}}
 	}
 	if in.MessageID != "" {
 		if err := qtx.UpdateChannelChatSessionBindingReplyTarget(ctx, db.UpdateChannelChatSessionBindingReplyTargetParams{
@@ -629,6 +657,7 @@ type BindMediaInput struct {
 	IssueCommandText     string
 	Body                 string
 	MediaRefs            []channel.MediaRef
+	UploaderType         string
 }
 
 // channelCommandMessageKind marks a durable control-plane turn handled
@@ -724,6 +753,8 @@ func (s *ChatSession) AppendUserMessage(ctx context.Context, in AppendInput) (Ap
 	if contextRevision > 0 && cmd == nil {
 		if _, err := qtx.SetChannelChatContextInitiator(ctx, db.SetChannelChatContextInitiatorParams{
 			ChatSessionID: in.SessionID, Revision: contextRevision, InitiatorUserID: in.Sender,
+			GuestShadowUserID:    guestSnapshotUser(in.Sender, in.SenderGuestGeneration),
+			GuestGrantGeneration: guestSnapshotGeneration(in.SenderGuestGeneration),
 		}); err != nil {
 			return AppendResult{}, fmt.Errorf("snapshot channel context initiator: %w", err)
 		}
@@ -746,6 +777,9 @@ func (s *ChatSession) AppendUserMessage(ctx context.Context, in AppendInput) (Ap
 	// channel_ingested is the immutable provenance the cancel path gates on:
 	// it must be stamped in the same transaction as the message so no later
 	// binding deletion (archive, installation rebind) can strip it.
+	if err := markGuestHistory(ctx, qtx, in.SessionID, in.SenderGuestGeneration); err != nil {
+		return AppendResult{}, fmt.Errorf("mark chat guest history: %w", err)
+	}
 	msg, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
 		ID:                      dbid.NewV7(),
 		ChatSessionID:           in.SessionID,
@@ -755,6 +789,9 @@ func (s *ChatSession) AppendUserMessage(ctx context.Context, in AppendInput) (Ap
 		ChannelMediaPendingSecs: pgtype.Float8{Float64: in.MediaPendingSeconds, Valid: in.MediaPendingSeconds > 0},
 		ChannelIngested:         pgtype.Bool{Bool: true, Valid: true},
 		ChannelContextRevision:  pgtype.Int8{Int64: contextRevision, Valid: contextRevision > 0},
+		SenderUserID:            in.Sender,
+		SenderExternalID:        textOrNull(in.SenderExternalID),
+		SenderDisplayName:       textOrNull(in.SenderDisplayName),
 	})
 	if err != nil {
 		return AppendResult{}, fmt.Errorf("create chat message: %w", err)
@@ -1017,7 +1054,7 @@ func (s *ChatSession) bindMediaRefs(ctx context.Context, qtx SessionQueries, in 
 			WorkspaceID:   in.WorkspaceID,
 			IssueID:       in.IssueID,
 			ChatSessionID: chatSessionID,
-			UploaderType:  "member",
+			UploaderType:  attachmentUploaderType(in.UploaderType),
 			UploaderID:    in.Sender,
 			Filename:      filename,
 			Url:           ref.StorageURL,
@@ -1110,7 +1147,7 @@ func (s *ChatSession) bindMediaRefs(ctx context.Context, qtx SessionQueries, in 
 		ChatMessageID: in.MessageID,
 		ChatSessionID: in.SessionID,
 		WorkspaceID:   in.WorkspaceID,
-		UploaderType:  "member",
+		UploaderType:  attachmentUploaderType(in.UploaderType),
 		UploaderID:    in.Sender,
 		AttachmentIds: ids,
 	})

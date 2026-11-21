@@ -36,6 +36,7 @@ import { slackKeys } from "../slack/queries";
 import { dingtalkKeys } from "../dingtalk/queries";
 import { wecomKeys } from "../wecom/queries";
 import { telegramKeys } from "../telegram/queries";
+import { zbsRealtimeHandlers } from "../zbs/realtime";
 import {
   onIssueCreated,
   onIssueUpdated,
@@ -378,28 +379,28 @@ export function applyChatSessionUpdatedToCache(
   qc: QueryClient,
   wsId: string,
   payload: ChatSessionUpdatedPayload,
-): void {
+): boolean {
+  let found = false;
   qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) => {
     if (!old) return old;
-    const next = old.map((s) =>
-      s.id === payload.chat_session_id
-        ? {
-            ...s,
-            title: payload.title ?? s.title,
-            ...("project_id" in payload ? { project_id: payload.project_id } : {}),
-            pinned: payload.pinned ?? s.pinned,
-            status: payload.status ?? s.status,
-            updated_at: payload.updated_at ?? s.updated_at,
-            ...(payload.status === "archived"
-              ? { unread_count: 0, has_unread: false }
-              : {}),
-          }
-        : s,
-    );
+    const next = old.map((s) => {
+      if (s.id !== payload.chat_session_id) return s;
+      found = true;
+      return {
+        ...s,
+        title: payload.title ?? s.title,
+        ...("project_id" in payload ? { project_id: payload.project_id } : {}),
+        pinned: payload.pinned ?? s.pinned,
+        status: payload.status ?? s.status,
+        updated_at: payload.updated_at ?? s.updated_at,
+        ...(payload.status === "archived" ? { unread_count: 0, has_unread: false } : {}),
+      };
+    });
     return payload.pinned === undefined && payload.status === undefined
       ? next
       : sortChatSessions(next);
   });
+  return found;
 }
 
 function removeChatMessageFromPageCache(
@@ -802,6 +803,7 @@ export function useRealtimeSync(
     if (!ws) return;
 
     const refreshMap: Record<string, () => void> = {
+      ...zbsRealtimeHandlers(qc, getCurrentWsId), // zbs
       inbox: () => {
         const wsId = getCurrentWsId();
         if (wsId) void onInboxInvalidate(qc, wsId);
@@ -1834,7 +1836,11 @@ export function useRealtimeSync(
       chatWsLogger.info("chat:session_updated (global)", payload);
       const id = getCurrentWsId();
       if (!id) return;
-      applyChatSessionUpdatedToCache(qc, id, payload);
+      const patched = applyChatSessionUpdatedToCache(qc, id, payload);
+      // The first inbound turn of an implicit channel Chat can initialize its
+      // title before the owner has the new session row. Fetch the authorized
+      // list when a targeted update cannot patch an existing row.
+      if (!patched) invalidateSessionLists();
     });
 
     // chat:session_deleted fires after a hard delete. The originating tab has

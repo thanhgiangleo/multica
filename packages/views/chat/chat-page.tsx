@@ -33,6 +33,7 @@ import { useChatController } from "./components/use-chat-controller";
 import { OfflineBanner } from "./components/offline-banner";
 import { NoAgentBanner } from "./components/no-agent-banner";
 import { ArchivedAgentBanner } from "./components/archived-agent-banner";
+import { ChannelReadOnlyBanner } from "../zbs/chat"; // zbs
 import { AgentAccessRevokedBanner } from "./components/agent-access-revoked-banner";
 import { RuntimeRequiredBanner } from "./components/runtime-required-banner";
 import { useRegisterCommandBarContext } from "../search/register-context";
@@ -71,6 +72,10 @@ export function ChatPage() {
   const c = useChatController({
     isActive: isCurrentChatRoute && getCurrentSlug() === workspaceSlug,
   });
+  const senderNames = useMemo(
+    () => Object.fromEntries(c.members.map((member) => [member.user_id, member.name])),
+    [c.members],
+  );
   const { data: quickActionsPending = null } = useQuery(
     chatQuickActionsPendingOptions(c.activeSessionId ?? ""),
   );
@@ -325,14 +330,16 @@ export function ChatPage() {
         <ChatMessageList
           key={c.activeSessionId}
           messages={c.messages}
+          senderNames={senderNames}
           pendingTask={c.pendingTask}
           availability={c.availability}
           firstItemIndex={c.firstItemIndex}
           hasOlderMessages={c.hasOlderMessages}
           isFetchingOlderMessages={c.isFetchingOlderMessages}
           onLoadOlderMessages={() => void c.fetchOlderMessages()}
-          onQuickAction={(action) => c.handleSend(action.prompt)}
+          onQuickAction={c.isReadOnly ? undefined : (action) => c.handleSend(action.prompt)}
           quickActionsDisabled={
+            c.isReadOnly ||
             !!c.pendingTaskId ||
             c.isSessionArchived ||
             c.isAgentArchived ||
@@ -341,7 +348,7 @@ export function ChatPage() {
             c.noAgent
           }
           onRegenerateQuickActions={(message) =>
-            c.activeSessionId
+            c.activeSessionId && !c.isReadOnly
               ? regenerateQuickActions.mutateAsync({
                   sessionId: c.activeSessionId,
                   messageId: message.id,
@@ -359,7 +366,9 @@ export function ChatPage() {
         />
       )}
 
-      {c.isAgentAccessRevoked ? (
+      {c.isReadOnly ? (
+        <ChannelReadOnlyBanner session={c.sessions.find((session) => session.id === c.activeSessionId)} />
+      ) : c.isAgentAccessRevoked ? (
         <AgentAccessRevokedBanner agentName={c.activeAgent?.name} />
       ) : c.noAgent ? (
         <NoAgentBanner />
@@ -374,7 +383,7 @@ export function ChatPage() {
         <OfflineBanner agentName={c.activeAgent?.name} availability={c.availability} />
       )}
 
-      <ChatQueue
+      {!c.isReadOnly && <ChatQueue
         tasks={queuedTasks}
         headStatus={c.pendingTask?.status}
         onSendNow={c.handleSendQueuedTaskNow}
@@ -382,9 +391,9 @@ export function ChatPage() {
         onEdit={c.handleEditQueuedTask}
         onRemove={c.handleRemoveQueuedTask}
         onClear={c.handleClearQueuedTasks}
-      />
+      />}
 
-      <ChatInput
+      {!c.isReadOnly && <ChatInput
         onSend={c.handleSend}
         restoreDraftRequest={c.restoreDraftRequest}
         conversationStarterRequest={c.conversationStarterRequest}
@@ -411,7 +420,7 @@ export function ChatPage() {
         onProjectChange={changeProjectContext}
         isProjectUpdating={c.isProjectUpdating}
         focusRequest={c.focusInputRequest}
-      />
+      />}
     </div>
   );
 

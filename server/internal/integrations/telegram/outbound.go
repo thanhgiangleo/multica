@@ -155,14 +155,17 @@ type terminalReply struct {
 	fallbackFreshSend bool
 	plainTextFallback bool
 	plainTextEdit     bool
-	kind            terminalKind
-	settleReason    string
-	turn            replyTurn
-	turnResolved    bool
-	lease           *deliveryLease
-	acquireAttempts int
-	editAttempts    int
-	cleanupOnce     sync.Once
+	kind              terminalKind
+	settleReason      string
+	turn              replyTurn
+	turnResolved      bool
+	lease             *deliveryLease
+	acquireAttempts   int
+	editAttempts      int
+	// guestCheckAttempts counts consecutive guest-grant lookups that failed
+	// with an error (not a definite inactive grant) for this reply.
+	guestCheckAttempts int
+	cleanupOnce        sync.Once
 }
 
 // terminalKind is what a queued item delivers. All three take the turn's lease
@@ -465,6 +468,9 @@ func (o *Outbound) pushPartial(ctx context.Context, target *replyTarget, st *str
 		if !o.renewDelivery(ctx, lease) {
 			return
 		}
+		if !o.guestDeliveryActive(ctx, target) {
+			return
+		}
 		ctx, cancel := o.callContext(ctx)
 		defer cancel()
 		err := api.EditMessageText(ctx, editMessageTextParams{
@@ -481,6 +487,9 @@ func (o *Outbound) pushPartial(ctx context.Context, target *replyTarget, st *str
 		return
 	}
 
+	if !o.guestDeliveryActive(ctx, target) {
+		return
+	}
 	// Exactly one placeholder per turn, published before the call goes out so
 	// that any other process reads "a send is outstanding" rather than
 	// "nothing has been sent".
@@ -785,6 +794,9 @@ func (o *Outbound) sendNextTerminalRequest(ctx context.Context, reply *terminalR
 	if !o.renewDelivery(ctx, reply.lease) {
 		return terminalRequestResult{done: true}
 	}
+	if result, ok := o.guestTerminalGate(ctx, reply); !ok {
+		return result
+	}
 	ctx, cancel := o.callContext(ctx)
 	defer cancel()
 	api := newBotAPI(o.apiBase, reply.target.botToken, o.client)
@@ -800,6 +812,7 @@ func (o *Outbound) sendNextTerminalRequest(ctx context.Context, reply *terminalR
 func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalReply) terminalRequestResult {
 	if reply.target == nil {
 		target, err := o.resolveTarget(ctx, reply.event, false)
+		err = o.deferUnknownGuestGrant(ctx, target, err)
 		if err != nil {
 			return terminalRequestResult{done: true, err: err}
 		}
@@ -1118,6 +1131,9 @@ func (o *Outbound) deliverFailureNotice(ctx context.Context, reply *terminalRepl
 	}
 	if !o.renewDelivery(ctx, lease) {
 		return terminalRequestResult{done: true}
+	}
+	if result, ok := o.guestTerminalGate(ctx, reply); !ok {
+		return result
 	}
 	ctx, cancel := o.callContext(ctx)
 	defer cancel()
@@ -1493,10 +1509,12 @@ type replyTarget struct {
 	botToken  string
 
 	// Identity of the reply this target belongs to, for the ownership row.
-	taskID         pgtype.UUID
-	bindingID      pgtype.UUID
-	installationID pgtype.UUID
-	channelChatID  string
+	taskID               pgtype.UUID
+	bindingID            pgtype.UUID
+	installationID       pgtype.UUID
+	channelChatID        string
+	guestShadowUserID    pgtype.UUID
+	guestGrantGeneration int64
 }
 
 // resolveTarget maps an event's immutable task delivery snapshot to Telegram
@@ -1518,6 +1536,10 @@ func (o *Outbound) resolveTarget(ctx context.Context, e events.Event, _ bool) (*
 	if delivery.ChannelType != string(TypeTelegram) {
 		return nil, nil
 	}
+	deliverable, guestErr := o.guestDeliveryFence(ctx, delivery)
+	if !deliverable {
+		return nil, nil
+	}
 	binding := telegramBindingFromTaskDelivery(delivery)
 	inst, err := o.q.GetChannelInstallation(ctx, db.GetChannelInstallationParams{
 		ID:          binding.InstallationID,
@@ -1535,17 +1557,19 @@ func (o *Outbound) resolveTarget(ctx context.Context, e events.Event, _ bool) (*
 	}
 	chatID, threadID, replyTo := outboundTarget(binding)
 	return &replyTarget{
-		streamKey:      util.UUIDToString(taskID),
-		botKey:         util.UUIDToString(inst.ID),
-		chatID:         chatID,
-		threadID:       threadID,
-		replyTo:        replyTo,
-		botToken:       creds.BotToken,
-		taskID:         taskID,
-		bindingID:      delivery.BindingID,
-		installationID: inst.ID,
-		channelChatID:  delivery.ChannelChatID,
-	}, nil
+		streamKey:            util.UUIDToString(taskID),
+		botKey:               util.UUIDToString(inst.ID),
+		chatID:               chatID,
+		threadID:             threadID,
+		replyTo:              replyTo,
+		botToken:             creds.BotToken,
+		taskID:               taskID,
+		bindingID:            delivery.BindingID,
+		installationID:       inst.ID,
+		channelChatID:        delivery.ChannelChatID,
+		guestShadowUserID:    delivery.GuestShadowUserID,
+		guestGrantGeneration: delivery.GuestGrantGeneration.Int64,
+	}, guestErr
 }
 
 func telegramBindingFromTaskDelivery(delivery db.ChannelTaskDelivery) db.ChannelChatSessionBinding {

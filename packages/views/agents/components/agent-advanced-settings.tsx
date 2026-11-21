@@ -40,6 +40,7 @@ import { QoderAgentTab } from "./tabs/qoder-agent-tab";
 import { RuntimeConfigTab } from "./tabs/runtime-config-tab";
 import { AgentDetailInspector } from "./agent-detail-inspector";
 import { AgentAccessSettings } from "./agent-access-settings";
+import { useZbsIntegrationsConfigured } from "../../zbs/channels"; // zbs
 import { useT } from "../../i18n";
 
 export type AdvancedSection =
@@ -151,12 +152,15 @@ export function AgentAdvancedSettings({
     enabled: !!wsId,
   });
 
+  const zbsConfigured = useZbsIntegrationsConfigured(wsId);
+
   const integrationsConfigured =
     larkListing?.configured === true ||
     slackListing?.configured === true ||
     dingtalkListing?.configured === true ||
     wecomListing?.configured === true ||
-    telegramListing?.configured === true;
+    telegramListing?.configured === true ||
+    zbsConfigured;
 
   // The Qoder bridge fails every task carrying skills, MCP, connected apps,
   // env, args or a model override, and runs issues only (no chat). Those

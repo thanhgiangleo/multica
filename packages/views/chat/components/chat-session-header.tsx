@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { ChannelSourceBadge, isChannelSessionUndeletable } from "../../zbs/chat"; // zbs
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -68,6 +69,7 @@ export function ChatSessionHeader({
   const setActiveSession = useChatStore((s) => s.setActiveSession);
 
   const isArchived = session.status === "archived";
+  const isReadOnly = session.read_only === true;
 
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -189,6 +191,8 @@ export function ChatSessionHeader({
       }}
       className="min-w-0 max-w-96 flex-1 rounded-sm bg-background px-1 py-0.5 text-body font-medium outline-none ring-1 ring-border focus-visible:ring-brand"
     />
+  ) : isReadOnly ? (
+    <span className="min-w-0 truncate text-body font-medium text-foreground">{title}</span>
   ) : (
     <TooltipHint label={t(($) => $.header.rename)}>
       <button
@@ -227,7 +231,12 @@ export function ChatSessionHeader({
               ]
             : []
         }
-        leaf={leaf}
+        leaf={
+          <>
+            {leaf}
+            <ChannelSourceBadge session={session} />
+          </>
+        }
         actions={
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -242,10 +251,12 @@ export function ChatSessionHeader({
               <MoreHorizontal className="h-4 w-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto">
-              <DropdownMenuItem onClick={startRename}>
-                <Pencil className="h-4 w-4" />
-                {t(($) => $.header.rename)}
-              </DropdownMenuItem>
+              {!isReadOnly && (
+                <DropdownMenuItem onClick={startRename}>
+                  <Pencil className="h-4 w-4" />
+                  {t(($) => $.header.rename)}
+                </DropdownMenuItem>
+              )}
               {agent && (
                 <DropdownMenuItem
                   onClick={() => push(`${wsPaths.agentDetail(agent.id)}?view=general`)}
@@ -254,25 +265,26 @@ export function ChatSessionHeader({
                   {t(($) => $.header.agent_settings)}
                 </DropdownMenuItem>
               )}
-              <DropdownMenuSeparator />
-              {isArchived ? (
+              {!isReadOnly && <DropdownMenuSeparator />}
+              {!isReadOnly && (isArchived ? (
                 <>
                   <DropdownMenuItem onClick={doUnarchive}>
                     <ArchiveRestore className="h-4 w-4" />
                     {t(($) => $.header.unarchive)}
                   </DropdownMenuItem>
-                  {/* Hard delete is offered only once a chat is archived. */}
-                  <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
-                    <Trash2 className="h-4 w-4" />
-                    {t(($) => $.header.delete)}
-                  </DropdownMenuItem>
+                  {!isChannelSessionUndeletable(session) && (
+                    <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
+                      <Trash2 className="h-4 w-4" />
+                      {t(($) => $.header.delete)}
+                    </DropdownMenuItem>
+                  )}
                 </>
               ) : (
                 <DropdownMenuItem onClick={doArchive}>
                   <Archive className="h-4 w-4" />
                   {t(($) => $.header.archive)}
                 </DropdownMenuItem>
-              )}
+              ))}
             </DropdownMenuContent>
           </DropdownMenu>
         }

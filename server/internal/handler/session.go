@@ -79,6 +79,10 @@ func (h *Handler) RefreshSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.requireNonShadowUser(w, r, userID) {
+		return
+	}
+
 	checkAgain := int(auth.SessionRenewCheckInterval().Seconds())
 	expiresAt := auth.SessionExpiry(claims)
 

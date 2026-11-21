@@ -879,6 +879,92 @@ func TestDeliverAttachmentsShedsWhenEverySlotIsBusy(t *testing.T) {
 	}
 }
 
+// guestAttachmentQueries tracks the generation check across asynchronous file
+// handoff and each provider call. A stale grant must fail closed.
+type guestAttachmentQueries struct {
+	attachmentOnlyQueries
+	active bool
+	checks int
+}
+
+func (q *guestAttachmentQueries) CheckTelegramGuestGrant(_ context.Context, p db.CheckTelegramGuestGrantParams) (bool, error) {
+	q.checks++
+	if p.InstallationID != telegramTestUUID(1) || p.ShadowUserID != telegramTestUUID(9) || p.GrantGeneration != 3 {
+		return false, errors.New("wrong guest fence")
+	}
+	return q.active, nil
+}
+
+func guestAttachmentTarget(target replyTarget) replyTarget {
+	target.installationID = telegramTestUUID(1)
+	target.guestShadowUserID = telegramTestUUID(9)
+	target.guestGrantGeneration = 3
+	return target
+}
+
+func TestGuestAttachmentHandoffChecksGrantAfterSpawn(t *testing.T) {
+	bot := &fakeBotUploads{}
+	q := &guestAttachmentQueries{active: true, attachmentOnlyQueries: attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/shot.png", "shot.png", "image/png", 3),
+	}}}
+	o, target := newAttachmentOutbound(t, bot, q, map[string][]byte{"k/shot.png": []byte("png")})
+	target = guestAttachmentTarget(target)
+	var deferred func()
+	o.spawn = func(f func()) { deferred = f }
+	o.deliverAttachments(context.Background(), attachmentReply(target))
+	if deferred == nil {
+		t.Fatal("attachment handoff not spawned")
+	}
+	q.active = false
+	deferred()
+	if len(bot.sends) != 0 || len(bot.messages) != 0 || q.checks < 3 {
+		t.Fatalf("revoked guest: sends=%d notices=%d checks=%d", len(bot.sends), len(bot.messages), q.checks)
+	}
+}
+
+func TestGuestAttachmentRevocationStopsRemainingFilesAndNotice(t *testing.T) {
+	q := &guestAttachmentQueries{active: true, attachmentOnlyQueries: attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/first.png", "first.png", "image/png", 3),
+		attachmentRow(2, "https://cdn.example/k/next.pdf", "next.pdf", "application/pdf", 3),
+	}}}
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		q.active = false
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":4,"chat":{"id":42,"type":"private"}}}`))
+	}))
+	defer srv.Close()
+	o := NewOutbound(q, nil, srv.URL, srv.Client(), testLogger())
+	o.EnableFileDelivery(newFakeObjectStore(map[string][]byte{"k/first.png": []byte("png"), "k/next.pdf": []byte("pdf")}))
+	o.spawn = func(f func()) { f() }
+	o.deliverAttachments(context.Background(), attachmentReply(guestAttachmentTarget(replyTarget{chatID: 42, botToken: "123:secret"})))
+	if calls != 1 {
+		t.Fatalf("revoked after first file: provider calls=%d", calls)
+	}
+}
+
+func TestGuestAttachmentRevocationStopsPhotoFallbackAndNotice(t *testing.T) {
+	q := &guestAttachmentQueries{active: true, attachmentOnlyQueries: attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/shot.png", "shot.png", "image/png", 3),
+	}}}
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		q.active = false
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: IMAGE_PROCESS_FAILED"}`))
+	}))
+	defer srv.Close()
+	o := NewOutbound(q, nil, srv.URL, srv.Client(), testLogger())
+	o.EnableFileDelivery(newFakeObjectStore(map[string][]byte{"k/shot.png": []byte("png")}))
+	o.spawn = func(f func()) { f() }
+	o.deliverAttachments(context.Background(), attachmentReply(guestAttachmentTarget(replyTarget{chatID: 42, botToken: "123:secret"})))
+	if calls != 1 {
+		t.Fatalf("revoked after rejected photo: provider calls=%d", calls)
+	}
+}
+
 func TestOutboundMediaHelpers(t *testing.T) {
 	for _, tc := range []struct {
 		contentType string
@@ -1072,5 +1158,87 @@ func TestReview8545PostgresSupersededAttemptDoesNotSendFiles(t *testing.T) {
 	}
 	if bot.messages[1] != "retry complete answer" {
 		t.Fatalf("retry's answer not delivered: %q methods=%v", bot.messages[1], bot.methods)
+	}
+}
+
+type fakeGuestActivity struct {
+	active bool
+	err    error
+}
+
+func (f fakeGuestActivity) Active(context.Context, pgtype.UUID, pgtype.UUID, int64) (bool, error) {
+	return f.active, f.err
+}
+
+func TestMediaUnavailableNoticeFencesGuestGrant(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1}}`))
+	}))
+	defer srv.Close()
+	r := &mediaResolver{logger: testLogger(), guest: fakeGuestActivity{active: false}}
+	msg := channel.InboundMessage{MessageID: "1", Source: channel.Source{ChatID: "123"}}
+	identity := engine.ResolvedIdentity{Kind: engine.SenderGuest, UserID: pgtype.UUID{Valid: true}, GrantGeneration: 1}
+	api := newBotAPI(srv.URL, "test-token", srv.Client())
+	r.notifyUnavailable(context.Background(), api, engine.ResolvedInstallation{ID: pgtype.UUID{Valid: true}}, identity, msg)
+	if calls != 0 {
+		t.Fatalf("revoked guest received %d media notices", calls)
+	}
+	r.guest = fakeGuestActivity{active: true}
+	r.notifyUnavailable(context.Background(), api, engine.ResolvedInstallation{ID: pgtype.UUID{Valid: true}}, identity, msg)
+	if calls != 1 {
+		t.Fatalf("active guest notices = %d", calls)
+	}
+	r.guest = fakeGuestActivity{err: errors.New("database unavailable")}
+	r.notifyUnavailable(context.Background(), api, engine.ResolvedInstallation{ID: pgtype.UUID{Valid: true}}, identity, msg)
+	if calls != 1 {
+		t.Fatalf("database failure sent guest notice; calls = %d", calls)
+	}
+}
+
+// flippingGuestActivity reports an active grant for the first `activeChecks`
+// calls and a revoked grant afterwards.
+type flippingGuestActivity struct {
+	activeChecks int
+	calls        int
+}
+
+func (f *flippingGuestActivity) Active(context.Context, pgtype.UUID, pgtype.UUID, int64) (bool, error) {
+	f.calls++
+	return f.calls <= f.activeChecks, nil
+}
+
+func TestMediaResolverFencesRevokedGuestBeforeFetchAndUpload(t *testing.T) {
+	jpeg := []byte("\xff\xd8\xff\xe0fake-jpeg")
+	guest := engine.ResolvedIdentity{Kind: engine.SenderGuest, UserID: pgtype.UUID{Valid: true}, GrantGeneration: 2}
+	cases := map[string]struct {
+		activity      guestActivity
+		identity      engine.ResolvedIdentity
+		wantGetFile   int
+		wantDownloads int
+		wantObjects   int
+	}{
+		"revoked before fetch":            {&flippingGuestActivity{activeChecks: 0}, guest, 0, 0, 0},
+		"revoked between fetch and store": {&flippingGuestActivity{activeChecks: 1}, guest, 1, 1, 0},
+		"active guest stores":             {&flippingGuestActivity{activeChecks: 2}, guest, 1, 1, 1},
+		"grant lookup error":              {fakeGuestActivity{err: errors.New("db")}, guest, 0, 0, 0},
+		"guest without generation":        {&flippingGuestActivity{activeChecks: 2}, engine.ResolvedIdentity{Kind: engine.SenderGuest, UserID: pgtype.UUID{Valid: true}}, 0, 0, 0},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			bot := &fakeBotFiles{files: map[string]fakeBotFile{"p1": {path: "photos/file_9.jpg", data: jpeg}}}
+			srv := httptest.NewServer(http.HandlerFunc(bot.serve))
+			defer srv.Close()
+			store := newFakeObjectStore(nil)
+			r := NewMediaResolver(nil, store, &fakeMediaLedger{}, srv.URL, srv.Client(), testLogger()).(*mediaResolver)
+			r.guest = tc.activity
+			inst, chatMessageID, msg := mediaResolverFixture(t, inboundMedia{Kind: channel.MsgTypeImage, FileID: "p1", MimeType: "image/jpeg", Placeholder: "[Image]"})
+			got := r.ResolveMedia(context.Background(), inst, tc.identity, pgtype.UUID{}, chatMessageID, msg)
+			if bot.getFileCalls != tc.wantGetFile || len(bot.downloads) != tc.wantDownloads || len(store.objects) != tc.wantObjects || len(got.MediaRefs) != tc.wantObjects {
+				t.Fatalf("getFile=%d downloads=%d objects=%d refs=%d", bot.getFileCalls, len(bot.downloads), len(store.objects), len(got.MediaRefs))
+			}
+		})
 	}
 }

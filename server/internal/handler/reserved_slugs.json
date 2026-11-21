@@ -106,6 +106,13 @@
       ]
     },
     {
+      "label": "Zalo account-bind route",
+      "description": "`/zalo/bind` is a root-level account-linking page; reserve its prefix so a workspace slug cannot shadow it.",
+      "slugs": [
+        "zalo"
+      ]
+    },
+    {
       "label": "Backend ops / observability",
       "description": "`/health`, `/readyz`, `/healthz`, and `/ws` exist on the backend host; reserving them on the workspace slug space prevents naming confusion if/when these paths are ever proxied through the web origin.",
       "slugs": [

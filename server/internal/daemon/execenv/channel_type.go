@@ -18,6 +18,7 @@ const (
 	ChannelTypeWecom    = "wecom"
 	ChannelTypeDingtalk = "dingtalk"
 	ChannelTypeTelegram = "telegram"
+	ChannelTypeZalo     = "zalo"
 )
 
 // SurfacePersistsTranscript reports whether a chat surface stores its
@@ -131,6 +132,8 @@ func ChannelDisplayName(channelType string) string {
 		return "DingTalk"
 	case ChannelTypeTelegram:
 		return "Telegram"
+	case ChannelTypeZalo:
+		return "Zalo"
 	default:
 		return channelType
 	}

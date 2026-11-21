@@ -29,6 +29,7 @@ import {
   DashboardUsageDailyListSchema,
   ChatDraftRestoresResponseSchema,
   ChatPendingTaskSchema,
+  ChatMessageSchema,
   ChatSessionListSchema,
   ChatSessionSchema,
   PrioritizeQueuedChatTaskResponseSchema,
@@ -168,6 +169,23 @@ describe("ChatSessionSchema", () => {
     expect(parsed.is_current_channel_route).toBe(false);
   });
 
+  it("parses Telegram owner-view metadata with safe defaults for older servers", () => {
+    expect(ChatSessionSchema.parse(baseSession).read_only).toBe(false);
+    const parsed = ChatSessionSchema.parse({
+      ...baseSession,
+      read_only: true,
+      access_mode: "viewer",
+      source_channel_type: "telegram",
+      source_channel_chat_type: "group",
+    });
+    expect(parsed).toMatchObject({
+      read_only: true,
+      access_mode: "viewer",
+      source_channel_type: "telegram",
+      source_channel_chat_type: "group",
+    });
+  });
+
   it("degrades malformed session metadata without dropping the Chat", () => {
     const parsed = ChatSessionSchema.parse({
       ...baseSession,
@@ -201,6 +219,31 @@ describe("ChatSessionSchema", () => {
 
     expect(parsed.map((session) => session.id)).toEqual(["chat-1", "onboarding-chat"]);
     expect(parsed[1]?.last_message?.message_kind).toBe("onboarding_opening");
+  });
+});
+
+describe("ChatMessageSchema Telegram sender attribution", () => {
+  it("keeps valid sender metadata and drops malformed optional fields", () => {
+    const base = {
+      id: "message-1",
+      chat_session_id: "chat-1",
+      role: "user",
+      content: "hello",
+      task_id: null,
+      created_at: "2026-09-29T00:00:00Z",
+    };
+    expect(ChatMessageSchema.parse({
+      ...base,
+      sender_user_id: "user-1",
+      sender_external_id: "1234",
+      sender_display_name: "Alice",
+    })).toMatchObject({
+      sender_user_id: "user-1",
+      sender_external_id: "1234",
+      sender_display_name: "Alice",
+    });
+    expect(ChatMessageSchema.parse({ ...base, sender_display_name: 42 }).sender_display_name)
+      .toBeUndefined();
   });
 });
 describe("IssueSchema (via ListIssuesResponseSchema)", () => {

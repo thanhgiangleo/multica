@@ -3,6 +3,7 @@ import { LarkMark } from "./lark-mark";
 import { SlackMark } from "./slack-mark";
 import { TelegramMark } from "./telegram-mark";
 import { WecomMark } from "./wecom-mark";
+import { isZbsChannelIntegration, ZbsChannelIcon, type ZbsChannelIntegration } from "../../zbs/channels"; // zbs
 
 type IntegrationChannel = "lark" | "slack" | "dingtalk" | "wecom" | "telegram";
 
@@ -11,8 +12,8 @@ type IntegrationChannel = "lark" | "slack" | "dingtalk" | "wecom" | "telegram";
 // speech bubble or plug says nothing (see WecomMark, #6585). lucide-react ships
 // no brand icons, so a new channel needs its own `*-mark.tsx` before it can be
 // listed here.
-export function IntegrationChannelIcon({ channel }: { channel: IntegrationChannel }) {
-  const icon = {
+export function IntegrationChannelIcon({ channel }: { channel: IntegrationChannel | ZbsChannelIntegration }) { // zbs
+  const icon = isZbsChannelIntegration(channel) ? <ZbsChannelIcon channel={channel} /> : { // zbs
     lark: <LarkMark className="h-4 w-4" />,
     slack: <SlackMark className="h-4 w-4" />,
     dingtalk: <DingTalkMark className="h-5 w-5" />,

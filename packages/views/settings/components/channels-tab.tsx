@@ -20,6 +20,7 @@ import { WecomTab } from "./wecom-tab";
 import { TelegramTab } from "./telegram-tab";
 import { SettingsCard, SettingsTab } from "./settings-layout";
 import { IntegrationChannelIcon } from "./integration-channel-icon";
+import { useZbsChannelEntries, type ZbsChannelIntegration } from "../../zbs/channels"; // zbs
 import {
   resolveSettingsLocation,
   settingsHref,
@@ -32,8 +33,8 @@ interface ConnectionState {
   isError: boolean;
 }
 
-interface ChannelEntry {
-  id: ChannelIntegration;
+export interface ChannelEntry {
+  id: ChannelIntegration | ZbsChannelIntegration; // zbs
   label: string;
   description: string;
   content: ReactNode;
@@ -132,6 +133,7 @@ export function ChannelsTab() {
       content: <TelegramTab />,
       state: telegram,
     },
+    ...useZbsChannelEntries(wsId, canView, hasActiveInstallation), // zbs
   ];
   const requested = resolveSettingsLocation(navigation.searchParams).integration;
   const selected = channels.find((channel) => channel.id === requested);

@@ -186,6 +186,10 @@ reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 �
 | Feishu | `MULTICA_LARK_SECRET_KEY` | base64로 인코딩한 32바이트 자격 증명 암호화 키 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | base64로 인코딩한 32바이트 token 암호화 키 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64로 인코딩한 32바이트 Bot token 암호화 키 |
+| Telegram | `MULTICA_TELEGRAM_RELAY_URL` | 선택 사항인 신뢰할 수 있는 HTTPS 릴레이 URL. `MULTICA_TELEGRAM_RELAY_API_KEY`와 함께 설정하며 직접 접속하려면 둘 다 비움 |
+| Telegram | `MULTICA_TELEGRAM_RELAY_API_KEY` | `MULTICA_TELEGRAM_RELAY_URL` 설정 시 필요한 릴레이 인증 키. Bot token과 별개 |
+| Zalo | `MULTICA_ZALO_SECRET_KEY` | Bot 연결에 필요한 base64 인코딩 32바이트 token 암호화 키 |
+| Zalo | `MULTICA_ZALO_API_BASE_URL` | 선택 사항인 신뢰할 수 있는 HTTPS Bot API 기본 URL. 기본값은 `https://bot-api.zaloplatforms.com` |
 | Composio | `COMPOSIO_API_KEY` | Composio 도구 연결 활성화 |
 | Composio | `COMPOSIO_CALLBACK_BASE_URL` | callback API 주소. `MULTICA_PUBLIC_URL`로 fallback 가능 |
 | Composio | `COMPOSIO_STATE_SECRET` | OAuth state 서명 키. `JWT_SECRET`에서 파생 가능 |
@@ -198,7 +202,7 @@ reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 �
 
 `GITHUB_APP_ID`와 private key를 설정하지 않아도 PR 연결, 미러링, merge 시 상태 변경은 정상적으로 작동합니다. 다만 카드에 CI와 merge 가능 상태가 표시되지 않고 "GitHub에서 선택" 저장소 메뉴도 비활성화됩니다.
 
-설정 단계는 [GitHub 연동](/github-integration#자체-호스팅-설정), [Feishu Bot](/lark-bot-integration#자체-호스팅-설정), [Slack Bot](/slack-bot-integration#자체-호스팅-설정), [Telegram Bot](/telegram-bot-integration#관리-및-자체-호스팅)을 참고하세요.
+설정 단계는 [GitHub 연동](/github-integration#자체-호스팅-설정), [Feishu Bot](/lark-bot-integration#자체-호스팅-설정), [Slack Bot](/slack-bot-integration#자체-호스팅-설정), [Telegram Bot](/telegram-bot-integration#관리-및-자체-호스팅), [Zalo Bot](/zalo-bot-integration#자체-호스팅)을 참고하세요.
 
 ## 서버 측 LLM
 

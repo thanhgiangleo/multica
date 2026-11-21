@@ -1736,7 +1736,7 @@ func TestIsTextPreviewable(t *testing.T) {
 // Matrix:
 //
 //   - public CDN durable URL ............... reuse a.Url verbatim
-//   - LocalStorage with PublicURL set ....... reuse a.Url (already absolute)
+//   - LocalStorage workspace object ......... authenticated API endpoint
 //   - CloudFront-signed mode ................ never reuse a.Url (raw S3),
 //                                              prefer absolute API endpoint
 //   - LocalStorage relative + PublicURL set . prefix to absolute API endpoint
@@ -1776,6 +1776,35 @@ func TestBuildMarkdownURL_PublicCdnAbsoluteURLReusedVerbatim(t *testing.T) {
 	resp := testHandler.attachmentToResponse(att, attachmentURLModeSigned)
 	if resp.MarkdownURL != "https://cdn.multica.test/uploads/abc.png" {
 		t.Fatalf("markdown_url = %q, want raw a.Url passthrough", resp.MarkdownURL)
+	}
+}
+
+func TestBuildMarkdownURL_LocalWorkspaceAbsoluteURLUsesAuthenticatedDownload(t *testing.T) {
+	t.Setenv("LOCAL_UPLOAD_DIR", t.TempDir())
+	t.Setenv("LOCAL_UPLOAD_BASE_URL", "https://api.multica.test")
+	local := storage.NewLocalStorageFromEnv()
+	if local == nil {
+		t.Fatal("NewLocalStorageFromEnv returned nil")
+	}
+	origStorage := testHandler.Storage
+	origCfg := testHandler.cfg
+	testHandler.Storage = local
+	testHandler.cfg.PublicURL = "https://api.multica.test"
+	t.Cleanup(func() {
+		testHandler.Storage = origStorage
+		testHandler.cfg = origCfg
+	})
+
+	id := seedAttachmentURL(t, local.ObjectURL("workspaces/"+testWorkspaceID+"/photo.png"), "photo.png", "image/png", 1)
+	att, err := testHandler.Queries.GetAttachment(context.Background(), db.GetAttachmentParams{
+		ID: parseUUID(id), WorkspaceID: parseUUID(testWorkspaceID),
+	})
+	if err != nil {
+		t.Fatalf("GetAttachment: %v", err)
+	}
+	if got, want := testHandler.attachmentToResponse(att, attachmentURLModeSigned).MarkdownURL,
+		"https://api.multica.test/api/attachments/"+id+"/download"; got != want {
+		t.Fatalf("markdown_url = %q, want %q", got, want)
 	}
 }
 
@@ -1957,15 +1986,15 @@ func TestIsDurablePublicURL(t *testing.T) {
 	}
 }
 
-// TestServeLocalUpload_RelaxesFrameAncestorsForPreview covers the self-hosted
-// local-disk case where document previews (PDF/HTML) are fetched straight from
-// the public /uploads/* static route. That route inherits the global
+// TestServeLocalUpload_RelaxesFrameAncestorsForUserScopedPreview covers legacy
+// user-scoped local-disk objects fetched straight from the public /uploads/*
+// static route. That route inherits the global
 // "frame-ancestors 'none'" CSP from the middleware, which blocks iframe
 // previews; ServeLocalUpload must overwrite it with the same relaxed preview
 // policy the /api/attachments download endpoint uses. See MUL-3821 / #4477.
-func TestServeLocalUpload_RelaxesFrameAncestorsForPreview(t *testing.T) {
+func TestServeLocalUpload_RelaxesFrameAncestorsForUserScopedPreview(t *testing.T) {
 	dir := t.TempDir()
-	key := "workspaces/ws-1/preview.pdf"
+	key := "users/user-1/preview.pdf"
 	full := filepath.Join(dir, filepath.FromSlash(key))
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
@@ -2002,6 +2031,60 @@ func TestServeLocalUpload_RelaxesFrameAncestorsForPreview(t *testing.T) {
 		t.Fatalf("body = %q, want %q", got, body)
 	}
 	requireAttachmentPreviewCSP(t, w.Header(), "https://app.example.test")
+}
+
+func TestServeLocalUpload_DeniesChannelWorkspaceObjects(t *testing.T) {
+	dir := t.TempDir()
+	key := "workspaces/ws-1/telegram/install-1/private-chat.txt"
+	full := filepath.Join(dir, filepath.FromSlash(key))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(full, []byte("private transcript attachment"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	t.Setenv("LOCAL_UPLOAD_DIR", dir)
+	t.Setenv("LOCAL_UPLOAD_BASE_URL", "")
+	h := &Handler{Storage: storage.NewLocalStorageFromEnv()}
+	req := httptest.NewRequest(http.MethodGet, "/uploads/"+key, nil)
+	w := httptest.NewRecorder()
+	h.ServeLocalUpload(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body=%q", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "private transcript attachment") {
+		t.Fatal("workspace object bytes leaked through public local upload route")
+	}
+}
+
+func TestServeLocalUpload_RedirectsWorkspaceAttachmentWithoutServingBytes(t *testing.T) {
+	dir := t.TempDir()
+	id := "019c1234-5678-7abc-8def-0123456789ab"
+	key := "workspaces/ws-1/" + id + ".txt"
+	full := filepath.Join(dir, filepath.FromSlash(key))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(full, []byte("private attachment"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	t.Setenv("LOCAL_UPLOAD_DIR", dir)
+	t.Setenv("LOCAL_UPLOAD_BASE_URL", "")
+	h := &Handler{Storage: storage.NewLocalStorageFromEnv()}
+	req := httptest.NewRequest(http.MethodGet, "/uploads/"+key, nil)
+	w := httptest.NewRecorder()
+	h.ServeLocalUpload(w, req)
+	if w.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302; body=%q", w.Code, w.Body.String())
+	}
+	if got, want := w.Header().Get("Location"), "/api/attachments/"+id+"/download"; got != want {
+		t.Fatalf("Location = %q, want %q", got, want)
+	}
+	if strings.Contains(w.Body.String(), "private attachment") {
+		t.Fatal("workspace object bytes leaked through public local upload route")
+	}
 }
 
 // TestServeLocalUpload_NonLocalStorage404 guards the defensive branch: the

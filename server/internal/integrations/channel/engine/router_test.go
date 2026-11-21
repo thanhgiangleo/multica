@@ -330,6 +330,9 @@ func (f *fakeIssues) PublishAttachmentsChanged(context.Context, db.Issue, pgtype
 type fakeTasks struct {
 	denyInvoke          bool
 	invokeErr           error
+	denyGuestInvoke     bool
+	guestInvokeErr      error
+	guestInvokeChecks   int
 	mu                  sync.Mutex
 	called              bool
 	callCount           int
@@ -345,6 +348,7 @@ type fakeTasks struct {
 	err                 error
 	prepared            bool
 	prepareErr          error
+	enqueueHook         func()
 }
 
 func (f *fakeTasks) PromoteChannelChatTasksIfMediaReady(_ context.Context, _ pgtype.UUID) error {
@@ -371,7 +375,23 @@ func (f *fakeTasks) MemberMayInvokeAgent(context.Context, pgtype.UUID, pgtype.UU
 	return !f.denyInvoke, nil
 }
 
+// GuestMayInvokeAgent answers the guest side of the invoke gate (the agent's
+// invocation policy applied to a guest). Defaults to allowing so tests written
+// before guests followed the policy keep their meaning.
+func (f *fakeTasks) GuestMayInvokeAgent(context.Context, pgtype.UUID) (bool, error) {
+	f.mu.Lock()
+	f.guestInvokeChecks++
+	f.mu.Unlock()
+	if f.guestInvokeErr != nil {
+		return false, f.guestInvokeErr
+	}
+	return !f.denyGuestInvoke, nil
+}
+
 func (f *fakeTasks) EnqueueChannelChatTask(_ context.Context, _ db.ChatSession, initiator pgtype.UUID, forceFresh bool, contextRevision int64, bindingID pgtype.UUID, routeRevision int64) (db.AgentTaskQueue, error) {
+	if f.enqueueHook != nil {
+		f.enqueueHook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.called = true
@@ -718,6 +738,20 @@ func TestRouter_NonMember_Drops(t *testing.T) {
 	}
 	if h.media.calls() != 0 {
 		t.Fatal("non-member sender must not resolve media")
+	}
+}
+
+func TestRouter_InvocationDenied_DropsWithDistinctAuditReason(t *testing.T) {
+	h := newHarness(t)
+	h.ident.err = ErrSenderNotAllowed
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r, _ := h.audit.last(); r != DropReasonInvocationDenied {
+		t.Fatalf("expected invocation_denied, got %q", r)
+	}
+	if h.media.calls() != 0 {
+		t.Fatal("denied sender must not resolve media")
 	}
 }
 
@@ -2269,5 +2303,140 @@ func TestRouter_MediaDeadlineStartsBeforeAppend(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("resolver did not run")
+	}
+}
+
+func TestRouter_TelegramGuestIssueDeniedBeforePersistence(t *testing.T) {
+	h := newHarness(t)
+	h.ident.id.Kind = SenderGuest
+	h.ident.id.GrantGeneration = 2
+	h.router.Register(channel.Type("telegram"), ResolverSet{
+		Installation: h.inst, Identity: h.ident, Dedup: h.dedup,
+		Session: h.binder, Audit: h.audit, Replier: h.replier,
+		Media: h.media, OriginType: "telegram_chat",
+	})
+	msg := p2pMessage(t)
+	msg.Source.ChannelType = channel.Type("telegram")
+	msg.Text = "/issue Inspect logs"
+	msg.CommandText = msg.Text
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("guest issue refusal: %v", err)
+	}
+	if h.issues.called || h.binder.ensureCalls != 0 || h.tasks.calls() != 0 {
+		t.Fatalf("guest issue persisted: issue=%v ensure=%d runs=%d", h.issues.called, h.binder.ensureCalls, h.tasks.calls())
+	}
+	if reason, _ := h.audit.last(); reason != DropReasonInvokeDenied {
+		t.Fatalf("drop reason = %q", reason)
+	}
+}
+
+// A guest message must not land in a window armed by a member (or another
+// guest): the earlier window runs first and seals its input before the new
+// message is persisted, so no run answers another trust class's message.
+func TestRouter_SenderClassChangeFlushesPendingWindowBeforeAppend(t *testing.T) {
+	h := newHarness(t)
+	timers := &fakeTimerFactory{}
+	h.router.batcher = newTestBatcher(timers)
+	member := h.ident.id.UserID
+	var senderAtEnqueue []pgtype.UUID
+	h.tasks.enqueueHook = func() { senderAtEnqueue = append(senderAtEnqueue, h.binder.lastAppend.Sender) }
+	h.router.Register(channel.Type("telegram"), ResolverSet{
+		Installation: h.inst, Identity: h.ident, Dedup: h.dedup,
+		Session: h.binder, Audit: h.audit, Replier: h.replier,
+		Media: h.media, OriginType: "telegram_chat",
+	})
+	p2pMessage := func(t *testing.T) channel.InboundMessage {
+		msg := p2pMessage(t)
+		msg.Source.ChannelType = channel.Type("telegram")
+		return msg
+	}
+
+	first := p2pMessage(t)
+	first.MessageID = "m1"
+	if err := h.router.Handle(context.Background(), first); err != nil {
+		t.Fatalf("member Handle: %v", err)
+	}
+	second := p2pMessage(t)
+	second.MessageID = "m2"
+	if err := h.router.Handle(context.Background(), second); err != nil {
+		t.Fatalf("second member Handle: %v", err)
+	}
+	if h.tasks.calls() != 0 {
+		t.Fatalf("two members must keep sharing one window, runs=%d", h.tasks.calls())
+	}
+
+	h.ident.id = ResolvedIdentity{UserID: uid(91), Kind: SenderGuest, GrantGeneration: 2}
+	guest := p2pMessage(t)
+	guest.MessageID = "m3"
+	if err := h.router.Handle(context.Background(), guest); err != nil {
+		t.Fatalf("guest Handle: %v", err)
+	}
+	if h.tasks.calls() != 1 || h.tasks.initiatorArg() != member {
+		t.Fatalf("member window not flushed as the member: runs=%d initiator=%v", h.tasks.calls(), h.tasks.initiatorArg())
+	}
+	if len(senderAtEnqueue) != 1 || senderAtEnqueue[0] != member {
+		t.Fatalf("member run sealed after the guest message was appended: %v", senderAtEnqueue)
+	}
+	if got := h.router.batcher.pendingCount(); got != 1 {
+		t.Fatalf("guest message must arm its own window, pending=%d", got)
+	}
+}
+
+// A guest is held to the agent's invocation policy like an ordinary member:
+// when the policy refuses guests (a private agent, or one shared only with
+// selected members), the turn is dropped before anything is stored.
+func TestRouter_GuestRefusedByAgentInvocationPolicy(t *testing.T) {
+	for _, channelType := range []string{"telegram", "zalo"} {
+		t.Run(channelType, func(t *testing.T) {
+			h := newHarness(t)
+			h.ident.id.Kind = SenderGuest
+			h.ident.id.GrantGeneration = 2
+			h.tasks.denyGuestInvoke = true
+			h.router.Register(channel.Type(channelType), ResolverSet{
+				Installation: h.inst, Identity: h.ident, Dedup: h.dedup,
+				Session: h.binder, Audit: h.audit, Replier: h.replier,
+				Media: h.media, OriginType: channelType + "_chat",
+			})
+			msg := p2pMessage(t)
+			msg.Source.ChannelType = channel.Type(channelType)
+			msg.Text = "hello"
+			msg.CommandText = msg.Text
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("guest refusal: %v", err)
+			}
+			if h.tasks.guestInvokeChecks != 1 {
+				t.Fatalf("guest invocation policy checked %d times, want 1", h.tasks.guestInvokeChecks)
+			}
+			if h.binder.ensureCalls != 0 || h.tasks.calls() != 0 {
+				t.Fatalf("refused guest turn persisted: ensure=%d runs=%d", h.binder.ensureCalls, h.tasks.calls())
+			}
+			if reason, _ := h.audit.last(); reason != DropReasonInvokeDenied {
+				t.Fatalf("drop reason = %q, want %q", reason, DropReasonInvokeDenied)
+			}
+		})
+	}
+}
+
+// A policy lookup that did not answer is not a denial: the message is released
+// for redelivery instead of being dropped.
+func TestRouter_GuestInvocationPolicyErrorReleases(t *testing.T) {
+	h := newHarness(t)
+	h.ident.id.Kind = SenderGuest
+	h.ident.id.GrantGeneration = 2
+	h.tasks.guestInvokeErr = errors.New("db down")
+	h.router.Register(channel.Type("telegram"), ResolverSet{
+		Installation: h.inst, Identity: h.ident, Dedup: h.dedup,
+		Session: h.binder, Audit: h.audit, Replier: h.replier,
+		Media: h.media, OriginType: "telegram_chat",
+	})
+	msg := p2pMessage(t)
+	msg.Source.ChannelType = channel.Type("telegram")
+	msg.Text = "hello"
+	msg.CommandText = msg.Text
+	if err := h.router.Handle(context.Background(), msg); err == nil {
+		t.Fatal("policy lookup error must surface so the message is redelivered")
+	}
+	if h.binder.ensureCalls != 0 || h.tasks.calls() != 0 {
+		t.Fatalf("turn persisted despite unknown policy: ensure=%d runs=%d", h.binder.ensureCalls, h.tasks.calls())
 	}
 }

@@ -32,6 +32,7 @@
     "server/pkg/db/queries/**",
     "server/pkg/db/generated/**",
     "server/migrations/**",
+    "server/migrations_zbs/**",
     "server/sqlc.yaml",
     "Makefile",
     ".github/workflows/ci.yml",

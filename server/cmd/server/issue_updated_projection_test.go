@@ -165,10 +165,13 @@ func TestProjectOutbound_TaskFailedKeepsErrorInternal(t *testing.T) {
 	if _, present := projected["error"]; present {
 		t.Fatal("task:failed error reached the workspace realtime payload")
 	}
-	if projected["failure_reason"] != "timeout" || projected["retry_pending"] != false {
+	if _, present := projected["failure_reason"]; present {
+		t.Fatal("task:failed failure reason reached the workspace realtime payload")
+	}
+	if projected["retry_pending"] != false || projected["task_id"] != "task-1" {
 		t.Fatalf("safe task failure metadata was lost: %#v", projected)
 	}
-	if original["error"] != "task timed out" {
+	if original["error"] != "task timed out" || original["failure_reason"] != "timeout" {
 		t.Fatal("task:failed projection mutated the in-process payload")
 	}
 }

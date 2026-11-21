@@ -306,8 +306,20 @@ WHERE id = $1
 RETURNING *;
 
 -- name: ListAgentTasks :many
-SELECT * FROM agent_task_queue
-WHERE agent_id = @agent_id
+SELECT * FROM agent_task_queue AS t
+WHERE t.agent_id = @agent_id
+  AND (t.chat_session_id IS NULL OR EXISTS (
+    SELECT 1 FROM chat_session AS c
+    JOIN agent AS a ON a.id = c.agent_id AND a.workspace_id = c.workspace_id
+    -- agent_task_queue has no workspace_id, so tie the session to the task's
+    -- agent, whose workspace the join above already matches.
+    WHERE c.id = t.chat_session_id AND c.agent_id = t.agent_id
+      -- Same reader predicate as the chat.sql session lists: once a guest has
+      -- written into the session only the current agent owner reads it.
+      AND ((c.creator_id = @viewer_id::uuid
+            AND (NOT c.zbs_has_guest_history OR a.owner_id = @viewer_id::uuid))
+        OR (c.zbs_source_channel_type IN ('telegram', 'zalo') AND a.owner_id = @viewer_id::uuid))
+  ))
   -- Apply visibility before LIMIT so hidden fallbacks cannot end a page early.
   -- Keep this predicate in sync with handler.visibleTaskHistory.
   AND NOT (escalation_for_task_id IS NOT NULL AND started_at IS NULL

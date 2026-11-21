@@ -4,6 +4,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import type { Agent, ChatSession } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
 import enIssues from "../../locales/en/issues.json";
+import enZbs from "../../locales/en/zbs.json";
 
 // --- Mocks ------------------------------------------------------------------
 // The list no longer owns the archive-advance behavior — the parent (ChatPage)
@@ -58,7 +59,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 
 import { ChatThreadList } from "./chat-thread-list";
 
-const TEST_RESOURCES = { en: { chat: enChat, issues: enIssues } };
+const TEST_RESOURCES = { en: { chat: enChat, issues: enIssues, zbs: enZbs } };
 
 function makeSession(overrides: Partial<ChatSession> & Pick<ChatSession, "id">): ChatSession {
   return {
@@ -276,6 +277,45 @@ describe("ChatThreadList compact row menu", () => {
     expect(trigger.className).not.toMatch(/(^|\s)(sm|md|lg|xl|2xl):hidden/);
     expect(strip.className).toContain("[@media(hover:hover)]:group-hover/row:flex");
     expect(strip.className).not.toMatch(/(^|\s)(sm|md|lg|xl|2xl):group-/);
+  });
+
+  it.each(["telegram", "zalo"] as const)("shows owner-view %s rows as read only without mutation actions", (channel) => {
+    renderList(null, {
+      renderedSessions: [
+        makeSession({
+          id: "telegram-viewer",
+          read_only: true,
+          access_mode: "viewer",
+          source_channel_type: channel,
+        }),
+      ],
+    });
+
+    expect(screen.getByText(enZbs.chat[`${channel}_read_only`].short_badge)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: enChat.list.row_actions_aria }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: enChat.list.archive })).not.toBeInTheDocument();
+  });
+
+  it.each(["telegram", "zalo"] as const)("lets a %s creator unarchive without offering permanent delete", async (channel) => {
+    renderList(null, {
+      renderedSessions: [
+        makeSession({
+          id: "telegram-creator-archived",
+          status: "archived",
+          source_channel_type: channel,
+        }),
+      ],
+    });
+
+    fireEvent.click(screen.getByText(enChat.list.archived_title));
+    openRowMenu(0);
+
+    expect(await screen.findByRole("menuitem", { name: enChat.list.unarchive })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: enChat.session_history.row_delete_aria }),
+    ).not.toBeInTheDocument();
   });
 });
 

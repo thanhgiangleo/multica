@@ -162,11 +162,11 @@ export function chatMessagesPageOptions(sessionId: string, limit = 50) {
  * Refetched via WS invalidation in useRealtimeSync when chat:message / chat:done
  * / task:completed / task:failed arrive.
  */
-export function pendingChatTaskOptions(sessionId: string) {
+export function pendingChatTaskOptions(sessionId: string, enabled = true) {
   return queryOptions({
     queryKey: chatKeys.pendingTask(sessionId),
     queryFn: () => api.getPendingChatTask(sessionId),
-    enabled: !!sessionId,
+    enabled: !!sessionId && enabled,
     staleTime: Infinity,
   });
 }

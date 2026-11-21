@@ -42,6 +42,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
+	"github.com/multica-ai/multica/server/internal/zbs/telegramalerts"
+	"github.com/multica-ai/multica/server/internal/zbs/zalo"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/llm"
@@ -386,10 +388,27 @@ type Handler struct {
 	// TelegramBindingTokens mints/redeems the user-binding tokens behind the
 	// "link your Telegram account" prompt. Nil unless Telegram is configured.
 	TelegramBindingTokens *telegram.BindingTokenService
+	// TelegramGuests manages owner-issued guest invitations and grants.
+	TelegramGuests *telegram.GuestService
 	// TelegramOutbound owns the asynchronous terminal-delivery worker pool.
 	// The process owner starts and joins it; the synchronous event bus only
 	// enqueues EventChatDone work.
 	TelegramOutbound *telegram.Outbound
+	// TelegramIssueAlerts delivers opt-in, server-side blocked-status alerts.
+	TelegramIssueAlerts *telegramalerts.Worker
+	// TelegramDailySender sends only owner-authorized daily reports from verified issue tasks.
+	TelegramDailySender telegramalerts.Sender
+
+	// ZaloInstall manages Zalo bot registration, listing, and revocation.
+	ZaloInstall *zalo.InstallService
+	// ZaloGuests manages owner-issued guest invitations and grants.
+	ZaloGuests *zalo.GuestService
+	// ZaloBindingTokens mints and redeems Zalo user-binding tokens.
+	ZaloBindingTokens *zalo.BindingTokenService
+	// ZaloOutbound delivers agent replies without blocking the event bus.
+	ZaloOutbound *zalo.Outbound
+	// ZaloInbox replays durably accepted Zalo updates into the channel router.
+	ZaloInbox *zalo.Inbox
 
 	// channelFileDelivery names the channel types that can, IN THIS
 	// DEPLOYMENT, carry a file the agent produced the last hop into the
@@ -653,9 +672,15 @@ func writeEditConflict(w http.ResponseWriter, resourceType string, resourceID pg
 // For unvalidated user input at request boundaries, use parseUUIDOrBadRequest
 // (writes 400) — never feed raw chi.URLParam / request-body strings into
 // parseUUID directly when the call writes to the database.
-func parseUUID(s string) pgtype.UUID                { return util.MustParseUUID(s) }
-func uuidToString(u pgtype.UUID) string             { return util.UUIDToString(u) }
-func textToPtr(t pgtype.Text) *string               { return util.TextToPtr(t) }
+func parseUUID(s string) pgtype.UUID    { return util.MustParseUUID(s) }
+func uuidToString(u pgtype.UUID) string { return util.UUIDToString(u) }
+func textToPtr(t pgtype.Text) *string   { return util.TextToPtr(t) }
+func textToString(t pgtype.Text) string {
+	if !t.Valid {
+		return ""
+	}
+	return t.String
+}
 func ptrToText(s *string) pgtype.Text               { return util.PtrToText(s) }
 func strToText(s string) pgtype.Text                { return util.StrToText(s) }
 func timestampToString(t pgtype.Timestamptz) string { return util.TimestampToString(t) }

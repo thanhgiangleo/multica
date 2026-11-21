@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useT } from "../../i18n";
 import type { SettingsSearchEntry } from "./settings-search";
 import { CHANNEL_INTEGRATIONS } from "./settings-navigation";
+import { useZbsSettingsSearchEntries } from "../../zbs/channels"; // zbs
 import { browserNotificationSettingAvailable } from "./browser-notification-setting";
 
 const NOTIFICATION_GROUPS = [
@@ -33,6 +34,7 @@ export function useSettingsSearchIndex(
   pages: readonly SettingsSearchPage[],
 ): SettingsSearchIndexEntry[] {
   const { t } = useT("settings");
+  const zbsSearchEntries = useZbsSettingsSearchEntries(); // zbs
   return useMemo(() => {
     const visible = new Set(pages.map((page) => page.value));
     const rows: SettingsSearchIndexEntry[] = [
@@ -208,6 +210,7 @@ export function useSettingsSearchIndex(
         title: t(($) => $[channel].section_title),
         description: t(($) => $[channel].page_description),
       })),
+      ...zbsSearchEntries, // zbs
       {
         tab: "mcp",
         title: t(($) => $.page.tabs.mcp),
@@ -230,5 +233,5 @@ export function useSettingsSearchIndex(
       ...pageEntries,
       ...rows.filter((row) => row.anchor || row.integration),
     ].filter((entry) => visible.has(entry.tab));
-  }, [pages, t]);
+  }, [pages, t, zbsSearchEntries]); // zbs
 }

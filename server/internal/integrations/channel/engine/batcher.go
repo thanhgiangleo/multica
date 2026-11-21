@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"sync"
 	"time"
 )
@@ -54,6 +55,9 @@ type pendingEntry struct {
 	timer stoppableTimer
 	flush func()
 	gen   uint64
+	// class is the sender trust class whose input this window will seal; ""
+	// when the caller does not distinguish classes.
+	class string
 }
 
 // newPendingBatcher returns a batcher with the given silence window. A
@@ -79,7 +83,7 @@ func realAfterFunc(d time.Duration, fn func()) stoppableTimer {
 // Calling Schedule after FlushAll runs the flush inline rather than dropping it
 // (the shutdown race where a message arrives after the drain has begun).
 func (b *pendingBatcher) Schedule(key string, flush func()) {
-	b.schedule(key, flush, true)
+	b.schedule(key, "", flush, true)
 }
 
 // ScheduleIfAbsent arms key only when this process has no live window for it.
@@ -88,10 +92,46 @@ func (b *pendingBatcher) Schedule(key string, flush func()) {
 // older generation's already-running silence window or replace its sender
 // metadata.
 func (b *pendingBatcher) ScheduleIfAbsent(key string, flush func()) {
-	b.schedule(key, flush, false)
+	b.schedule(key, "", flush, false)
 }
 
-func (b *pendingBatcher) schedule(key string, flush func(), replace bool) {
+// ScheduleAs is Schedule (replace) or ScheduleIfAbsent tagged with the sender
+// trust class the window's flush runs as.
+func (b *pendingBatcher) ScheduleAs(key, class string, flush func(), replace bool) {
+	b.schedule(key, class, flush, replace)
+}
+
+// FlushOtherClass synchronously runs every pending window whose key starts
+// with keyPrefix and whose class differs from class. Call it before persisting
+// a message from class, so the earlier window seals its input without that
+// message.
+func (b *pendingBatcher) FlushOtherClass(keyPrefix, class string) {
+	b.mu.Lock()
+	if b.stopped {
+		b.mu.Unlock()
+		return
+	}
+	var flushes []func()
+	for key, e := range b.pending {
+		if e.class == class || !strings.HasPrefix(key, keyPrefix) {
+			continue
+		}
+		e.timer.Stop()
+		delete(b.pending, key)
+		flushes = append(flushes, e.flush)
+	}
+	b.inflight.Add(len(flushes))
+	b.mu.Unlock()
+
+	for _, flush := range flushes {
+		func() {
+			defer b.inflight.Done()
+			flush()
+		}()
+	}
+}
+
+func (b *pendingBatcher) schedule(key, class string, flush func(), replace bool) {
 	b.mu.Lock()
 	if b.stopped {
 		b.mu.Unlock()
@@ -109,6 +149,7 @@ func (b *pendingBatcher) schedule(key string, flush func(), replace bool) {
 		e.timer.Stop()
 		e.flush = flush
 		e.gen = gen
+		e.class = class
 		e.timer = b.afterFunc(b.window, fire)
 		b.mu.Unlock()
 		return
@@ -116,6 +157,7 @@ func (b *pendingBatcher) schedule(key string, flush func(), replace bool) {
 	b.pending[key] = &pendingEntry{
 		flush: flush,
 		gen:   gen,
+		class: class,
 		timer: b.afterFunc(b.window, fire),
 	}
 	b.mu.Unlock()

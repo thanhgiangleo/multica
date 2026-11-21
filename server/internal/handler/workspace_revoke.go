@@ -8,6 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/zbs/guestpolicy"
+	"github.com/multica-ai/multica/server/internal/zbs/lifecycle"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -137,6 +139,12 @@ func (h *Handler) revokeAndRemoveMember(ctx context.Context, workspaceID, userID
 		}
 	}
 
+	// Departing members lose issued invites; departing owners take their agents' guests with them.
+	result.RevokedGuestGrants, err = lifecycle.RevokeMemberGuestAccess(ctx, qtx, workspaceID, userID, archivedBy)
+	if err != nil {
+		return empty, err
+	}
+
 	// channel_user_binding used to carry a member FK with ON DELETE CASCADE, so
 	// a removed member's IM bindings vanished automatically. MUL-3515 §4 dropped
 	// every channel_* foreign key, moving that integrity rule to the application
@@ -264,6 +272,7 @@ func (h *Handler) revokeAndRemoveMember(ctx context.Context, workspaceID, userID
 	if err := tx.Commit(ctx); err != nil {
 		return empty, err
 	}
+	h.cancelRevokedGuestGrantTasks(ctx, workspaceID, result.RevokedGuestGrants)
 
 	return result, nil
 }
@@ -281,6 +290,9 @@ type revocationResult struct {
 	SharedRuntimeCount int
 	SharedTeardown     service.RuntimeTeardownResult
 	ReadyChats         []pgtype.UUID
+	// RevokedGuestGrants are guest grants tombstoned because the departing
+	// member owned their agent; their runs are cancelled after commit.
+	RevokedGuestGrants []guestpolicy.Grant
 }
 
 func (r revocationResult) isEmpty() bool {

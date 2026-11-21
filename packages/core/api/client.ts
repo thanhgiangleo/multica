@@ -998,6 +998,12 @@ export class ApiClient {
     return res.json() as Promise<T>;
   }
 
+  // zbs: the fork's API module (packages/core/zbs/api.ts) sends its requests
+  // through the shared client so auth, workspace headers and errors match.
+  async zbsRequest<T>(path: string, init?: RequestInit): Promise<T> {
+    return this.fetch<T>(path, init);
+  }
+
   // Auth
   async sendCode(email: string): Promise<void> {
     await this.fetch("/auth/send-code", {

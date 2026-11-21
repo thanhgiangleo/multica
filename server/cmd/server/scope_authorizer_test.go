@@ -17,6 +17,7 @@ type fakeScopeQuerier struct {
 	tasks    map[[16]byte]db.AgentTaskQueue
 	issues   map[[16]byte]db.Issue
 	sessions map[[16]byte]db.ChatSession
+	agents   map[[16]byte]db.Agent
 }
 
 func (f *fakeScopeQuerier) GetAgentTask(_ context.Context, id pgtype.UUID) (db.AgentTaskQueue, error) {
@@ -36,6 +37,12 @@ func (f *fakeScopeQuerier) GetChatSession(_ context.Context, id pgtype.UUID) (db
 		return s, nil
 	}
 	return db.ChatSession{}, pgx.ErrNoRows
+}
+func (f *fakeScopeQuerier) GetAgent(_ context.Context, id pgtype.UUID) (db.Agent, error) {
+	if a, ok := f.agents[id.Bytes]; ok {
+		return a, nil
+	}
+	return db.Agent{}, pgx.ErrNoRows
 }
 
 func mustUUID(t *testing.T) (string, pgtype.UUID) {
@@ -105,6 +112,36 @@ func TestScopeAuthorizer_ChatRequiresCreator(t *testing.T) {
 	ok, err = a.AuthorizeScope(ctx, creatorStr, wsStr, realtime.ScopeChat, missingUUID.String())
 	if err != nil || ok {
 		t.Fatalf("unknown session must be denied: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestScopeAuthorizer_TelegramChatAllowsCurrentAgentOwner(t *testing.T) {
+	wsStr, wsUUID := mustUUID(t)
+	_, creatorUUID := mustUUID(t)
+	ownerStr, ownerUUID := mustUUID(t)
+	peerStr, _ := mustUUID(t)
+	sessStr, sessUUID := mustUUID(t)
+	_, agentUUID := mustUUID(t)
+
+	q := &fakeScopeQuerier{
+		sessions: map[[16]byte]db.ChatSession{
+			sessUUID.Bytes: {
+				ID: sessUUID, WorkspaceID: wsUUID, CreatorID: creatorUUID, AgentID: agentUUID,
+				SourceChannelType: pgtype.Text{String: "telegram", Valid: true},
+			},
+		},
+		agents: map[[16]byte]db.Agent{
+			agentUUID.Bytes: {ID: agentUUID, OwnerID: ownerUUID},
+		},
+	}
+	a := newScopeAuthorizer(q)
+	ok, err := a.AuthorizeScope(context.Background(), ownerStr, wsStr, realtime.ScopeChat, sessStr)
+	if err != nil || !ok {
+		t.Fatalf("Telegram agent owner should be allowed: ok=%v err=%v", ok, err)
+	}
+	ok, err = a.AuthorizeScope(context.Background(), peerStr, wsStr, realtime.ScopeChat, sessStr)
+	if err != nil || ok {
+		t.Fatalf("workspace peer should remain denied: ok=%v err=%v", ok, err)
 	}
 }
 
@@ -201,6 +238,9 @@ func (failingScopeQuerier) GetIssue(context.Context, pgtype.UUID) (db.Issue, err
 func (failingScopeQuerier) GetChatSession(context.Context, pgtype.UUID) (db.ChatSession, error) {
 	return db.ChatSession{}, errors.New("connection reset by peer")
 }
+func (failingScopeQuerier) GetAgent(context.Context, pgtype.UUID) (db.Agent, error) {
+	return db.Agent{}, errors.New("connection reset by peer")
+}
 
 // errOnInnerQuerier succeeds for GetAgentTask (so the task path reaches its
 // inner lookups) but fails GetIssue / GetChatSession with a non-ErrNoRows
@@ -217,6 +257,9 @@ func (*errOnInnerQuerier) GetIssue(context.Context, pgtype.UUID) (db.Issue, erro
 }
 func (*errOnInnerQuerier) GetChatSession(context.Context, pgtype.UUID) (db.ChatSession, error) {
 	return db.ChatSession{}, errors.New("connection reset by peer")
+}
+func (*errOnInnerQuerier) GetAgent(context.Context, pgtype.UUID) (db.Agent, error) {
+	return db.Agent{}, errors.New("connection reset by peer")
 }
 
 // TestScopeAuthorizer_DoesNotSwallowQueryErrors pins #6037: a real database
@@ -278,5 +321,38 @@ func TestScopeAuthorizer_MissingResourceIsPlainDenial(t *testing.T) {
 	}
 	if ok, err := a.AuthorizeScope(ctx, userStr, wsStr, realtime.ScopeChat, missingChat); err != nil || ok {
 		t.Fatalf("missing chat session must be a plain denial: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestScopeAuthorizer_GuestHistoryAllowsOnlyCurrentAgentOwner(t *testing.T) {
+	wsStr, wsUUID := mustUUID(t)
+	installerStr, installerUUID := mustUUID(t)
+	ownerStr, ownerUUID := mustUUID(t)
+	sessStr, sessUUID := mustUUID(t)
+	taskStr, taskUUID := mustUUID(t)
+	_, agentUUID := mustUUID(t)
+	otherWsStr, _ := mustUUID(t)
+	q := &fakeScopeQuerier{
+		tasks: map[[16]byte]db.AgentTaskQueue{taskUUID.Bytes: {ID: taskUUID, ChatSessionID: sessUUID}},
+		sessions: map[[16]byte]db.ChatSession{sessUUID.Bytes: {
+			ID: sessUUID, WorkspaceID: wsUUID, CreatorID: installerUUID, AgentID: agentUUID,
+			SourceChannelType: pgtype.Text{String: "telegram", Valid: true}, Status: "archived", HasGuestHistory: true,
+		}},
+		agents: map[[16]byte]db.Agent{agentUUID.Bytes: {ID: agentUUID, OwnerID: ownerUUID}},
+	}
+	a := newScopeAuthorizer(q)
+	for _, scope := range []struct{ kind, id string }{{realtime.ScopeChat, sessStr}, {realtime.ScopeTask, taskStr}} {
+		if ok, err := a.AuthorizeScope(context.Background(), installerStr, wsStr, scope.kind, scope.id); err != nil || ok {
+			t.Fatalf("%s installer ok=%v err=%v, want denied", scope.kind, ok, err)
+		}
+		if ok, err := a.AuthorizeScope(context.Background(), ownerStr, otherWsStr, scope.kind, scope.id); err != nil || ok {
+			t.Fatalf("%s cross-workspace owner ok=%v err=%v, want denied", scope.kind, ok, err)
+		}
+	}
+	if ok, err := a.AuthorizeScope(context.Background(), ownerStr, wsStr, realtime.ScopeChat, sessStr); err != nil || !ok {
+		t.Fatalf("owner chat ok=%v err=%v, want allowed", ok, err)
+	}
+	if ok, err := a.AuthorizeScope(context.Background(), ownerStr, wsStr, realtime.ScopeTask, taskStr); err != nil || !ok {
+		t.Fatalf("non-creator owner task ok=%v err=%v, want allowed", ok, err)
 	}
 }

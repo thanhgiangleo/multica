@@ -8,12 +8,13 @@ import type { Agent } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../locales/en/common.json";
 import enChat from "../locales/en/chat.json";
+import enZbs from "../locales/en/zbs.json";
 import {
   NavigationProvider,
   type NavigationAdapter,
 } from "../navigation";
 
-const TEST_RESOURCES = { en: { common: enCommon, chat: enChat } };
+const TEST_RESOURCES = { en: { common: enCommon, chat: enChat, zbs: enZbs } };
 
 // These tests target the page-level URL wiring (`?agent=` / `?session=`), so
 // the conversation internals are stubbed and the controller is replaced with
@@ -94,6 +95,8 @@ const storeRef = vi.hoisted(() => ({
 const storeListeners = vi.hoisted(() => new Set<() => void>());
 const availableAgentsRef = vi.hoisted(() => ({ current: [] as Agent[] }));
 const agentsSettledRef = vi.hoisted(() => ({ current: true }));
+const readOnlyRef = vi.hoisted(() => ({ current: false }));
+const sourceChannelRef = vi.hoisted(() => ({ current: "telegram" as "telegram" | "zalo" }));
 const mockStartNewChat = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockSetActiveSession = vi.hoisted(() =>
@@ -126,17 +129,22 @@ vi.mock("./components/use-chat-controller", async () => {
       wsId: "ws-1",
       user: { id: "user-1" },
       agents: availableAgentsRef.current,
+      members: [],
       availableAgents: availableAgentsRef.current,
       agentsSettled: agentsSettledRef.current,
-      sessions: [],
+      sessions: readOnlyRef.current
+        ? [{ id: storeRef.current.activeSessionId, source_channel_type: sourceChannelRef.current }]
+        : [],
       activeSessionId: useSyncExternalStore(
         subscribeToStore,
         () => storeRef.current,
       ).activeSessionId,
       selectedAgentId: null,
-      currentSession: null,
+      currentSession: readOnlyRef.current ? { source_channel_type: sourceChannelRef.current } : null,
       isSessionArchived: false,
+      isReadOnly: readOnlyRef.current,
       isAgentArchived: false,
+      isAgentAccessRevoked: false,
       isAgentRuntimeBound: true,
       activeAgent: availableAgentsRef.current[0] ?? null,
       noAgent: false,
@@ -248,6 +256,8 @@ beforeEach(() => {
   availableAgentsRef.current = [agent];
   agentsSettledRef.current = true;
   platformWorkspace.slug = "acme";
+  readOnlyRef.current = false;
+  sourceChannelRef.current = "telegram";
   layout.width = DESKTOP;
 });
 
@@ -354,6 +364,29 @@ describe("ChatPage URL synchronization", () => {
       expect(replace).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("ChatPage Telegram owner view", () => {
+  it("shows the disclosure and removes the composer for a read-only session", () => {
+    readOnlyRef.current = true;
+    storeRef.current = { activeSessionId: "telegram-session" };
+    renderPage("session=telegram-session");
+
+    expect(screen.getByText(enZbs.chat.telegram_read_only.banner)).toBeInTheDocument();
+    expect(screen.queryByText("chat-input")).not.toBeInTheDocument();
+  });
+});
+
+describe("ChatPage Zalo owner view", () => {
+  it("shows Zalo disclosure and removes composer", () => {
+    readOnlyRef.current = true;
+    sourceChannelRef.current = "zalo";
+    storeRef.current = { activeSessionId: "zalo-session" };
+    renderPage("session=zalo-session");
+    expect(screen.getByText(enZbs.chat.zalo_read_only.banner)).toBeInTheDocument();
+    expect(screen.queryByText(enZbs.chat.telegram_read_only.banner)).not.toBeInTheDocument();
+    expect(screen.queryByText("chat-input")).not.toBeInTheDocument();
+  });
 });
 
 describe("ChatPage ?agent= deep link", () => {

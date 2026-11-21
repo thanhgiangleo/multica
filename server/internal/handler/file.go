@@ -235,7 +235,7 @@ func (h *Handler) buildMarkdownURL(a db.Attachment, id string) string {
 	relPath := util.AttachmentDownloadPath(id)
 	publicURL := strings.TrimRight(h.cfg.PublicURL, "/")
 
-	if h.storageURLIsPubliclyReadable(a.Url) {
+	if h.storageURLIsPubliclyReadable(a.Url) && !h.isLocalWorkspaceObject(a.Url) {
 		return a.Url
 	}
 
@@ -243,6 +243,17 @@ func (h *Handler) buildMarkdownURL(a db.Attachment, id string) string {
 		return publicURL + relPath
 	}
 	return relPath
+}
+
+func (h *Handler) isLocalWorkspaceObject(rawURL string) bool {
+	if _, ok := h.Storage.(*storage.LocalStorage); !ok {
+		return false
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(parsed.Path, "/uploads/"+workspaceUploadNamespace)
 }
 
 // storageURLIsPubliclyReadable returns true when the deployment has signaled
@@ -780,6 +791,9 @@ func (h *Handler) loadAttachmentForRequest(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return db.Attachment{}, false
 	}
+	if !h.chatAttachmentReadable(w, r, att) {
+		return db.Attachment{}, false
+	}
 
 	return att, true
 }
@@ -798,10 +812,10 @@ func (h *Handler) loadAttachmentForRequest(w http.ResponseWriter, r *http.Reques
 // workspace. This helper keeps the URL clean (`/api/attachments/{id}/download`)
 // and treats the attachment id + cookie/Bearer auth as sufficient.
 //
-// Membership uses the same 404-on-deny shape as ServeLocalUpload so the
-// route does not act as an IDOR oracle for attachment IDs that happen to
-// belong to a different workspace. The membership cache fast path mirrors
-// canReadWorkspaceUpload exactly.
+// Membership uses a 404-on-deny shape so the route does not act as an IDOR
+// oracle for attachment IDs that happen to belong to a different workspace.
+// The membership cache avoids repeating the workspace lookup for native media
+// loads while the per-Chat authorization below remains request-time.
 func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Request) (db.Attachment, bool) {
 	attachmentID := chi.URLParam(r, "id")
 	attUUID, ok := parseUUIDOrBadRequest(w, attachmentID, "attachment id")
@@ -811,8 +825,7 @@ func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Reque
 	att, err := h.Queries.GetAttachmentByIDOnly(r.Context(), attUUID)
 	if err != nil {
 		// 404 (not 403/401) so non-member and non-existent look identical
-		// to outside callers. Same shape as ServeLocalUpload's
-		// canReadWorkspaceUpload deny path.
+		// to outside callers.
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return db.Attachment{}, false
 	}
@@ -827,14 +840,21 @@ func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return db.Attachment{}, false
 	}
-	if h.MembershipCache.Get(r.Context(), userID, workspaceID) {
-		return att, true
+	// Chat access can be revoked independently of workspace membership, and
+	// removed members must not keep reading via a cached membership entry.
+	if att.ChatSessionID.Valid || !h.MembershipCache.Get(r.Context(), userID, workspaceID) {
+		if _, err := h.getWorkspaceMember(r.Context(), userID, workspaceID); err != nil {
+			writeError(w, http.StatusNotFound, "attachment not found")
+			return db.Attachment{}, false
+		}
+		if !att.ChatSessionID.Valid {
+			h.MembershipCache.Set(r.Context(), userID, workspaceID)
+		}
 	}
-	if _, err := h.getWorkspaceMember(r.Context(), userID, workspaceID); err != nil {
+	if att.ChatSessionID.Valid && !h.canReadChatAttachment(r, userID, att) {
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return db.Attachment{}, false
 	}
-	h.MembershipCache.Set(r.Context(), userID, workspaceID)
 	return att, true
 }
 
@@ -958,21 +978,31 @@ func shouldProxyAttachmentURL(rawURL string) bool {
 	return false
 }
 
-// ServeLocalUpload serves a local-disk object from the public /uploads/*
-// route. It carries the same preview security headers as the authenticated
-// download endpoint so self-hosted deployments — same-origin or split
-// frontend/backend origins — can inline-render images and iframe-preview
-// documents (PDF/HTML) fetched straight from the static route. Without these
-// headers the global "frame-ancestors 'none'" policy blocks those previews.
-// See MUL-3821 / #4477.
+// ServeLocalUpload serves user-scoped local objects directly. Legacy workspace
+// URLs with an attachment ID redirect to the authenticated download route;
+// channel media keys have no attachment ID and fail closed. Never stream
+// workspace bytes from this public route.
 func (h *Handler) ServeLocalUpload(w http.ResponseWriter, r *http.Request) {
 	local, ok := h.Storage.(*storage.LocalStorage)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	h.setAttachmentPreviewSecurityHeaders(w)
 	key := strings.TrimPrefix(r.URL.Path, "/uploads/")
+	cleanKey := strings.TrimPrefix(path.Clean("/"+key), "/")
+	if cleanKey == "workspaces" || strings.HasPrefix(cleanKey, "workspaces/") {
+		parts := strings.Split(cleanKey, "/")
+		if len(parts) == 3 {
+			if id, ok := attachmentIDFromStorageKey(cleanKey); ok {
+				downloadURL := strings.TrimRight(h.cfg.PublicURL, "/") + util.AttachmentDownloadPath(uuidToString(id))
+				http.Redirect(w, r, downloadURL, http.StatusFound)
+				return
+			}
+		}
+		http.NotFound(w, r)
+		return
+	}
+	h.setAttachmentPreviewSecurityHeaders(w)
 	local.ServeFile(w, r, key)
 }
 
@@ -1389,6 +1419,9 @@ func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	// deleted only with their target issue, workspace, or abandoned context.
 	if att.SourceContextID.Valid {
 		writeError(w, http.StatusNotFound, "attachment not found")
+		return
+	}
+	if !h.chatAttachmentDeletable(w, r, att) {
 		return
 	}
 

@@ -48,7 +48,7 @@ func TestReplyNeedsBindingDoesNotMintBearerLinkInGroup(t *testing.T) {
 	inst := engine.ResolvedInstallation{
 		ID:          telegramTestUUID(1),
 		WorkspaceID: telegramTestUUID(2),
-		Platform:    db.ChannelInstallation{Config: []byte(`{"bot_token_encrypted":"MTIzOnNlY3JldA=="}`)},
+		Platform:    db.ChannelInstallation{Config: []byte(`{"bot_username":"multica_test_bot","bot_token_encrypted":"MTIzOnNlY3JldA=="}`)},
 	}
 	msg := channel.InboundMessage{Source: channel.Source{
 		ChatID: "42", ChatType: channel.ChatTypeGroup, SenderID: "telegram-user",
@@ -62,11 +62,67 @@ func TestReplyNeedsBindingDoesNotMintBearerLinkInGroup(t *testing.T) {
 	if minter.calls != 0 {
 		t.Fatalf("Mint called %d times for a group prompt", minter.calls)
 	}
-	if !strings.Contains(got.Text, msgBindingGroupHint) {
-		t.Fatalf("group prompt = %q, want %q", got.Text, msgBindingGroupHint)
+	if !strings.Contains(got.Text, msgGroupUnbound) {
+		t.Fatalf("group prompt = %q, want %q", got.Text, msgGroupUnbound)
 	}
 	if strings.Contains(got.Text, "secret-token") || strings.Contains(got.Text, "multica.example") {
 		t.Fatalf("group prompt exposed a redeem link: %q", got.Text)
+	}
+	if !strings.Contains(got.Text, "https://t.me/multica_test_bot?start=pair") {
+		t.Fatalf("group prompt did not link to the bot's private chat: %q", got.Text)
+	}
+}
+
+func TestReplyDeniedGroupMessageRequestsAccess(t *testing.T) {
+	var got sendMessageParams
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1,"chat":{"id":42,"type":"group"}}}`))
+	}))
+	defer srv.Close()
+
+	r := NewOutboundReplier(OutboundReplierConfig{
+		APIBase: srv.URL, HTTPClient: srv.Client(), Logger: testLogger(),
+	})
+	inst := engine.ResolvedInstallation{
+		Platform: db.ChannelInstallation{Config: []byte(`{"bot_token_encrypted":"MTIzOnNlY3JldA=="}`)},
+	}
+	msg := channel.InboundMessage{
+		MessageID: "42:8", AddressedToBot: true,
+		Source: channel.Source{ChatID: "42", ChatType: channel.ChatTypeGroup},
+	}
+
+	r.Reply(context.Background(), inst, msg, engine.Result{
+		Outcome: engine.OutcomeDropped, DropReason: engine.DropReasonInvocationDenied,
+	})
+
+	if got.Text != msgAccessDenied {
+		t.Fatalf("group refusal = %q, want %q", got.Text, msgAccessDenied)
+	}
+}
+
+func TestReplyDeniedPrivateMessageRequestsAccess(t *testing.T) {
+	var got sendMessageParams
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1,"chat":{"id":42,"type":"private"}}}`))
+	}))
+	defer srv.Close()
+
+	r := NewOutboundReplier(OutboundReplierConfig{APIBase: srv.URL, HTTPClient: srv.Client(), Logger: testLogger()})
+	inst := engine.ResolvedInstallation{Platform: db.ChannelInstallation{Config: []byte(`{"bot_token_encrypted":"MTIzOnNlY3JldA=="}`)}}
+	msg := channel.InboundMessage{MessageID: "42:8", Source: channel.Source{ChatID: "42", ChatType: channel.ChatTypeP2P}}
+	r.Reply(context.Background(), inst, msg, engine.Result{
+		Outcome: engine.OutcomeDropped, DropReason: engine.DropReasonNonWorkspaceMember,
+	})
+	if got.Text != msgNotMember {
+		t.Fatalf("private refusal = %q, want %q", got.Text, msgNotMember)
 	}
 }
 
@@ -96,7 +152,7 @@ func TestReplyNeedsBindingInPrivateChatMintsQuotedLink(t *testing.T) {
 	}
 	r.Reply(context.Background(), inst, msg, engine.Result{Outcome: engine.OutcomeNeedsBinding})
 
-	if minter.calls != 1 || !strings.Contains(got.Text, "https://multica.example/telegram/bind?token=one-time-token") {
+	if minter.calls != 1 || !strings.Contains(got.Text, "https://multica.example/telegram/bind?token=one-time-token") || !strings.Contains(got.Text, "agent owner can view") {
 		t.Fatalf("binding prompt = %+v; mint calls = %d", got, minter.calls)
 	}
 	if got.ReplyParameters == nil || got.ReplyParameters.MessageID != 7 || !got.ReplyParameters.AllowSendingWithoutReply {
@@ -130,13 +186,13 @@ func TestReplyCoversCommandAndIssueOutcomes(t *testing.T) {
 		{Outcome: engine.OutcomeChatStarted},
 		{Outcome: engine.OutcomeIssueUsage},
 		{Outcome: engine.OutcomeIngested, IssueID: issueID, IssueIdentifier: "MUL-7", IssueTitle: "Title", IssueDuplicate: true},
-		{Outcome: engine.OutcomeDropped, DropReason: engine.DropReasonNonWorkspaceMember},
+		{Outcome: engine.OutcomeDropped, DropReason: engine.DropReasonInvocationDenied},
 		{Outcome: engine.OutcomeDropped, DropReason: engine.DropReasonRevokedInstallation},
 	} {
 		r.Reply(context.Background(), inst, msg, res)
 	}
 
-	want := []string{msgFreshPending, msgChatStarted, msgIssueUsage, issueDuplicateText(engine.Result{IssueID: issueID, IssueIdentifier: "MUL-7", IssueTitle: "Title"}), msgIssueNotMember, msgIssueDisabled}
+	want := []string{msgFreshPending, msgChatStarted, msgIssueUsage, issueDuplicateText(engine.Result{IssueID: issueID, IssueIdentifier: "MUL-7", IssueTitle: "Title"}), msgAccessDenied, msgIssueDisabled}
 	if len(got) != len(want) {
 		t.Fatalf("got %d replies, want %d: %+v", len(got), len(want), got)
 	}
@@ -156,7 +212,7 @@ func TestDroppedReplyOnlyAnswersAddressedIssueCommands(t *testing.T) {
 	if got := droppedReplyText(res, channel.InboundMessage{Text: "hello", AddressedToBot: true}); got != "" {
 		t.Fatalf("plain message reply = %q", got)
 	}
-	if got := droppedReplyText(res, channel.InboundMessage{Text: "/issue title", AddressedToBot: false}); got != "" {
+	if got := droppedReplyText(res, channel.InboundMessage{Text: "/issue title", AddressedToBot: false, Source: channel.Source{ChatType: channel.ChatTypeGroup}}); got != "" {
 		t.Fatalf("unaddressed issue reply = %q", got)
 	}
 }

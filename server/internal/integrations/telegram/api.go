@@ -76,19 +76,29 @@ func retryAfter(err error) (time.Duration, bool) {
 
 // botAPI is one bot's API client.
 type botAPI struct {
-	base   string // API host, no trailing slash
-	token  string
-	client *http.Client
+	base        string // API host or relay dynamic endpoint, no trailing slash
+	token       string
+	relayAPIKey string
+	configErr   error
+	client      *http.Client
 }
 
 func newBotAPI(base, token string, client *http.Client) *botAPI {
+	var relayAPIKey string
+	var configErr error
 	if base == "" {
-		base = defaultAPIBase
+		base, relayAPIKey, configErr = telegramAPIEndpointFromEnv()
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 65 * time.Second}
 	}
-	return &botAPI{base: base, token: token, client: client}
+	return &botAPI{
+		base:        strings.TrimRight(base, "/"),
+		token:       token,
+		relayAPIKey: relayAPIKey,
+		configErr:   configErr,
+		client:      client,
+	}
 }
 
 // envelope is the Bot API response wrapper.
@@ -106,6 +116,9 @@ type envelope struct {
 // out is nil). API-level failures return *apiError; a 409 on getUpdates is
 // mapped by the caller.
 func (a *botAPI) call(ctx context.Context, method string, params any, out any) error {
+	if a.configErr != nil {
+		return a.configErr
+	}
 	var body io.Reader
 	if params != nil {
 		buf, err := json.Marshal(params)
@@ -114,19 +127,20 @@ func (a *botAPI) call(ctx context.Context, method string, params any, out any) e
 		}
 		body = bytes.NewReader(buf)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.base+"/bot"+a.token+"/"+method, body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.methodURL(method), body)
 	if err != nil {
 		return fmt.Errorf("telegram: build %s request: %w", method, err)
 	}
 	if params != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	a.applyRelayHeaders(req)
 	return a.do(req, method, out)
 }
 
 // do performs one prepared Bot API request and decodes the envelope.
 func (a *botAPI) do(req *http.Request, method string, out any) error {
-	resp, err := a.client.Do(req)
+	resp, err := a.perform(req)
 	if err != nil {
 		return &requestError{method: method, cause: err}
 	}
@@ -234,17 +248,20 @@ func (a *botAPI) GetFile(ctx context.Context, fileID string) (File, error) {
 // DownloadFile fetches a file the getFile call located. The download host
 // puts the bot token in the URL, so failures are reported without it.
 func (a *botAPI) DownloadFile(ctx context.Context, filePath string, maxBytes int64) ([]byte, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.base+"/file/bot"+a.token+"/"+strings.TrimPrefix(filePath, "/"), nil)
+	req, err := a.newFileDownloadRequest(ctx, filePath, maxBytes)
 	if err != nil {
-		return nil, "", errors.New("telegram: build file download request failed")
+		return nil, "", err
 	}
-	resp, err := a.client.Do(req)
+	resp, err := a.perform(req)
 	if err != nil {
 		return nil, "", &requestError{method: "downloadFile", cause: err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, "", fmt.Errorf("telegram: file download: http %d", resp.StatusCode)
+	}
+	if resp.ContentLength > maxBytes {
+		return nil, "", fmt.Errorf("telegram: file exceeds the %d byte download limit", maxBytes)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
@@ -297,11 +314,15 @@ func (a *botAPI) SendMedia(ctx context.Context, p sendMediaParams) (Message, err
 		return Message{}, fmt.Errorf("telegram: encode media upload: %w", err)
 	}
 	method := "send" + strings.ToUpper(p.Field[:1]) + p.Field[1:]
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.base+"/bot"+a.token+"/"+method, &body)
+	if a.configErr != nil {
+		return Message{}, a.configErr
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.methodURL(method), &body)
 	if err != nil {
 		return Message{}, fmt.Errorf("telegram: build %s request: %w", method, err)
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+	a.applyRelayHeaders(req)
 	var m Message
 	return m, a.do(req, method, &m)
 }

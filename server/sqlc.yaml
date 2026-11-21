@@ -2,7 +2,9 @@ version: "2"
 sql:
   - engine: "postgresql"
     queries: "pkg/db/queries/"
-    schema: "migrations/"
+    schema:
+      - "migrations/"
+      - "migrations_zbs/"
     gen:
       go:
         package: "db"
@@ -14,3 +16,23 @@ sql:
           - column: "issue_wakeup.condition"
             go_type: "encoding/json.RawMessage"
             nullable: true
+# zbs: fork objects carry the zbs_ prefix in the database; keep their Go names.
+overrides:
+  go:
+    rename:
+      zbs_is_shadow: IsShadow
+      zbs_has_guest_history: HasGuestHistory
+      zbs_source_channel_type: SourceChannelType
+      zbs_source_channel_chat_type: SourceChannelChatType
+      zbs_sender_user_id: SenderUserID
+      zbs_sender_external_id: SenderExternalID
+      zbs_sender_display_name: SenderDisplayName
+      zbs_guest_shadow_user_id: GuestShadowUserID
+      zbs_guest_grant_generation: GuestGrantGeneration
+      zbs_telegram_guest_invite: TelegramGuestInvite
+      zbs_telegram_guest_grant: TelegramGuestGrant
+      zbs_telegram_guest_attempt: TelegramGuestAttempt
+      zbs_zalo_guest_invite: ZaloGuestInvite
+      zbs_zalo_guest_grant: ZaloGuestGrant
+      zbs_zalo_guest_attempt: ZaloGuestAttempt
+      zbs_zalo_update_inbox: ZaloUpdateInbox

@@ -24,6 +24,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/zbs/credential"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -38,6 +39,8 @@ func (e SignupError) Error() string {
 
 var ErrSignupProhibited = SignupError{Message: "user registration is disabled on this self-hosted instance"}
 var ErrEmailNotAllowed = SignupError{Message: "email address or domain not allowed on this instance"}
+
+var errShadowLogin = errors.New("account disabled")
 
 const (
 	googleLoginCodeAccountDisabled     = "account_disabled"
@@ -159,6 +162,9 @@ func isSixDigitCode(code string) bool {
 }
 
 func (h *Handler) issueJWT(user db.User) (string, error) {
+	if !credential.HumanAccount(user.IsShadow) {
+		return "", errShadowLogin
+	}
 	if auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
 		return "", auth.ErrTemporarilyDisabledUser
 	}
@@ -187,6 +193,9 @@ func (h *Handler) issueJWT(user db.User) (string, error) {
 // event fires on that edge, covering both the verification-code and Google
 // OAuth entry points.
 func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.User, isNew bool, err error) {
+	if credential.ReservedEmail(email) {
+		return db.User{}, false, errShadowLogin
+	}
 	if auth.IsTemporarilyDisabledUserEmail(email) {
 		return db.User{}, false, auth.ErrTemporarilyDisabledUser
 	}
@@ -195,6 +204,9 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 	isNew = isNotFound(err)
 	if err != nil && !isNew {
 		return db.User{}, false, err
+	}
+	if !isNew && !credential.HumanAccount(user.IsShadow) {
+		return db.User{}, false, errShadowLogin
 	}
 	if !isNew && auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
 		return db.User{}, false, auth.ErrTemporarilyDisabledUser
@@ -319,6 +331,10 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 		return
 	}
+	if credential.ReservedEmail(email) {
+		writeJSON(w, http.StatusOK, map[string]string{"message": "Verification code sent"})
+		return
+	}
 
 	// Check signup restrictions before sending magic link
 	existingUser, err := h.Queries.GetUserByEmail(r.Context(), email)
@@ -341,6 +357,10 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		if !credential.HumanAccount(existingUser.IsShadow) {
+			writeJSON(w, http.StatusOK, map[string]string{"message": "Verification code sent"})
+			return
+		}
 		// User already exists → always allowed to login
 		if auth.IsTemporarilyDisabledUser(uuidToString(existingUser.ID), existingUser.Email) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
@@ -434,7 +454,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 
 	user, isNew, err := h.findOrCreateUser(r.Context(), email)
 	if err != nil {
-		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
+		if errors.Is(err, auth.ErrTemporarilyDisabledUser) || errors.Is(err, errShadowLogin) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 			return
 		}
@@ -453,7 +473,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 
 	tokenString, err := h.issueJWT(user)
 	if err != nil {
-		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
+		if errors.Is(err, auth.ErrTemporarilyDisabledUser) || errors.Is(err, errShadowLogin) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 			return
 		}
@@ -530,7 +550,7 @@ type googleUserInfo struct {
 
 func writeGoogleLoginActionableError(w http.ResponseWriter, err error) bool {
 	switch {
-	case errors.Is(err, auth.ErrTemporarilyDisabledUser):
+	case errors.Is(err, auth.ErrTemporarilyDisabledUser), errors.Is(err, errShadowLogin):
 		writeErrorCode(w, http.StatusForbidden, googleLoginCodeAccountDisabled, auth.TemporarilyDisabledUserError)
 	case errors.Is(err, ErrSignupProhibited):
 		writeErrorCode(w, http.StatusForbidden, googleLoginCodeSignupProhibited, ErrSignupProhibited.Error())
@@ -768,7 +788,7 @@ func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
 
 	tokenString, err := h.issueJWT(user)
 	if err != nil {
-		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
+		if errors.Is(err, auth.ErrTemporarilyDisabledUser) || errors.Is(err, errShadowLogin) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 			return
 		}

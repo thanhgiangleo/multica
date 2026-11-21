@@ -73,6 +73,9 @@ interface ChatMessageListProps {
   /** The list became visible to the reader — on reveal, and on each reactivation after it. */
   onRevealed?: () => void;
   messages: ChatMessage[];
+  /** Current Multica member names keyed by user id. Channel snapshots remain
+   * the fallback after a member leaves or changes their profile. */
+  senderNames?: Readonly<Record<string, string>>;
   /**
    * Server-authoritative pending-task snapshot. `null` / undefined means
    * no in-flight task — list renders without StatusPill.
@@ -146,6 +149,12 @@ function messageRowKey(message: ChatMessage): string {
     : message.id;
 }
 
+function maskedExternalSenderID(value: string | null | undefined): string {
+  const externalID = value?.trim();
+  if (!externalID) return "";
+  return externalID.length <= 4 ? "****" : `***${externalID.slice(-4)}`;
+}
+
 function ChatListHeader({ context }: { context?: ChatListContext }) {
   const { t } = useT("chat");
   return (
@@ -190,6 +199,7 @@ export function ChatMessageList({
   revealKey = null,
   onRevealed,
   messages,
+  senderNames,
   pendingTask,
   availability,
   firstItemIndex = 0,
@@ -397,6 +407,7 @@ export function ChatMessageList({
           >
             <MessageBubble
               item={item}
+              senderNames={senderNames}
               isPending={!!pendingTaskId && item.taskId === pendingTaskId}
               transformContent={transformContent}
               onQuickAction={onQuickAction}
@@ -462,6 +473,7 @@ function ChatSkeletonBody() {
 // history stays inert while only the live footer updates.
 const MessageBubble = memo(function MessageBubble({
   item,
+  senderNames,
   isPending,
   transformContent,
   onQuickAction,
@@ -472,6 +484,7 @@ const MessageBubble = memo(function MessageBubble({
   starterCardsMessageId,
 }: {
   item: ChatRenderItem;
+  senderNames?: Readonly<Record<string, string>>;
   isPending: boolean;
   transformContent?: (content: string) => string;
   onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
@@ -499,9 +512,18 @@ const MessageBubble = memo(function MessageBubble({
   const { message } = item;
 
   if (message.role === "user") {
+    const senderLabel =
+      (message.sender_user_id ? senderNames?.[message.sender_user_id]?.trim() : "") ||
+      message.sender_display_name?.trim() ||
+      maskedExternalSenderID(message.sender_external_id);
     return (
       <div className="flex justify-end">
         <div className="rounded-2xl bg-muted px-3.5 py-2 text-body max-w-[80%] break-words">
+          {senderLabel && (
+            <div className="mb-1 truncate text-micro font-medium text-muted-foreground">
+              {senderLabel}
+            </div>
+          )}
           {/* User messages are authored as markdown in ContentEditor, so they
            * render through the SAME RichContent as assistant replies and as
            * Issue/Comment — a Mermaid fence a user pastes is a diagram here

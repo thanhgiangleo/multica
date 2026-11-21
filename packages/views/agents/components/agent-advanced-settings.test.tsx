@@ -63,6 +63,10 @@ const slackListingRef = vi.hoisted(() => ({
 const telegramListingRef = vi.hoisted(() => ({
   current: { installations: [] as unknown[], configured: false },
 }));
+const zbsConfiguredRef = vi.hoisted(() => ({ current: false }));
+vi.mock("../../zbs/channels", () => ({
+  useZbsIntegrationsConfigured: () => zbsConfiguredRef.current,
+}));
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
 }));
@@ -181,6 +185,7 @@ const sectionNames = () =>
   screen.getAllByRole("tab").map((tab) => tab.textContent);
 
 beforeEach(() => {
+  zbsConfiguredRef.current = false;
   larkListingRef.current = { installations: [], configured: false };
   slackListingRef.current = { installations: [], configured: false };
   telegramListingRef.current = { installations: [], configured: false };
@@ -230,6 +235,13 @@ describe("AgentAdvancedSettings Integrations section visibility", () => {
     expect(
       await screen.findByRole("tab", { name: /^Integrations$/i }),
     ).toBeInTheDocument();
+  });
+
+  it("opens Integrations in the redesigned settings dialog for a Zalo-only deployment", () => {
+    zbsConfiguredRef.current = true;
+    renderDialog([makeRuntime("claude")], { section: "integrations", canEdit: false });
+    expect(screen.getByRole("tab", { name: /^Integrations$/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("integrations-tab")).toBeInTheDocument();
   });
 
   it("hides Integrations when no channel integration is configured", () => {

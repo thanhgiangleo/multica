@@ -79,9 +79,9 @@ func TestResolveAvatarURL_CloudFrontSignedRewrites(t *testing.T) {
 	}
 }
 
-// TestResolveAvatarURL_LocalStorageUnchanged — LocalStorage objects are served
-// by the public /uploads/* route, so they are already loadable as-is.
-func TestResolveAvatarURL_LocalStorageUnchanged(t *testing.T) {
+// Local workspace avatars use the signed endpoint; raw workspace URLs now
+// redirect to the authenticated attachment endpoint.
+func TestResolveAvatarURL_LocalStorageWorkspaceAvatarUsesSignedEndpoint(t *testing.T) {
 	local := storage.NewLocalStorageFromEnv()
 	if local == nil {
 		t.Skip("local storage unavailable")
@@ -89,8 +89,8 @@ func TestResolveAvatarURL_LocalStorageUnchanged(t *testing.T) {
 	withAvatarStorage(t, local, "")
 
 	raw := local.ObjectURL(testAvatarKey)
-	if got := testHandler.resolveAvatarURL(raw); got != raw {
-		t.Fatalf("resolveAvatarURL = %q, want unchanged %q", got, raw)
+	if got, want := testHandler.resolveAvatarURL(raw), avatarURLPath(testAvatarKey); got != want {
+		t.Fatalf("resolveAvatarURL = %q, want %q", got, want)
 	}
 }
 

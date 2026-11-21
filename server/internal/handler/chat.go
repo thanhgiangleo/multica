@@ -176,6 +176,12 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	reader, err := h.chatReaderFromRequest(r, userID)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "chat sessions are not available to this actor")
+		return
+	}
+
 	status := r.URL.Query().Get("status")
 
 	// Two call sites → two row types with identical shape. Collect into a
@@ -195,20 +201,27 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 			if _, ok := allowed[uuidToString(s.AgentID)]; !ok {
 				continue
 			}
+			if !reader.ListVisible(s.ID, s.CreatorID, s.HasGuestHistory) {
+				continue
+			}
 			resp = append(resp, ChatSessionResponse{
-				ID:          uuidToString(s.ID),
-				WorkspaceID: uuidToString(s.WorkspaceID),
-				AgentID:     uuidToString(s.AgentID),
-				CreatorID:   uuidToString(s.CreatorID),
-				ProjectID:   uuidToPtr(s.ProjectID),
-				Title:       s.Title,
-				Status:      s.Status,
-				HasUnread:   s.UnreadCount > 0,
-				UnreadCount: int(s.UnreadCount),
-				LastMessage: buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
-				Pinned:      s.PinnedAt.Valid,
-				CreatedAt:   timestampToString(s.CreatedAt),
-				UpdatedAt:   timestampToString(s.UpdatedAt),
+				ID:                    uuidToString(s.ID),
+				WorkspaceID:           uuidToString(s.WorkspaceID),
+				AgentID:               uuidToString(s.AgentID),
+				CreatorID:             uuidToString(s.CreatorID),
+				ProjectID:             uuidToPtr(s.ProjectID),
+				Title:                 s.Title,
+				Status:                s.Status,
+				AccessMode:            chatAccessMode(s.ReadOnly),
+				ReadOnly:              s.ReadOnly,
+				SourceChannelType:     textToString(s.SourceChannelType),
+				SourceChannelChatType: textToString(s.SourceChannelChatType),
+				HasUnread:             s.UnreadCount > 0,
+				UnreadCount:           int(s.UnreadCount),
+				LastMessage:           buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
+				Pinned:                s.PinnedAt.Valid,
+				CreatedAt:             timestampToString(s.CreatedAt),
+				UpdatedAt:             timestampToString(s.UpdatedAt),
 			})
 		}
 	} else {
@@ -225,20 +238,27 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 			if _, ok := allowed[uuidToString(s.AgentID)]; !ok {
 				continue
 			}
+			if !reader.ListVisible(s.ID, s.CreatorID, s.HasGuestHistory) {
+				continue
+			}
 			resp = append(resp, ChatSessionResponse{
-				ID:          uuidToString(s.ID),
-				WorkspaceID: uuidToString(s.WorkspaceID),
-				AgentID:     uuidToString(s.AgentID),
-				CreatorID:   uuidToString(s.CreatorID),
-				ProjectID:   uuidToPtr(s.ProjectID),
-				Title:       s.Title,
-				Status:      s.Status,
-				HasUnread:   s.UnreadCount > 0,
-				UnreadCount: int(s.UnreadCount),
-				LastMessage: buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
-				Pinned:      s.PinnedAt.Valid,
-				CreatedAt:   timestampToString(s.CreatedAt),
-				UpdatedAt:   timestampToString(s.UpdatedAt),
+				ID:                    uuidToString(s.ID),
+				WorkspaceID:           uuidToString(s.WorkspaceID),
+				AgentID:               uuidToString(s.AgentID),
+				CreatorID:             uuidToString(s.CreatorID),
+				ProjectID:             uuidToPtr(s.ProjectID),
+				Title:                 s.Title,
+				Status:                s.Status,
+				AccessMode:            chatAccessMode(s.ReadOnly),
+				ReadOnly:              s.ReadOnly,
+				SourceChannelType:     textToString(s.SourceChannelType),
+				SourceChannelChatType: textToString(s.SourceChannelChatType),
+				HasUnread:             s.UnreadCount > 0,
+				UnreadCount:           int(s.UnreadCount),
+				LastMessage:           buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
+				Pinned:                s.PinnedAt.Valid,
+				CreatedAt:             timestampToString(s.CreatedAt),
+				UpdatedAt:             timestampToString(s.UpdatedAt),
 			})
 		}
 	}
@@ -267,6 +287,10 @@ func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request,
 		return db.ChatSession{}, false
 	}
 	if uuidToString(session.CreatorID) != userID {
+		writeError(w, http.StatusForbidden, "not your chat session")
+		return db.ChatSession{}, false
+	}
+	if !h.creatorKeepsChatAccess(r, userID, session) {
 		writeError(w, http.StatusForbidden, "not your chat session")
 		return db.ChatSession{}, false
 	}
@@ -326,12 +350,14 @@ func (h *Handler) GetChatSession(w http.ResponseWriter, r *http.Request) {
 	workspaceID := ctxWorkspaceID(r.Context())
 	sessionID := chi.URLParam(r, "sessionId")
 
-	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	session, ok := h.gatePublicChatSessionForReader(w, r, userID, workspaceID, sessionID)
 	if !ok {
 		return
 	}
 
 	resp := chatSessionToResponse(session)
+	resp.ReadOnly = uuidToString(session.CreatorID) != userID
+	resp.AccessMode = chatAccessMode(resp.ReadOnly)
 	// hydrateChatSessionChannelMetadata mutates the slice element, so retain a
 	// concrete slice here rather than passing a temporary value to writeJSON.
 	responses := []ChatSessionResponse{resp}
@@ -692,6 +718,9 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !chatSessionDeletable(w, session) {
+		return
+	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
@@ -799,9 +828,10 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	// The workspace has to come from the session we just deleted: the tasks were
 	// cancelled and returned before the delete, so they still carry its id, but
 	// the row they would be resolved through is gone by now.
+	resolvedSessionID := uuidToString(session.ID)
+	defer pinDeletedChatAudience(session)()
 	h.TaskService.BroadcastCancelledTasks(r.Context(), workspaceID, cancelled, reactionTargets)
 
-	resolvedSessionID := uuidToString(session.ID)
 	h.publishChat(protocol.EventChatSessionDeleted, workspaceID, "member", userID, resolvedSessionID, protocol.ChatSessionDeletedPayload{
 		ChatSessionID: resolvedSessionID,
 	})
@@ -1190,7 +1220,7 @@ func (h *Handler) ListChatMessages(w http.ResponseWriter, r *http.Request) {
 	workspaceID := ctxWorkspaceID(r.Context())
 	sessionID := chi.URLParam(r, "sessionId")
 
-	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	session, ok := h.gatePublicChatSessionForReader(w, r, userID, workspaceID, sessionID)
 	if !ok {
 		return
 	}
@@ -1223,7 +1253,7 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 	workspaceID := ctxWorkspaceID(r.Context())
 	sessionID := chi.URLParam(r, "sessionId")
 
-	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	session, ok := h.gatePublicChatSessionForReader(w, r, userID, workspaceID, sessionID)
 	if !ok {
 		return
 	}
@@ -1525,6 +1555,11 @@ func (h *Handler) ListPendingChatTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	reader, err := h.chatReaderFromRequest(r, userID)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "chat tasks are not available to this actor")
+		return
+	}
 	rows, err := h.Queries.ListPendingChatTasksByCreator(r.Context(), db.ListPendingChatTasksByCreatorParams{
 		WorkspaceID: parseUUID(workspaceID),
 		CreatorID:   parseUUID(userID),
@@ -1542,6 +1577,14 @@ func (h *Handler) ListPendingChatTasks(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		agentID := uuidToString(row.AgentID)
 		if _, ok := allowed[agentID]; !ok {
+			continue
+		}
+		visible, err := h.pendingChatTaskVisible(r.Context(), reader, workspaceID, userID, row.ChatSessionID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check chat task access")
+			return
+		}
+		if !visible {
 			continue
 		}
 		items = append(items, PendingChatTaskItem{
@@ -1595,22 +1638,34 @@ func (h *Handler) HasPendingChatTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	agentIDs := make([]pgtype.UUID, 0, len(allowed))
-	for id := range allowed {
-		agentIDs = append(agentIDs, parseUUID(id))
+	reader, err := h.chatReaderFromRequest(r, userID)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "chat tasks are not available to this actor")
+		return
 	}
-
-	hasPending, err := h.Queries.HasPendingChatTasksByCreator(r.Context(), db.HasPendingChatTasksByCreatorParams{
-		WorkspaceID: parseUUID(workspaceID),
-		CreatorID:   parseUUID(userID),
-		AgentIds:    agentIDs,
+	rows, err := h.Queries.ListPendingChatTasksByCreator(r.Context(), db.ListPendingChatTasksByCreatorParams{
+		WorkspaceID: parseUUID(workspaceID), CreatorID: parseUUID(userID),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check pending chat tasks")
 		return
 	}
-
-	writeJSON(w, http.StatusOK, HasPendingChatTasksResponse{HasPending: hasPending})
+	for _, row := range rows {
+		if _, ok := allowed[uuidToString(row.AgentID)]; !ok {
+			continue
+		}
+		visible, err := h.pendingChatTaskVisible(r.Context(), reader, workspaceID, userID, row.ChatSessionID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check chat task access")
+			return
+		}
+		if !visible {
+			continue
+		}
+		writeJSON(w, http.StatusOK, HasPendingChatTasksResponse{HasPending: true})
+		return
+	}
+	writeJSON(w, http.StatusOK, HasPendingChatTasksResponse{HasPending: false})
 }
 
 // GetPendingChatTask returns the current task plus its ordered follow-ups. The
@@ -1839,8 +1894,8 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if task.ChatSessionID.Valid {
-		// Chat privacy: only the member who opened the conversation may
-		// cancel its task, even though the workspace is shared.
+		// Chat privacy: only a reader allowed by the chat read rule may cancel
+		// its task, even though the workspace is shared.
 		cs, err := h.Queries.GetChatSessionInWorkspace(r.Context(), db.GetChatSessionInWorkspaceParams{
 			ID:          task.ChatSessionID,
 			WorkspaceID: wsUUID,
@@ -1849,7 +1904,7 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "task not found")
 			return
 		}
-		if uuidToString(cs.CreatorID) != userID {
+		if !h.mayCancelChatTask(r, userID, cs, queuedOnly) {
 			writeError(w, http.StatusForbidden, "not your task")
 			return
 		}
@@ -1913,13 +1968,17 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 // Response types & helpers
 
 type ChatSessionResponse struct {
-	ID          string  `json:"id"`
-	WorkspaceID string  `json:"workspace_id"`
-	AgentID     string  `json:"agent_id"`
-	CreatorID   string  `json:"creator_id"`
-	ProjectID   *string `json:"project_id"`
-	Title       string  `json:"title"`
-	Status      string  `json:"status"`
+	ID                    string  `json:"id"`
+	WorkspaceID           string  `json:"workspace_id"`
+	AgentID               string  `json:"agent_id"`
+	CreatorID             string  `json:"creator_id"`
+	ProjectID             *string `json:"project_id"`
+	Title                 string  `json:"title"`
+	Status                string  `json:"status"`
+	AccessMode            string  `json:"access_mode"`
+	ReadOnly              bool    `json:"read_only"`
+	SourceChannelType     string  `json:"source_channel_type,omitempty"`
+	SourceChannelChatType string  `json:"source_channel_chat_type,omitempty"`
 	// Only populated by list endpoints — single-session fetches return 0/false/nil.
 	// HasUnread is kept as a convenience (== UnreadCount > 0) for existing consumers.
 	HasUnread   bool             `json:"has_unread"`
@@ -2002,12 +2061,15 @@ func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure p
 }
 
 type ChatMessageResponse struct {
-	ID            string  `json:"id"`
-	ChatSessionID string  `json:"chat_session_id"`
-	Role          string  `json:"role"`
-	Content       string  `json:"content"`
-	TaskID        *string `json:"task_id"`
-	CreatedAt     string  `json:"created_at"`
+	ID                string  `json:"id"`
+	ChatSessionID     string  `json:"chat_session_id"`
+	Role              string  `json:"role"`
+	Content           string  `json:"content"`
+	TaskID            *string `json:"task_id"`
+	CreatedAt         string  `json:"created_at"`
+	SenderUserID      *string `json:"sender_user_id,omitempty"`
+	SenderExternalID  *string `json:"sender_external_id,omitempty"`
+	SenderDisplayName *string `json:"sender_display_name,omitempty"`
 	// FailureReason flags an assistant row synthesized by FailTask's chat
 	// fallback. Front-end uses it to switch to the destructive bubble.
 	FailureReason *string `json:"failure_reason"`
@@ -2030,32 +2092,39 @@ type ChatMessageResponse struct {
 
 func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 	return ChatSessionResponse{
-		ID:          uuidToString(s.ID),
-		WorkspaceID: uuidToString(s.WorkspaceID),
-		AgentID:     uuidToString(s.AgentID),
-		CreatorID:   uuidToString(s.CreatorID),
-		ProjectID:   uuidToPtr(s.ProjectID),
-		Title:       s.Title,
-		Status:      s.Status,
-		Pinned:      s.PinnedAt.Valid,
-		CreatedAt:   timestampToString(s.CreatedAt),
-		UpdatedAt:   timestampToString(s.UpdatedAt),
+		ID:                    uuidToString(s.ID),
+		WorkspaceID:           uuidToString(s.WorkspaceID),
+		AgentID:               uuidToString(s.AgentID),
+		CreatorID:             uuidToString(s.CreatorID),
+		ProjectID:             uuidToPtr(s.ProjectID),
+		Title:                 s.Title,
+		Status:                s.Status,
+		AccessMode:            "owner",
+		ReadOnly:              false,
+		SourceChannelType:     textToString(s.SourceChannelType),
+		SourceChannelChatType: textToString(s.SourceChannelChatType),
+		Pinned:                s.PinnedAt.Valid,
+		CreatedAt:             timestampToString(s.CreatedAt),
+		UpdatedAt:             timestampToString(s.UpdatedAt),
 	}
 }
 
 func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) ChatMessageResponse {
 	return ChatMessageResponse{
-		ID:            uuidToString(m.ID),
-		ChatSessionID: uuidToString(m.ChatSessionID),
-		Role:          m.Role,
-		Content:       m.Content,
-		TaskID:        uuidToPtr(m.TaskID),
-		CreatedAt:     timestampToString(m.CreatedAt),
-		FailureReason: textToPtr(m.FailureReason),
-		ElapsedMs:     int8ToPtr(m.ElapsedMs),
-		MessageKind:   normalizeMessageKind(m.MessageKind),
-		QuickActions:  decodeChatQuickActions(m.QuickActions),
-		Attachments:   attachments,
+		ID:                uuidToString(m.ID),
+		ChatSessionID:     uuidToString(m.ChatSessionID),
+		Role:              m.Role,
+		Content:           m.Content,
+		TaskID:            uuidToPtr(m.TaskID),
+		CreatedAt:         timestampToString(m.CreatedAt),
+		SenderUserID:      uuidToPtr(m.SenderUserID),
+		SenderExternalID:  textToPtr(m.SenderExternalID),
+		SenderDisplayName: textToPtr(m.SenderDisplayName),
+		FailureReason:     textToPtr(m.FailureReason),
+		ElapsedMs:         int8ToPtr(m.ElapsedMs),
+		MessageKind:       normalizeMessageKind(m.MessageKind),
+		QuickActions:      decodeChatQuickActions(m.QuickActions),
+		Attachments:       attachments,
 	}
 }
 

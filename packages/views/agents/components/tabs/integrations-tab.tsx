@@ -28,6 +28,7 @@ import { WecomAgentBindButton } from "../../../settings/components/wecom-tab";
 import { WecomMark } from "../../../settings/components/wecom-mark";
 import { TelegramAgentBindButton } from "../../../settings/components/telegram-tab";
 import { TelegramMark } from "../../../settings/components/telegram-mark";
+import { ZbsAgentIntegrationSections, ZbsTelegramInstallationFooter } from "../../../zbs/integrations"; // zbs
 import { useT } from "../../../i18n";
 
 /**
@@ -146,10 +147,10 @@ export function IntegrationsTab({ agent }: { agent: Agent }) {
 
   const telegramConfigured = telegramListing?.configured === true;
   const telegramInstallSupported = telegramListing?.install_supported === true;
-  const telegramHasActiveInstall =
-    telegramListing?.installations.some(
-      (inst) => inst.agent_id === agent.id && inst.status === "active",
-    ) ?? false;
+  const telegramInstallation = telegramListing?.installations.find(
+    (inst) => inst.agent_id === agent.id && inst.status === "active",
+  );
+  const telegramHasActiveInstall = !!telegramInstallation;
 
   // Preserve the established Integrations management gate: a member who can
   // manage no platform gets the read-only note instead of install controls.
@@ -437,7 +438,18 @@ export function IntegrationsTab({ agent }: { agent: Agent }) {
             <TelegramAgentBindButton agentId={agent.id} agentName={agent.name} />
           )}
         </div>
+        <ZbsTelegramInstallationFooter
+          agent={agent}
+          installationId={telegramInstallation?.id}
+          isAgentOwner={isAgentOwner}
+        />
       </section>
+
+      <ZbsAgentIntegrationSections
+        agent={agent}
+        isAgentOwner={isAgentOwner}
+        canManage={isWorkspaceAdmin}
+      />
     </div>
   );
 }

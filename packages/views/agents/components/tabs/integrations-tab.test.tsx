@@ -9,6 +9,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../../locales/en/common.json";
 import enAgents from "../../../locales/en/agents.json";
 import enSettings from "../../../locales/en/settings.json";
+import enZbs from "../../../locales/en/zbs.json";
 
 // IntegrationsTab's job is to pick which copy sits beside the bind entry
 // based on (configured / install_supported / role). The bind entry itself
@@ -94,6 +95,22 @@ vi.mock("@multica/core/telegram", () => ({
   }),
 }));
 
+vi.mock("@multica/core/zbs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/zbs")>()),
+  telegramGuestInvitesOptions: () => ({ queryKey: ["telegram", "guest-invites"], queryFn: vi.fn() }),
+  telegramGuestsOptions: () => ({ queryKey: ["telegram", "guests"], queryFn: vi.fn() }),
+  zaloInstallationsOptions: () => ({
+    queryKey: ["zalo", "installations"],
+    queryFn: vi.fn(),
+  }),
+  zaloGuestInvitesOptions: () => ({ queryKey: ["zalo", "guest-invites"], queryFn: vi.fn() }),
+  zaloGuestsOptions: () => ({ queryKey: ["zalo", "guests"], queryFn: vi.fn() }),
+  zaloKeys: {
+    guestInvites: () => ["zalo", "guest-invites"],
+    guests: () => ["zalo", "guests"],
+  },
+}));
+
 vi.mock("@multica/core/dingtalk", () => ({
   dingtalkInstallationsOptions: () => ({
     queryKey: ["dingtalk", "installations"],
@@ -169,10 +186,28 @@ vi.mock("../../../settings/components/telegram-tab", () => ({
   ),
 }));
 
+vi.mock("../../../zbs/zalo-tab", () => ({
+  ZaloAgentBindButton: ({ agentId }: { agentId: string }) => (
+    <div data-testid="zalo-bind-button" data-agent-id={agentId} />
+  ),
+}));
+
+vi.mock("../../../zbs/telegram-guests", () => ({
+  TelegramGuests: ({ installationId, guestsAllowed }: { installationId: string; guestsAllowed: boolean }) => (
+    <div data-testid="telegram-guests" data-installation-id={installationId} data-guests-allowed={String(guestsAllowed)} />
+  ),
+}));
+
+vi.mock("../../../zbs/zalo-guests", () => ({
+  ZaloGuests: ({ installationId, guestsAllowed }: { installationId: string; guestsAllowed: boolean }) => (
+    <div data-testid="zalo-guests" data-installation-id={installationId} data-guests-allowed={String(guestsAllowed)} />
+  ),
+}));
+
 import { IntegrationsTab } from "./integrations-tab";
 
 const TEST_RESOURCES = {
-  en: { common: enCommon, agents: enAgents, settings: enSettings },
+  en: { common: enCommon, agents: enAgents, settings: enSettings, zbs: enZbs },
 };
 
 afterEach(() => {
@@ -280,6 +315,97 @@ describe("IntegrationsTab", () => {
     expect(screen.getByTestId("telegram-bind-button").getAttribute("data-agent-id")).toBe(
       "agent-1",
     );
+    expect(screen.getByText("Zalo")).toBeTruthy();
+    expect(screen.getByTestId("zalo-bind-button").getAttribute("data-agent-id")).toBe("agent-1");
+  });
+
+  it.each([
+    { name: "workspace-shared", permission_mode: "public_to", invocation_targets: [{ target_type: "workspace", target_id: null }], allowed: "true" },
+    { name: "specific people", permission_mode: "public_to", invocation_targets: [{ target_type: "member", target_id: "user-3" }], allowed: "false" },
+    { name: "owner-only", permission_mode: "private", invocation_targets: [], allowed: "false" },
+  ] as const)("passes the guest policy to both guest panels for a $name agent", ({ permission_mode, invocation_targets, allowed }) => {
+    installationsRef.current = {
+      installations: [{ id: "inst-1", agent_id: "agent-1", status: "active" }],
+      configured: true,
+      install_supported: true,
+    };
+    renderTab(<IntegrationsTab agent={{ ...agent, permission_mode, invocation_targets: [...invocation_targets] }} />);
+    expect(screen.getByTestId("telegram-guests").getAttribute("data-guests-allowed")).toBe(allowed);
+    expect(screen.getByTestId("zalo-guests").getAttribute("data-guests-allowed")).toBe(allowed);
+  });
+
+  it("shows Telegram guest controls only to the agent owner, independent of admin install permissions", () => {
+    installationsRef.current = {
+      installations: [{ id: "telegram-1", agent_id: "agent-1", status: "active" }],
+      configured: true,
+      install_supported: true,
+    };
+    membersRef.current = [{ user_id: "user-1", role: "member" }];
+    renderTab(<IntegrationsTab agent={agent} />);
+    expect(screen.queryByTestId("telegram-bind-button")).toBeNull();
+    expect(screen.getByTestId("telegram-guests").getAttribute("data-installation-id")).toBe("telegram-1");
+  });
+
+  it("does not show Telegram guest controls for another agent or a revoked installation", () => {
+    installationsRef.current = {
+      installations: [
+        { id: "other", agent_id: "agent-2", status: "active" },
+        { id: "revoked", agent_id: "agent-1", status: "revoked" },
+      ],
+      configured: true,
+      install_supported: true,
+    };
+    renderTab(<IntegrationsTab agent={agent} />);
+    expect(screen.queryByTestId("telegram-guests")).toBeNull();
+  });
+
+  it("does not expose Telegram guest controls to a workspace admin who does not own this agent", () => {
+    installationsRef.current = {
+      installations: [{ id: "telegram-1", agent_id: "agent-1", status: "active" }],
+      configured: true,
+      install_supported: true,
+    };
+    membersRef.current = [{ user_id: "user-1", role: "admin" }];
+    renderTab(<IntegrationsTab agent={{ ...agent, owner_id: "user-2" }} />);
+    expect(screen.getByTestId("telegram-bind-button")).toBeTruthy();
+    expect(screen.queryByTestId("telegram-guests")).toBeNull();
+  });
+
+  it("shows Zalo guest controls only to the agent owner, independent of admin install permissions", () => {
+    installationsRef.current = {
+      installations: [{ id: "zalo-1", agent_id: "agent-1", status: "active" }],
+      configured: true,
+      install_supported: true,
+    };
+    membersRef.current = [{ user_id: "user-1", role: "member" }];
+    renderTab(<IntegrationsTab agent={agent} />);
+    expect(screen.queryByTestId("zalo-bind-button")).toBeNull();
+    expect(screen.getByTestId("zalo-guests").getAttribute("data-installation-id")).toBe("zalo-1");
+  });
+
+  it("does not show Zalo guest controls for another agent or a revoked installation", () => {
+    installationsRef.current = {
+      installations: [
+        { id: "other", agent_id: "agent-2", status: "active" },
+        { id: "revoked", agent_id: "agent-1", status: "revoked" },
+      ],
+      configured: true,
+      install_supported: true,
+    };
+    renderTab(<IntegrationsTab agent={agent} />);
+    expect(screen.queryByTestId("zalo-guests")).toBeNull();
+  });
+
+  it("does not expose Zalo guest controls to a workspace admin who does not own this agent", () => {
+    installationsRef.current = {
+      installations: [{ id: "zalo-1", agent_id: "agent-1", status: "active" }],
+      configured: true,
+      install_supported: true,
+    };
+    membersRef.current = [{ user_id: "user-1", role: "admin" }];
+    renderTab(<IntegrationsTab agent={{ ...agent, owner_id: "user-2" }} />);
+    expect(screen.getByTestId("zalo-bind-button")).toBeTruthy();
+    expect(screen.queryByTestId("zalo-guests")).toBeNull();
   });
 
   it("shows only this Agent's 1:1 bot and its groups", () => {
@@ -553,12 +679,13 @@ describe("IntegrationsTab", () => {
     expect(screen.queryByTestId("slack-bind-button")).toBeNull();
     expect(screen.queryByTestId("wecom-bind-button")).toBeNull();
     expect(screen.queryByTestId("telegram-bind-button")).toBeNull();
+    expect(screen.queryByTestId("zalo-bind-button")).toBeNull();
   });
 
   it("lets a non-admin agent owner bind Lark and DingTalk", () => {
     // The agent's owner (user-1) is only a plain workspace member. Lark and
     // DingTalk both authorize the target agent's owner through canManageAgent;
-    // Slack, WeCom and Telegram remain workspace owner/admin-only.
+    // Slack, WeCom, Telegram and Zalo remain workspace owner/admin-only.
     membersRef.current = [{ user_id: "user-1", role: "member" }];
     renderTab(<IntegrationsTab agent={agent} />);
     const larkButton = screen.getByTestId("lark-bind-button");
@@ -568,10 +695,11 @@ describe("IntegrationsTab", () => {
     expect(screen.queryByTestId("slack-bind-button")).toBeNull();
     expect(screen.queryByTestId("wecom-bind-button")).toBeNull();
     expect(screen.queryByTestId("telegram-bind-button")).toBeNull();
-    // The Slack, WeCom and Telegram sections fall back to the shared members note.
+    expect(screen.queryByTestId("zalo-bind-button")).toBeNull();
+    // The Slack, WeCom, Telegram and Zalo sections fall back to the shared members note.
     expect(
       screen.getAllByText(/Only workspace owners and admins can manage this connection/i),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
   });
 
   it("renders the bind entry (not coming-soon) when installs are unavailable but the agent is already bound", () => {

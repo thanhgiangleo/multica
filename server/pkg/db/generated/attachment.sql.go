@@ -487,6 +487,53 @@ func (q *Queries) GetAttachmentByIDOnly(ctx context.Context, id pgtype.UUID) (At
 	return i, err
 }
 
+const isAttachmentInChannelContext = `-- name: IsAttachmentInChannelContext :one
+SELECT EXISTS (
+    SELECT 1
+    FROM attachment AS att
+    JOIN chat_message AS message ON message.id = att.chat_message_id
+    LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
+    WHERE att.id = $1
+      AND message.chat_session_id = $2
+      AND att.chat_session_id = $2
+      AND message.message_kind != 'channel_command'
+      AND (
+          (
+              message.role = 'user'
+              AND (
+                  message.channel_context_revision = $3::bigint
+                  OR ($3::bigint = 1 AND message.channel_context_revision IS NULL)
+              )
+          )
+          OR
+          (
+              message.role != 'user'
+              AND (
+                  owner.channel_context_revision = $3::bigint
+                  OR ($3::bigint = 1 AND owner.channel_context_revision IS NULL)
+              )
+          )
+      )
+)::boolean AS in_context
+`
+
+type IsAttachmentInChannelContextParams struct {
+	AttachmentID           pgtype.UUID `json:"attachment_id"`
+	ChatSessionID          pgtype.UUID `json:"chat_session_id"`
+	ChannelContextRevision int64       `json:"channel_context_revision"`
+}
+
+// Whether an attachment belongs to a message inside one channel context
+// generation of its session. Same window ListChatMessagesPageForChannelContext
+// gives a channel task: user rows by their own revision, every other row by the
+// revision of its owning task, legacy NULL revisions as generation 1.
+func (q *Queries) IsAttachmentInChannelContext(ctx context.Context, arg IsAttachmentInChannelContextParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isAttachmentInChannelContext, arg.AttachmentID, arg.ChatSessionID, arg.ChannelContextRevision)
+	var in_context bool
+	err := row.Scan(&in_context)
+	return in_context, err
+}
+
 const linkAttachmentsToChatMessage = `-- name: LinkAttachmentsToChatMessage :many
 UPDATE attachment
 SET chat_message_id = $1,

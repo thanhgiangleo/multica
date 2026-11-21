@@ -213,7 +213,10 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				// Cache hit: TTL has not expired, the token was valid the
 				// last time we looked, and nothing has invalidated the
 				// entry since. Skip the DB SELECT and the last_used_at
-				// UPDATE — last_used_at is bumped once per TTL window.
+				// UPDATE — last_used_at is bumped once per TTL window. A hit
+				// also carries the non-shadow verdict recorded at Set time
+				// (zbs_is_shadow never changes for a user row), so the user
+				// lookup is skipped too.
 				if userID, ok := patCache.Get(r.Context(), hash); ok {
 					if rejectTemporarilyDisabledUser(w, r, userID, "", "pat_cache") {
 						return
@@ -235,7 +238,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				}
 
 				userID := uuidToString(pat.UserID)
-				if rejectTemporarilyDisabledUser(w, r, userID, "", "pat") {
+				if rejectShadowCredential(w, r, queries, userID) || rejectTemporarilyDisabledUser(w, r, userID, "", "pat") {
 					return
 				}
 				r.Header.Set("X-User-ID", userID)
@@ -285,7 +288,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				return
 			}
 			email, _ := claims["email"].(string)
-			if rejectTemporarilyDisabledUser(w, r, sub, email, "jwt") {
+			if rejectShadowCredential(w, r, queries, sub) || rejectTemporarilyDisabledUser(w, r, sub, email, "jwt") {
 				return
 			}
 			r.Header.Set("X-User-ID", sub)

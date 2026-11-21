@@ -168,3 +168,49 @@ func TestPATCache_Set_RespectsClampedTTL(t *testing.T) {
 		t.Fatal("negative-TTL Set must not cache")
 	}
 }
+
+// A plain entry written without the non-shadow marker (an older replica) must
+// read as a miss so the middleware re-verifies the owner.
+func TestPATCacheHit_RequiresMatchingNonShadowMarker(t *testing.T) {
+	str := func(v string) *redis.StringCmd { return redis.NewStringResult(v, nil) }
+	missing := redis.NewStringResult("", redis.Nil)
+	cases := []struct {
+		name          string
+		entry, marker *redis.StringCmd
+		wantOK        bool
+	}{
+		{"entry and marker", str("u1"), str("u1"), true},
+		{"entry without marker", str("u1"), missing, false},
+		{"marker for another user", str("u1"), str("u2"), false},
+		{"no entry", missing, str("u1"), false},
+		{"empty entry", str(""), str(""), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := patCacheHit(tc.entry, tc.marker)
+			if ok != tc.wantOK || (ok && got != "u1") {
+				t.Fatalf("got (%q, %v), want ok=%v", got, ok, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestPATCache_PlainEntryWithoutMarkerMisses(t *testing.T) {
+	rdb := newRedisTestClient(t)
+	c := NewPATCache(rdb)
+	ctx := context.Background()
+	if err := rdb.Set(ctx, patCacheKey("hash-old"), "user-old", AuthCacheTTL).Err(); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, ok := c.Get(ctx, "hash-old"); ok {
+		t.Fatal("entry without non-shadow marker must miss")
+	}
+	c.Set(ctx, "hash-old", "user-old", AuthCacheTTL)
+	if v, ok := c.Get(ctx, "hash-old"); !ok || v != "user-old" {
+		t.Fatalf("expected hit after Set, got (%q, %v)", v, ok)
+	}
+	c.Invalidate(ctx, "hash-old")
+	if n, _ := rdb.Exists(ctx, patCacheKey("hash-old"), patNonShadowKey("hash-old")).Result(); n != 0 {
+		t.Fatalf("invalidate left %d keys", n)
+	}
+}

@@ -450,6 +450,113 @@ func TestGetWebhookInfo(t *testing.T) {
 	}
 }
 
+func TestBotAPIRoutesThroughConfiguredRelay(t *testing.T) {
+	const (
+		botToken = "123:secret"
+		relayKey = "relay-secret"
+	)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/dynamic/getMe" {
+			t.Fatalf("path = %q, want /v1/dynamic/getMe", r.URL.Path)
+		}
+		if strings.Contains(r.RequestURI, botToken) {
+			t.Fatalf("request URL exposed bot token: %q", r.RequestURI)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer "+relayKey {
+			t.Fatalf("Authorization = %q, want relay bearer token", got)
+		}
+		if got := r.Header.Get(relayTokenHeader); got != botToken {
+			t.Fatalf("%s = %q, want bot token", relayTokenHeader, got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"id":123,"is_bot":true,"first_name":"Relay Bot","username":"relay_bot"}}`))
+	}))
+	defer srv.Close()
+
+	t.Setenv(relayURLEnv, srv.URL+"/v1/dynamic/")
+	t.Setenv(relayAPIKeyEnv, relayKey)
+	me, err := newBotAPI("", botToken, srv.Client()).GetMe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if me.ID != 123 || me.Username != "relay_bot" {
+		t.Fatalf("getMe result = %+v", me)
+	}
+}
+
+func TestBotAPIDownloadsFileThroughConfiguredRelay(t *testing.T) {
+	const (
+		botToken = "123:secret"
+		relayKey = "relay-secret"
+	)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer "+relayKey {
+			t.Fatalf("Authorization = %q", got)
+		}
+		if got := r.Header.Get(relayTokenHeader); got != botToken {
+			t.Fatalf("%s = %q", relayTokenHeader, got)
+		}
+		switch r.URL.Path {
+		case "/v1/dynamic/getFile":
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"file_id":"f","file_path":"photos/p.jpg"}}`))
+		case "/v1/dynamic/downloadFile":
+			var body struct {
+				FilePath string `json:"file_path"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.FilePath != "photos/p.jpg" {
+				t.Fatalf("download body = %+v, err = %v", body, err)
+			}
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("jpeg"))
+		default:
+			t.Fatalf("path = %q", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv(relayURLEnv, srv.URL+"/v1/dynamic")
+	t.Setenv(relayAPIKeyEnv, relayKey)
+	api := newBotAPI("", botToken, srv.Client())
+	file, err := api.GetFile(context.Background(), "f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, contentType, err := api.DownloadFile(context.Background(), file.FilePath, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "jpeg" || contentType != "image/jpeg" {
+		t.Fatalf("data=%q contentType=%q", data, contentType)
+	}
+}
+
+func TestBotAPIDownloadRejectsUnsafeFilePath(t *testing.T) {
+	_, _, err := newBotAPI("https://api.example.test", "123:secret", nil).DownloadFile(context.Background(), "../secret", 1024)
+	if err == nil || !strings.Contains(err.Error(), "invalid file path") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestBotAPIRejectsPartialRelayConfiguration(t *testing.T) {
+	t.Setenv(relayURLEnv, "https://relay.example.test/v1/dynamic")
+	t.Setenv(relayAPIKeyEnv, "")
+
+	_, err := newBotAPI("", "123:secret", nil).GetMe(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "must be set together") {
+		t.Fatalf("error = %v, want paired relay configuration error", err)
+	}
+}
+
+func TestBotAPIRejectsInsecureRelayURL(t *testing.T) {
+	t.Setenv(relayURLEnv, "http://relay.example.test/v1/dynamic")
+	t.Setenv(relayAPIKeyEnv, "relay-secret")
+
+	_, err := newBotAPI("", "123:secret", nil).GetMe(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "must be an HTTPS URL") {
+		t.Fatalf("error = %v, want HTTPS validation error", err)
+	}
+}
+
 func TestTransportErrorDoesNotExposeBotToken(t *testing.T) {
 	transportErr := errors.New("dial tcp 123:secret@example.test:443: connection refused")
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -605,7 +712,7 @@ func TestSenderUsesCurrentReplyParametersOnlyOnFirstChunk(t *testing.T) {
 	}
 }
 
-func TestDispatchUnsupportedMediaInAddressedGroupPreservesTopicAndReply(t *testing.T) {
+func TestDispatchUnsupportedStickerInAddressedGroupPreservesTopicAndReply(t *testing.T) {
 	var got []sendMessageParams
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body sendMessageParams

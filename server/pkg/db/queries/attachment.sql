@@ -301,3 +301,36 @@ ORDER BY id;
 DELETE FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id)
   AND source_context_id IS NOT NULL;
+
+-- name: IsAttachmentInChannelContext :one
+-- Whether an attachment belongs to a message inside one channel context
+-- generation of its session. Same window ListChatMessagesPageForChannelContext
+-- gives a channel task: user rows by their own revision, every other row by the
+-- revision of its owning task, legacy NULL revisions as generation 1.
+SELECT EXISTS (
+    SELECT 1
+    FROM attachment AS att
+    JOIN chat_message AS message ON message.id = att.chat_message_id
+    LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
+    WHERE att.id = @attachment_id
+      AND message.chat_session_id = @chat_session_id
+      AND att.chat_session_id = @chat_session_id
+      AND message.message_kind != 'channel_command'
+      AND (
+          (
+              message.role = 'user'
+              AND (
+                  message.channel_context_revision = @channel_context_revision::bigint
+                  OR (@channel_context_revision::bigint = 1 AND message.channel_context_revision IS NULL)
+              )
+          )
+          OR
+          (
+              message.role != 'user'
+              AND (
+                  owner.channel_context_revision = @channel_context_revision::bigint
+                  OR (@channel_context_revision::bigint = 1 AND owner.channel_context_revision IS NULL)
+              )
+          )
+      )
+)::boolean AS in_context;

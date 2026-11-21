@@ -381,6 +381,9 @@ func (s *TaskService) buildRuntimeMCPOverlay(ctx context.Context, originatorUser
 	if !featureflags.ComposioMCPAppsEnabled(ctx, s.FeatureFlags) {
 		return runtimeMCPOverlayData{}
 	}
+	if !s.originatorMayUseOverlay(ctx, originatorUserID, agent) {
+		return runtimeMCPOverlayData{}
+	}
 	result, err := s.Composio.BuildTaskOverlay(ctx, originatorUserID, agent)
 	if err != nil {
 		slog.Warn("runtime mcp overlay: BuildTaskOverlay failed; task will run without composio overlay",
@@ -1880,6 +1883,7 @@ type PreparedChatTaskEnqueue struct {
 	attrSource       pgtype.Text
 	attrEvidenceKind pgtype.Text
 	runtimeOverlay   runtimeMCPOverlayData
+	guestFence       GuestTaskFence
 }
 
 // MemberMayInvokeAgent reports whether userID may trigger runs for agentID.
@@ -2046,6 +2050,9 @@ func (s *TaskService) enqueueChatTaskTx(
 	expectedRouteRevision int64,
 	prepared PreparedChatTaskEnqueue,
 ) (db.AgentTaskQueue, error) {
+	if err := lockGuestEnqueue(ctx, qtx, prepared, requireDelivery, initiatorUserID); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
 	currentSession, err := qtx.LockChatSessionForEnqueue(ctx, chatSession.ID)
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("lock chat session: %w", err)
@@ -2057,6 +2064,9 @@ func (s *TaskService) enqueueChatTaskTx(
 	agent, err := qtx.GetAgentForClaimUpdate(ctx, chatSession.AgentID)
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("reload chat agent: %w", err)
+	}
+	if err := recheckGuestEnqueue(ctx, qtx, prepared, agent); err != nil {
+		return db.AgentTaskQueue{}, err
 	}
 	if agent.ArchivedAt.Valid {
 		return db.AgentTaskQueue{}, ErrChatTaskAgentArchived
@@ -2149,6 +2159,9 @@ func (s *TaskService) enqueueChatTaskTx(
 			},
 		); err != nil {
 			return db.AgentTaskQueue{}, fmt.Errorf("snapshot channel task delivery: %w", err)
+		}
+		if err := snapshotGuestDeliveryFence(ctx, qtx, prepared, task.ID, initiatorUserID); err != nil {
+			return db.AgentTaskQueue{}, err
 		}
 	}
 
@@ -7515,13 +7528,21 @@ func (s *TaskService) broadcastTaskDispatch(ctx context.Context, task db.AgentTa
 	if workspaceID == "" {
 		return
 	}
-	s.Bus.Publish(events.Event{
+	e := events.Event{
 		Type:        protocol.EventTaskDispatch,
 		WorkspaceID: workspaceID,
 		ActorType:   "system",
 		ActorID:     "",
+		TaskID:      util.UUIDToString(task.ID),
 		Payload:     payload,
-	})
+	}
+	// The dispatch payload embeds the task context, which for a chat task
+	// carries chat-derived data. Route it through the chat audience instead
+	// of workspace fanout.
+	if task.ChatSessionID.Valid {
+		e.ChatSessionID = util.UUIDToString(task.ChatSessionID)
+	}
+	s.Bus.Publish(e)
 }
 
 // taskEvent builds the shared task-lifecycle event contract. Scope hints are

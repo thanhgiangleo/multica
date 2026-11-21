@@ -207,6 +207,24 @@ deleted_dingtalk_group_presence AS (
 deleted_dingtalk_bot_identity AS (
     DELETE FROM dingtalk_bot_identity WHERE workspace_id = $1
 ),
+deleted_telegram_issue_alert_rules AS (
+    DELETE FROM zbs_telegram_issue_alert_rule WHERE workspace_id = $1
+),
+deleted_gateway_daily_telegram_rules AS (
+    DELETE FROM zbs_gateway_daily_telegram_rule WHERE workspace_id = $1
+),
+deleted_telegram_guest_invites AS (
+    DELETE FROM zbs_telegram_guest_invite WHERE workspace_id = $1
+),
+deleted_telegram_guest_grants AS (
+    DELETE FROM zbs_telegram_guest_grant WHERE workspace_id = $1
+),
+deleted_zalo_guest_invites AS (
+    DELETE FROM zbs_zalo_guest_invite WHERE workspace_id = $1
+),
+deleted_zalo_guest_grants AS (
+    DELETE FROM zbs_zalo_guest_grant WHERE workspace_id = $1
+),
 deleted_channel_installations AS (
     DELETE FROM channel_installation
     WHERE channel_installation.workspace_id = $1
@@ -306,6 +324,9 @@ ws_channel_installations AS MATERIALIZED (
 ws_lark_installations AS MATERIALIZED (
     SELECT id FROM lark_installation WHERE workspace_id = $1
 ),
+ws_telegram_issue_alert_rules AS MATERIALIZED (
+    SELECT id FROM zbs_telegram_issue_alert_rule WHERE workspace_id = $1
+),
 deleted_task_tokens AS (
     DELETE FROM task_token
     WHERE workspace_id = $1
@@ -348,6 +369,13 @@ deleted_issue_reactions AS (
 ),
 deleted_activity AS (
     DELETE FROM activity_log WHERE workspace_id = $1
+),
+deleted_telegram_issue_alert_deliveries AS (
+    DELETE FROM zbs_telegram_issue_alert_delivery
+    WHERE rule_id IN (SELECT id FROM ws_telegram_issue_alert_rules)
+),
+deleted_gateway_daily_telegram_deliveries AS (
+    DELETE FROM zbs_gateway_daily_telegram_delivery WHERE workspace_id = $1
 ),
 deleted_inbox AS (
     DELETE FROM inbox_item WHERE workspace_id = $1

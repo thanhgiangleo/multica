@@ -93,6 +93,11 @@ func (o *Outbound) deliverAttachments(ctx context.Context, reply *terminalReply)
 		return
 	}
 	target := *reply.target
+	// A guest grant can be revoked or re-paired between the text reply and the
+	// file hop; every provider call below re-checks the snapshotted generation.
+	if !o.guestAttachmentActive(ctx, &target) {
+		return
+	}
 	api := newBotAPI(o.apiBase, target.botToken, o.client)
 	rows, err := o.lookupAttachments(ctx, messageID, workspaceID)
 	if err != nil {
@@ -104,6 +109,9 @@ func (o *Outbound) deliverAttachments(ctx context.Context, reply *terminalReply)
 		return
 	}
 	if len(rows) == 0 {
+		return
+	}
+	if !o.guestAttachmentActive(ctx, &target) {
 		return
 	}
 	select {
@@ -120,6 +128,9 @@ func (o *Outbound) deliverAttachments(ctx context.Context, reply *terminalReply)
 		defer func() { <-attachmentSlots }()
 		ctx, cancel := context.WithTimeout(context.Background(), attachmentBudget)
 		defer cancel()
+		if !o.guestAttachmentActive(ctx, &target) {
+			return
+		}
 		o.sendAttachments(ctx, rows, target)
 	})
 }
@@ -153,7 +164,14 @@ func (o *Outbound) sendAttachments(ctx context.Context, rows []db.Attachment, ta
 	api := newBotAPI(o.apiBase, target.botToken, o.client)
 	failed := 0
 	for _, row := range rows {
+		if !o.guestAttachmentActive(ctx, &target) {
+			// Stop silently: a revoked guest must receive neither files nor notices.
+			return
+		}
 		if err := o.sendAttachment(ctx, api, row, target); err != nil {
+			if errors.Is(err, errGuestAttachmentInactive) {
+				return
+			}
 			failed++
 			o.logger.WarnContext(ctx, "telegram outbound: attachment not confirmed delivered",
 				"error", err, "attachment_id", uuidText(row.ID), "content_type", row.ContentType, "size_bytes", row.SizeBytes)
@@ -169,6 +187,9 @@ func (o *Outbound) sendAttachments(ctx context.Context, rows []db.Attachment, ta
 func (o *Outbound) tellUser(ctx context.Context, api *botAPI, target replyTarget, text string) {
 	ctx, cancel := o.recordContext(ctx)
 	defer cancel()
+	if !o.guestAttachmentActive(ctx, &target) {
+		return
+	}
 	if _, err := api.SendMessage(ctx, sendMessageParams{
 		ChatID: target.chatID, Text: text, MessageThreadID: target.threadID,
 	}); err != nil {
@@ -195,8 +216,14 @@ func (o *Outbound) sendAttachment(ctx context.Context, api *botAPI, row db.Attac
 		Field: outboundMediaField(row.ContentType, len(data)), Filename: outboundMediaName(row.Filename, row.ContentType),
 		ContentType: row.ContentType, Data: data,
 	}
+	if !o.guestAttachmentActive(ctx, &target) {
+		return errGuestAttachmentInactive
+	}
 	_, err = api.SendMedia(ctx, params)
 	if err != nil && params.Field != "document" && isBadRequest(err) {
+		if !o.guestAttachmentActive(ctx, &target) {
+			return errGuestAttachmentInactive
+		}
 		params.Field = "document"
 		_, err = api.SendMedia(ctx, params)
 	}

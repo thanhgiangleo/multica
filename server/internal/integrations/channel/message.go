@@ -70,6 +70,10 @@ type Source struct {
 	// merging; the core treats an empty value as "not available".
 	SenderStableID string
 
+	// SenderName is the platform display name captured with this message. It is
+	// a snapshot for transcript attribution, not an authorization identifier.
+	SenderName string
+
 	// ThreadID is the platform thread / topic the message belongs to,
 	// when threading applies and the message is inside a thread. Empty
 	// means a top-level conversation message. The core persists it so a

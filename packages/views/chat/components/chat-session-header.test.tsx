@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { Agent, ChatSession } from "@multica/core/types";
+import enZbs from "../../locales/en/zbs.json";
 import enChat from "../../locales/en/chat.json";
 import enCommon from "../../locales/en/common.json";
 
@@ -36,7 +37,7 @@ vi.mock("../../navigation", () => ({
 
 import { ChatSessionHeader } from "./chat-session-header";
 
-const TEST_RESOURCES = { en: { chat: enChat, common: enCommon } };
+const TEST_RESOURCES = { en: { chat: enChat, zbs: enZbs, common: enCommon } };
 const RENAME_LABEL = enChat.header.rename;
 const OUTSIDE_LABEL = "Outside control";
 
@@ -242,5 +243,36 @@ describe("ChatSessionHeader rename keyboard behavior", () => {
     expect(updateMutate).not.toHaveBeenCalled();
     expect(screen.queryByRole("textbox", { name: RENAME_LABEL })).not.toBeInTheDocument();
     expect(screen.getByText("Original title")).toBeInTheDocument();
+  });
+});
+
+describe.each(["telegram", "zalo"] as const)("ChatSessionHeader %s retention and owner-view controls", (channel) => {
+  function renderHeader(overrides: Partial<ChatSession>) {
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatSessionHeader session={{ ...session, ...overrides }} agent={null} />
+      </I18nProvider>,
+    );
+  }
+
+  it("labels an agent-owner view and does not offer mutation controls", () => {
+    renderHeader({ read_only: true, access_mode: "viewer", source_channel_type: channel });
+
+    expect(screen.getByText(enZbs.chat[`${channel}_read_only`].badge)).toBeInTheDocument();
+    expect(screen.queryByTitle(RENAME_LABEL)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.queryByText(enChat.header.rename)).not.toBeInTheDocument();
+    expect(screen.queryByText(enChat.header.archive)).not.toBeInTheDocument();
+    expect(screen.queryByText(enChat.header.unarchive)).not.toBeInTheDocument();
+    expect(screen.queryByText(enChat.header.delete)).not.toBeInTheDocument();
+  });
+
+  it("lets the creator unarchive a channel chat but never hard-delete it", () => {
+    renderHeader({ status: "archived", source_channel_type: channel });
+
+    const buttons = screen.getAllByRole("button");
+    fireEvent.click(buttons[buttons.length - 1]!);
+    expect(screen.getByText(enChat.header.unarchive)).toBeInTheDocument();
+    expect(screen.queryByText(enChat.header.delete)).not.toBeInTheDocument();
   });
 });

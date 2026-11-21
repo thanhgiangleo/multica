@@ -93,6 +93,12 @@ export interface ChatSession {
   project_id?: string | null;
   title: string;
   status: "active" | "archived";
+  /** Owner-view of another member's channel conversation. Such sessions are
+   * readable but every mutation remains creator-only. */
+  read_only?: boolean;
+  access_mode?: "owner" | "viewer";
+  source_channel_type?: string;
+  source_channel_chat_type?: string;
   /** True when the session has any unread assistant replies. List-only.
    *  Convenience for `unread_count > 0`. */
   has_unread: boolean;
@@ -139,6 +145,10 @@ export interface ChatMessage {
   content: string;
   task_id: string | null;
   created_at: string;
+  /** Durable attribution for user turns ingested from external channels. */
+  sender_user_id?: string;
+  sender_external_id?: string;
+  sender_display_name?: string;
   /**
    * Attachments linked to this message via the attachment table's
    * chat_message_id FK. Populated by ListChatMessages. UI renders these

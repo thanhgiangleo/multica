@@ -853,7 +853,9 @@ WHERE chat_session_id = @chat_session_id
 -- generation. Crash recovery must use this identity rather than the sender of
 -- a later generation that happened to re-arm the lost debounce timer.
 UPDATE channel_chat_context_generation
-SET initiator_user_id = @initiator_user_id
+SET initiator_user_id = @initiator_user_id,
+    zbs_guest_shadow_user_id = sqlc.narg('zbs_guest_shadow_user_id'),
+    zbs_guest_grant_generation = sqlc.narg('zbs_guest_grant_generation')
 WHERE chat_session_id = @chat_session_id
   AND revision = @revision
 RETURNING initiator_user_id;
@@ -1007,11 +1009,14 @@ SELECT * FROM channel_task_delivery WHERE task_id = $1;
 -- name: CopyChannelTaskDelivery :exec
 INSERT INTO channel_task_delivery (
     task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type,
-    channel_message_id, channel_thread_id, channel_sender_id, route_revision, config
+    channel_message_id, channel_thread_id, channel_sender_id, route_revision, config,
+    zbs_guest_shadow_user_id, zbs_guest_grant_generation
 )
 SELECT
     @child_task_id, delivery.binding_id, delivery.installation_id, delivery.channel_type, delivery.channel_chat_id, delivery.chat_type,
-    delivery.channel_message_id, delivery.channel_thread_id, delivery.channel_sender_id, delivery.route_revision, delivery.config
+    delivery.channel_message_id, delivery.channel_thread_id, delivery.channel_sender_id, delivery.route_revision, delivery.config,
+    -- A retry/child inherits the guest fence: it answers the same admission.
+    delivery.zbs_guest_shadow_user_id, delivery.zbs_guest_grant_generation
 FROM channel_task_delivery AS delivery
 WHERE delivery.task_id = @parent_task_id;
 
@@ -1562,3 +1567,28 @@ SELECT EXISTS (
           AND task.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
       ))
 );
+
+-- name: ListPendingChannelReplyTasks :many
+-- Terminal attempts of one channel type whose reply turn was never settled —
+-- the recovery set for an outbound whose in-process trigger was lost to a full
+-- queue, a restart, or a transient provider failure. Only the last attempt of
+-- a retry chain qualifies: an attempt that spawned an automatic retry has no
+-- reply of its own. The grace keeps the sweep behind the live event path, and
+-- the window bounds how stale a recovered reply may be.
+SELECT task.id
+FROM agent_task_queue AS task
+JOIN channel_task_delivery AS delivery ON delivery.task_id = task.id
+WHERE task.status IN ('completed', 'failed')
+  AND task.completed_at >= now() - make_interval(secs => sqlc.arg(window_seconds)::double precision)
+  AND task.completed_at <= now() - make_interval(secs => sqlc.arg(grace_seconds)::double precision)
+  AND delivery.channel_type = sqlc.arg(channel_type)
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_task_queue AS retry
+      WHERE retry.parent_task_id = task.id AND retry.retry_of_task_id = task.id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM channel_reply_delivery AS reply
+      WHERE reply.task_id = task.id AND reply.phase = 'settled'
+  )
+ORDER BY task.completed_at ASC
+LIMIT sqlc.arg(row_limit);

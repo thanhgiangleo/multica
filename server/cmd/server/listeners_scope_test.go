@@ -1,14 +1,27 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+type fixedChatAudienceResolver struct {
+	audience chatEventAudience
+	err      error
+}
+
+func (f fixedChatAudienceResolver) ResolveChatEventAudience(context.Context, string) (chatEventAudience, error) {
+	return f.audience, f.err
+}
 
 // fakeBroadcaster records every fanout call so tests can assert which scope a
 // given event landed on.
@@ -79,6 +92,62 @@ func onlyOwnerWorkspaceFrame(t *testing.T, fb *fakeBroadcaster, workspaceID, own
 		t.Fatalf("scope fanout = %+v, want %s/%s once", fb.scopeCalls, realtime.ScopeWorkspaceMember, want)
 	}
 	return fb.scopeCalls[0].msg
+}
+
+func TestRegisterListeners_TelegramChatEventsGoOnlyToCreatorAndAgentOwner(t *testing.T) {
+	bus := events.New()
+	fb := &fakeBroadcaster{}
+	registerListeners(bus, fb, fixedChatAudienceResolver{audience: chatEventAudience{
+		WorkspaceID: "ws-1",
+		UserIDs:     []string{"creator-1", "owner-1"},
+	}})
+
+	bus.Publish(events.Event{
+		Type: protocol.EventChatDone, WorkspaceID: "ws-1",
+		ActorType: "agent", ActorID: "agent-1", ChatSessionID: "chat-1",
+		Payload: map[string]any{"chat_session_id": "chat-1", "content": "private reply"},
+	})
+
+	if len(fb.workspaceCalls) != 0 || len(fb.userCalls) != 0 {
+		t.Fatalf("Telegram transcript escaped targeted fanout: workspace=%+v user=%+v", fb.workspaceCalls, fb.userCalls)
+	}
+	if len(fb.scopeCalls) != 2 ||
+		fb.scopeCalls[0].scopeType != realtime.ScopeWorkspaceMember ||
+		fb.scopeCalls[0].scopeID != realtime.WorkspaceMemberScopeID("ws-1", "creator-1") ||
+		fb.scopeCalls[1].scopeType != realtime.ScopeWorkspaceMember ||
+		fb.scopeCalls[1].scopeID != realtime.WorkspaceMemberScopeID("ws-1", "owner-1") {
+		t.Fatalf("targeted audience = %+v, want creator then agent owner on ws-1", fb.scopeCalls)
+	}
+}
+
+func TestRegisterListeners_TelegramSessionChangesNotifyAgentOwnerOnce(t *testing.T) {
+	for _, eventType := range []string{protocol.EventChatSessionCreated, protocol.EventChatSessionUpdated} {
+		t.Run(eventType, func(t *testing.T) {
+			bus := events.New()
+			fb := &fakeBroadcaster{}
+			registerListeners(bus, fb, fixedChatAudienceResolver{audience: chatEventAudience{
+				WorkspaceID: "ws-1",
+				UserIDs:     []string{"creator-1", "owner-1"},
+			}})
+
+			bus.Publish(events.Event{
+				Type: eventType, WorkspaceID: "ws-1",
+				ActorType: "member", ActorID: "creator-1", ChatSessionID: "chat-1",
+				Payload: map[string]any{"chat_session_id": "chat-1", "title": "private title"},
+			})
+
+			if len(fb.userCalls) != 0 || len(fb.workspaceCalls) != 0 {
+				t.Fatalf("session change escaped targeted fanout: user=%+v workspace=%+v", fb.userCalls, fb.workspaceCalls)
+			}
+			if len(fb.scopeCalls) != 2 ||
+				fb.scopeCalls[0].scopeType != realtime.ScopeWorkspaceMember ||
+				fb.scopeCalls[0].scopeID != realtime.WorkspaceMemberScopeID("ws-1", "creator-1") ||
+				fb.scopeCalls[1].scopeType != realtime.ScopeWorkspaceMember ||
+				fb.scopeCalls[1].scopeID != realtime.WorkspaceMemberScopeID("ws-1", "owner-1") {
+				t.Fatalf("session change audience = %+v, want creator and agent owner on ws-1 once each", fb.scopeCalls)
+			}
+		})
+	}
 }
 
 type scopeCall struct {
@@ -161,6 +230,109 @@ func TestRegisterListeners_TaskEventsGoToWorkspace(t *testing.T) {
 				t.Fatalf("expected workspace ws-1, got %q", fb.workspaceCalls[0].workspaceID)
 			}
 		})
+	}
+}
+
+func TestRegisterListeners_TaskLifecycleBroadcastsOnlyMetadata(t *testing.T) {
+	for _, eventType := range []string{
+		protocol.EventTaskQueued, protocol.EventTaskCoalesced, protocol.EventTaskDispatch,
+		protocol.EventTaskRunning, protocol.EventTaskWaitingLocalDirectory,
+		protocol.EventTaskProgress, protocol.EventTaskCompleted, protocol.EventTaskFailed,
+		protocol.EventTaskCancelled,
+	} {
+		t.Run(eventType, func(t *testing.T) {
+			bus := events.New()
+			fb := &fakeBroadcaster{}
+			var inProcess map[string]any
+			bus.Subscribe(eventType, func(e events.Event) { inProcess = e.Payload.(map[string]any) })
+			registerListeners(bus, fb, fixedChatAudienceResolver{err: pgx.ErrNoRows})
+			payload := map[string]any{
+				"task_id": "task-1", "agent_id": "agent-1", "chat_session_id": "chat-1", "status": "running",
+			}
+			privateKeys := []string{"trigger", "trigger_summary", "result", "error", "detail", "summary", "title", "description", "context", "failure_reason", "wait_reason"}
+			for _, key := range privateKeys {
+				payload[key] = "guest secret"
+			}
+			bus.Publish(events.Event{
+				Type: eventType, WorkspaceID: "ws-1", TaskID: "task-1", Payload: payload,
+			})
+
+			if len(fb.scopeCalls) != 0 || len(fb.userCalls) != 0 || fb.broadcastCalled != 0 || len(fb.workspaceCalls) != 1 || fb.workspaceCalls[0].workspaceID != "ws-1" {
+				t.Fatalf("lifecycle fanout: scope=%+v user=%+v workspace=%+v broadcast=%d", fb.scopeCalls, fb.userCalls, fb.workspaceCalls, fb.broadcastCalled)
+			}
+			var frame struct {
+				Payload map[string]any `json:"payload"`
+			}
+			if err := json.Unmarshal(fb.workspaceCalls[0].msg, &frame); err != nil {
+				t.Fatal(err)
+			}
+			if len(frame.Payload) != 4 || frame.Payload["task_id"] != "task-1" || frame.Payload["agent_id"] != "agent-1" || frame.Payload["chat_session_id"] != "chat-1" || frame.Payload["status"] != "running" {
+				t.Fatalf("lifecycle metadata = %#v, want only IDs/status", frame.Payload)
+			}
+			for _, key := range privateKeys {
+				if inProcess[key] != "guest secret" || payload[key] != "guest secret" {
+					t.Fatalf("projection changed in-process field %s: %#v", key, inProcess)
+				}
+			}
+		})
+	}
+}
+
+func TestRegisterListeners_TaskProgressDoesNotBroadcastSummary(t *testing.T) {
+	bus := events.New()
+	fb := &fakeBroadcaster{}
+	payload := protocol.TaskProgressPayload{TaskID: "task-1", Summary: "private tool detail", Step: 2, Total: 3}
+	var inProcess protocol.TaskProgressPayload
+	bus.Subscribe(protocol.EventTaskProgress, func(e events.Event) { inProcess = e.Payload.(protocol.TaskProgressPayload) })
+	registerListeners(bus, fb)
+	bus.Publish(events.Event{Type: protocol.EventTaskProgress, WorkspaceID: "ws-1", TaskID: "task-1", Payload: payload})
+
+	if len(fb.workspaceCalls) != 1 {
+		t.Fatalf("workspace calls = %+v, want one progress update", fb.workspaceCalls)
+	}
+	var frame struct {
+		Payload map[string]any `json:"payload"`
+	}
+	if err := json.Unmarshal(fb.workspaceCalls[0].msg, &frame); err != nil {
+		t.Fatal(err)
+	}
+	if len(frame.Payload) != 3 || frame.Payload["task_id"] != "task-1" || frame.Payload["step"] != float64(2) || frame.Payload["total"] != float64(3) {
+		t.Fatalf("progress metadata = %#v, want task ID/step/total only", frame.Payload)
+	}
+	if inProcess != payload {
+		t.Fatalf("in-process progress changed: %+v", inProcess)
+	}
+}
+
+func TestRegisterListeners_ChatTaskMessagePayloadHintIsPrivate(t *testing.T) {
+	bus := events.New()
+	fb := &fakeBroadcaster{}
+	registerListeners(bus, fb, fixedChatAudienceResolver{audience: chatEventAudience{
+		WorkspaceID: "ws-1", UserIDs: []string{"owner-1"},
+	}})
+
+	bus.Publish(events.Event{
+		Type: protocol.EventTaskMessage, WorkspaceID: "ws-1", TaskID: "task-1",
+		Payload: map[string]any{"chat_session_id": "chat-1", "content": "guest transcript"},
+	})
+
+	onlyOwnerWorkspaceFrame(t, fb, "ws-1", "owner-1")
+}
+
+func TestRegisterListeners_ChatTaskMessageOwnerHintWithoutSessionFailsClosed(t *testing.T) {
+	bus := events.New()
+	fb := &fakeBroadcaster{}
+	registerListeners(bus, fb, fixedChatAudienceResolver{audience: chatEventAudience{
+		WorkspaceID: "ws-1", UserIDs: []string{"owner-1"},
+	}})
+
+	bus.Publish(events.Event{
+		Type: protocol.EventTaskMessage, WorkspaceID: "ws-1", TaskID: "task-1", ChatSessionOwnerID: "stale-owner",
+		Payload: map[string]any{"content": "private transcript"},
+	})
+
+	if len(fb.workspaceCalls) != 0 || len(fb.scopeCalls) != 0 || len(fb.userCalls) != 0 {
+		t.Fatalf("unroutable chat transcript escaped: workspace=%+v scope=%+v user=%+v", fb.workspaceCalls, fb.scopeCalls, fb.userCalls)
 	}
 }
 
@@ -298,6 +470,40 @@ func TestRegisterListeners_MemberPrivateEventsGoOnlyToThatMember(t *testing.T) {
 	}
 }
 
+func TestRegisterListeners_IssueUnreadTargetsRecipientOnly(t *testing.T) {
+	bus := events.New()
+	fb := &fakeBroadcaster{}
+	registerListeners(bus, fb)
+
+	bus.Publish(events.Event{
+		Type: protocol.EventIssueUnreadChanged, WorkspaceID: "ws-1",
+		ActorType: "agent", ActorID: "agent-1",
+		Payload: map[string]any{"recipient_id": "reader-1", "issue_id": "issue-1", "unread": true},
+	})
+
+	if len(fb.userCalls) != 1 || fb.userCalls[0].userID != "reader-1" ||
+		len(fb.workspaceCalls) != 0 || len(fb.scopeCalls) != 0 || fb.broadcastCalled != 0 {
+		t.Fatalf("issue unread fanout: user=%+v workspace=%+v scope=%+v broadcast=%d",
+			fb.userCalls, fb.workspaceCalls, fb.scopeCalls, fb.broadcastCalled)
+	}
+}
+
+func TestRegisterListeners_IssueUnreadWithoutRecipientIsDropped(t *testing.T) {
+	bus := events.New()
+	fb := &fakeBroadcaster{}
+	registerListeners(bus, fb)
+
+	bus.Publish(events.Event{
+		Type: protocol.EventIssueUnreadChanged, WorkspaceID: "ws-1",
+		Payload: map[string]any{"issue_id": "issue-1", "unread": true},
+	})
+
+	if len(fb.userCalls) != 0 || len(fb.workspaceCalls) != 0 || len(fb.scopeCalls) != 0 || fb.broadcastCalled != 0 {
+		t.Fatalf("recipientless issue unread delivered: user=%+v workspace=%+v scope=%+v broadcast=%d",
+			fb.userCalls, fb.workspaceCalls, fb.scopeCalls, fb.broadcastCalled)
+	}
+}
+
 // Preferences have no audience but their owner: without one, nobody hears it.
 func TestRegisterListeners_PreferenceEventWithoutMemberIsDropped(t *testing.T) {
 	bus := events.New()
@@ -430,3 +636,47 @@ func TestRegisterListeners_InvitationRevokedStillTargetsInviteeNotActor(t *testi
 }
 
 func inviteePtr(s string) *string { return &s }
+
+func TestDBChatEventAudienceGuestHistoryTargetsOnlyCurrentOwner(t *testing.T) {
+	_, ws := mustUUID(t)
+	installerStr, installer := mustUUID(t)
+	ownerStr, owner := mustUUID(t)
+	sessStr, sess := mustUUID(t)
+	_, agent := mustUUID(t)
+	q := &fakeScopeQuerier{
+		sessions: map[[16]byte]db.ChatSession{sess.Bytes: {
+			ID: sess, WorkspaceID: ws, CreatorID: installer, AgentID: agent, Status: "archived",
+			SourceChannelType: pgtype.Text{String: "telegram", Valid: true}, HasGuestHistory: true,
+		}},
+		agents: map[[16]byte]db.Agent{agent.Bytes: {ID: agent, OwnerID: owner}},
+	}
+	audience, err := (dbChatEventAudienceResolver{q: &memberAudienceQuerier{fakeScopeQuerier: q, members: memberSet(ws, installer, owner)}}).ResolveChatEventAudience(context.Background(), sessStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(audience.UserIDs) != 1 || audience.UserIDs[0] != ownerStr || audience.UserIDs[0] == installerStr {
+		t.Fatalf("audience=%v, want only owner %s", audience.UserIDs, ownerStr)
+	}
+}
+
+func TestRegisterListeners_ChatAudienceFailureDoesNotFallBackToActor(t *testing.T) {
+	for _, eventType := range []string{protocol.EventChatMessage, protocol.EventChatSessionUpdated} {
+		bus := events.New()
+		fb := &fakeBroadcaster{}
+		registerListeners(bus, fb, fixedChatAudienceResolver{err: pgx.ErrNoRows})
+		bus.Publish(events.Event{Type: eventType, WorkspaceID: "ws-1", ActorType: "member", ActorID: "installer", ChatSessionID: "chat-1", ChatSessionOwnerID: "installer", Payload: map[string]any{"content": "guest secret"}})
+		if len(fb.userCalls) != 0 || len(fb.workspaceCalls) != 0 || len(fb.scopeCalls) != 0 {
+			t.Fatalf("%s leaked on audience failure: users=%+v workspace=%+v scope=%+v", eventType, fb.userCalls, fb.workspaceCalls, fb.scopeCalls)
+		}
+	}
+}
+
+func TestRegisterListeners_ChatAudienceRejectsCrossWorkspace(t *testing.T) {
+	bus := events.New()
+	fb := &fakeBroadcaster{}
+	registerListeners(bus, fb, fixedChatAudienceResolver{audience: chatEventAudience{WorkspaceID: "ws-2", UserIDs: []string{"owner"}}})
+	bus.Publish(events.Event{Type: protocol.EventChatMessage, WorkspaceID: "ws-1", ActorType: "member", ActorID: "installer", ChatSessionID: "chat-1", ChatSessionOwnerID: "installer"})
+	if len(fb.userCalls) != 0 || len(fb.workspaceCalls) != 0 || len(fb.scopeCalls) != 0 {
+		t.Fatalf("cross-workspace audience leaked: users=%+v workspace=%+v scope=%+v", fb.userCalls, fb.workspaceCalls, fb.scopeCalls)
+	}
+}

@@ -1445,3 +1445,78 @@ func drainTerminalQueueForTest(t *testing.T, o *Outbound, sessionID string) {
 		}
 	}
 }
+
+// guestFenceOutboundQueries leaves the ownership SQL unused so revocation
+// checks can be exercised without a database or a Telegram provider.
+type guestFenceOutboundQueries struct {
+	outboundQueries
+	delivery db.ChannelTaskDelivery
+	active   bool
+	checkErr error
+	checks   int
+}
+
+func (f *guestFenceOutboundQueries) GetChannelTaskDelivery(context.Context, pgtype.UUID) (db.ChannelTaskDelivery, error) {
+	return f.delivery, nil
+}
+
+func (f *guestFenceOutboundQueries) GetChannelInstallation(context.Context, db.GetChannelInstallationParams) (db.ChannelInstallation, error) {
+	return db.ChannelInstallation{ID: telegramTestUUID(1), Status: "active", Config: []byte(`{"bot_token_encrypted":"MTIzOnNlY3JldA=="}`)}, nil
+}
+
+func (f *guestFenceOutboundQueries) CheckTelegramGuestGrant(_ context.Context, p db.CheckTelegramGuestGrantParams) (bool, error) {
+	f.checks++
+	if p.InstallationID != f.delivery.InstallationID || p.ShadowUserID != f.delivery.GuestShadowUserID || p.GrantGeneration != f.delivery.GuestGrantGeneration.Int64 {
+		return false, errors.New("guest fence mismatch")
+	}
+	return f.active, f.checkErr
+}
+
+func TestGuestReplyFenceChecksPairingGenerationAgainBeforeSend(t *testing.T) {
+	f := &guestFenceOutboundQueries{active: true, delivery: db.ChannelTaskDelivery{
+		TaskID: telegramTestUUID(2), BindingID: telegramTestUUID(7), InstallationID: telegramTestUUID(1),
+		ChannelType: string(TypeTelegram), ChannelChatID: "42", Config: []byte(`{"chat_id":"42"}`),
+		GuestShadowUserID: telegramTestUUID(9), GuestGrantGeneration: pgtype.Int8{Int64: 3, Valid: true},
+	}}
+	o := NewOutbound(f, nil, "", nil, nil)
+	target, err := o.resolveTarget(context.Background(), telegramTestEvent(), false)
+	if err != nil || target == nil || target.guestGrantGeneration != 3 || f.checks != 1 {
+		t.Fatalf("resolve guest target: target=%+v checks=%d err=%v", target, f.checks, err)
+	}
+	f.active = false // revoked or re-paired after target resolution
+	if o.guestDeliveryActive(context.Background(), target) || f.checks != 2 {
+		t.Fatalf("old generation passed delivery check: checks=%d", f.checks)
+	}
+	f.checkErr = errors.New("database unavailable")
+	if o.guestDeliveryActive(context.Background(), target) {
+		t.Fatal("database failure must not deliver guest reply")
+	}
+	if target.guestShadowUserID != f.delivery.GuestShadowUserID {
+		t.Fatal("guest identity lost from delivery snapshot")
+	}
+}
+
+func TestGuestReplyFenceRejectsIncompleteOrInactiveSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		shadow     pgtype.UUID
+		generation pgtype.Int8
+		active     bool
+	}{
+		{"missing generation", telegramTestUUID(9), pgtype.Int8{}, true},
+		{"missing shadow", pgtype.UUID{}, pgtype.Int8{Int64: 3, Valid: true}, true},
+		{"zero generation", telegramTestUUID(9), pgtype.Int8{Int64: 0, Valid: true}, true},
+		{"revoked", telegramTestUUID(9), pgtype.Int8{Int64: 3, Valid: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &guestFenceOutboundQueries{active: tc.active, delivery: db.ChannelTaskDelivery{
+				InstallationID: telegramTestUUID(1), ChannelType: string(TypeTelegram), ChannelChatID: "42",
+				GuestShadowUserID: tc.shadow, GuestGrantGeneration: tc.generation,
+			}}
+			target, err := NewOutbound(f, nil, "", nil, nil).resolveTarget(context.Background(), telegramTestEvent(), false)
+			if err != nil || target != nil {
+				t.Fatalf("target=%+v err=%v, want suppressed", target, err)
+			}
+		})
+	}
+}

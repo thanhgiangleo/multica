@@ -16,6 +16,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
+	"github.com/multica-ai/multica/server/internal/zbs/credential"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -85,9 +86,18 @@ func (h *Handler) CreateInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if credential.ReservedEmail(email) {
+		writeError(w, http.StatusBadRequest, "invalid invitee email")
+		return
+	}
+
 	// Check if the user is already a member.
 	existingUser, err := h.Queries.GetUserByEmail(r.Context(), email)
 	if err == nil {
+		if !credential.HumanAccount(existingUser.IsShadow) {
+			writeError(w, http.StatusBadRequest, "invalid invitee email")
+			return
+		}
 		_, memberErr := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
 			UserID:      existingUser.ID,
 			WorkspaceID: requester.WorkspaceID,

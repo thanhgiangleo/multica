@@ -19,12 +19,6 @@ WHERE id = $1;
 SELECT * FROM chat_session
 WHERE id = $1 AND workspace_id = $2;
 
--- name: ListChatSessionCreators :many
--- Owners of a page of chat tasks, so task lists can hide the content of chat
--- tasks the viewer did not start.
-SELECT id, creator_id FROM chat_session
-WHERE id = ANY(@ids::uuid[]);
-
 -- name: GetPublicChatSessionInWorkspace :one
 -- A channel command is a durable control-plane record, not a public chat turn.
 -- Channel-created sessions therefore become public only after they contain a
@@ -49,16 +43,19 @@ WHERE cs.id = $1
 -- messages after the read cursor), a preview of the latest message, and
 -- ordered by most-recent activity so a new reply bumps a session to the top.
 SELECT cs.*,
+       (cs.creator_id <> $2)::boolean AS read_only,
        (SELECT count(*) FROM chat_message m
           WHERE m.chat_session_id = cs.id
             AND m.role = 'assistant'
-            AND m.created_at > cs.last_read_at)::int AS unread_count,
+            AND m.created_at > cs.last_read_at
+            AND cs.creator_id = $2)::int AS unread_count,
        COALESCE(lm.content, '') AS last_message_content,
        COALESCE(lm.role, '') AS last_message_role,
        lm.created_at AS last_message_at,
        lm.failure_reason AS last_message_failure_reason,
        COALESCE(lm.message_kind, '') AS last_message_kind
 FROM chat_session cs
+JOIN agent owner_agent ON owner_agent.id = cs.agent_id
 LEFT JOIN LATERAL (
   SELECT content, role, created_at, failure_reason, message_kind
     FROM chat_message m
@@ -67,7 +64,12 @@ LEFT JOIN LATERAL (
    ORDER BY m.created_at DESC
    LIMIT 1
 ) lm ON true
-WHERE cs.workspace_id = $1 AND cs.creator_id = $2 AND cs.status = 'active'
+WHERE cs.workspace_id = $1
+  AND ((cs.creator_id = $2 AND (NOT cs.zbs_has_guest_history OR owner_agent.owner_id = $2)) OR (
+    cs.zbs_source_channel_type IN ('telegram', 'zalo')
+    AND owner_agent.owner_id = $2
+  ))
+  AND cs.status = 'active'
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -84,7 +86,9 @@ ORDER BY (cs.pinned_at IS NOT NULL) DESC, cs.pinned_at DESC, COALESCE(lm.created
 -- on status here is the single source of truth for all unread surfaces (FAB,
 -- sidebar Chat tab, chat-window header) — see MUL-4360.
 SELECT cs.*,
+       (cs.creator_id <> $2)::boolean AS read_only,
        CASE WHEN cs.status = 'archived' THEN 0
+            WHEN cs.creator_id <> $2 THEN 0
             ELSE (SELECT count(*) FROM chat_message m
                     WHERE m.chat_session_id = cs.id
                       AND m.role = 'assistant'
@@ -96,6 +100,7 @@ SELECT cs.*,
        lm.failure_reason AS last_message_failure_reason,
        COALESCE(lm.message_kind, '') AS last_message_kind
 FROM chat_session cs
+JOIN agent owner_agent ON owner_agent.id = cs.agent_id
 LEFT JOIN LATERAL (
   SELECT content, role, created_at, failure_reason, message_kind
     FROM chat_message m
@@ -104,7 +109,11 @@ LEFT JOIN LATERAL (
    ORDER BY m.created_at DESC
    LIMIT 1
 ) lm ON true
-WHERE cs.workspace_id = $1 AND cs.creator_id = $2
+WHERE cs.workspace_id = $1
+  AND ((cs.creator_id = $2 AND (NOT cs.zbs_has_guest_history OR owner_agent.owner_id = $2)) OR (
+    cs.zbs_source_channel_type IN ('telegram', 'zalo')
+    AND owner_agent.owner_id = $2
+  ))
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -164,6 +173,9 @@ LEFT JOIN LATERAL (
 ) lm ON true
 WHERE cs.workspace_id = $1
   AND cs.creator_id = $2
+  -- Guest-history fence: a creator stops reading once a guest has written,
+  -- unless they are the current agent owner.
+  AND (NOT cs.zbs_has_guest_history OR a.owner_id = $2)
   AND cs.status = 'active'
   AND a.kind = 'system'
   AND a.system_key LIKE 'agent_builder:%'
@@ -480,6 +492,15 @@ FOR UPDATE;
 -- DeleteIssue.
 DELETE FROM chat_session WHERE id = $1 AND workspace_id = $2;
 
+-- name: SetChatSessionChannelSource :one
+-- Snapshot the channel discriminator on the session itself. Route bindings may
+-- later be reclaimed, but owner-visible channel access and retention must remain.
+UPDATE chat_session
+SET zbs_source_channel_type = sqlc.arg(source_channel_type),
+    zbs_source_channel_chat_type = sqlc.arg(source_channel_chat_type)
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
 -- name: TouchChatSession :exec
 UPDATE chat_session SET updated_at = now()
 WHERE id = $1;
@@ -491,7 +512,8 @@ WHERE id = $1;
 INSERT INTO chat_message (
     chat_session_id, role, content, task_id, failure_reason, elapsed_ms,
     message_kind, quick_actions, channel_media_pending_until, channel_ingested,
-    channel_context_revision, id
+    channel_context_revision, zbs_sender_user_id, zbs_sender_external_id,
+    zbs_sender_display_name, id
 )
 VALUES (
     $1, $2, $3, sqlc.narg(task_id), sqlc.narg(failure_reason), sqlc.narg(elapsed_ms),
@@ -507,6 +529,9 @@ VALUES (
          ELSE now() + make_interval(secs => sqlc.narg(channel_media_pending_secs)::float8) END,
     COALESCE(sqlc.narg(channel_ingested)::boolean, FALSE),
     sqlc.narg(channel_context_revision),
+    sqlc.narg(sender_user_id),
+    sqlc.narg(sender_external_id),
+    sqlc.narg(sender_display_name),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 )
 RETURNING *;
@@ -741,7 +766,8 @@ WITH pending AS (
       AND task_id IS NULL
       AND message_kind != 'channel_command'
 )
-SELECT pending.context_revision, generation.initiator_user_id
+SELECT pending.context_revision, generation.initiator_user_id,
+       generation.zbs_guest_shadow_user_id, generation.zbs_guest_grant_generation
 FROM pending
 LEFT JOIN channel_chat_context_generation AS generation
   ON generation.chat_session_id = $1
@@ -1733,5 +1759,18 @@ WHERE workspace_id = $1
   AND creator_id = $2
   AND agent_id = $3
   AND status = 'active'
+  -- A session a guest has written into is no longer the creator's private
+  -- conversation; never hand it back as one.
+  AND NOT zbs_has_guest_history
 ORDER BY created_at ASC
 LIMIT 1;
+
+-- name: MarkChatSessionGuestHistory :exec
+-- Sticky guest-provenance fence. Set in the same transaction that persists a
+-- guest-authored message; never cleared by archive, grant revocation, route
+-- rotation, or later member messages. Group sessions are shared by design and
+-- keep their existing readers (the installer plus the agent owner), so the
+-- fence applies to every other chat type.
+UPDATE chat_session SET zbs_has_guest_history = true
+WHERE id = $1
+  AND zbs_source_channel_chat_type IS DISTINCT FROM 'group';

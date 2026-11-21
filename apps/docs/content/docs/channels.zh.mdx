@@ -1,6 +1,6 @@
 ---
 title: 聊天集成
-description: 把 Multica 智能体接入飞书、Lark、Slack、钉钉、企业微信或 Telegram，在团队已有的聊天工具中使用。
+description: 把 Multica 智能体接入飞书、Lark、Slack、钉钉、企业微信、Telegram 或 Zalo，在团队已有的聊天工具中使用。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -8,19 +8,19 @@ import { ChannelChatDemo } from "@/components/demos/channel-chat-demo";
 
 接入聊天工具后，团队不用打开 Multica，就能在私聊里向智能体提问、在群聊中 @ 它，或者直接在聊天窗口创建任务。
 
-目前支持飞书/Lark、Slack、钉钉、企业微信和 Telegram。它们使用相同的会话、身份和执行机制，但安装方式不同。
+目前支持飞书/Lark、Slack、钉钉、企业微信、Telegram 和 Zalo。它们使用相同的会话、身份和执行机制，但安装方式不同。
 
 ## 选择平台
 
-| | 飞书 / Lark | Slack | 钉钉 | 企业微信 | Telegram |
-|---|---|---|---|---|---|
-| 安装方式 | 在 Multica 中生成二维码，用飞书扫码授权 | 在 Slack 创建 app，再把两个 token 填入 Multica | 创建企业内部应用和 Stream 模式机器人，再把 AppKey 与 AppSecret 填入 Multica | 在企业微信管理后台创建智能机器人并开启长连接，再把 Bot ID 与 Secret 填入 Multica | 用 @BotFather 创建 Bot，再把 token 填入 Multica |
-| 私聊智能体 | 支持 | 支持 | 支持 | 支持 | 支持 |
-| 群聊或频道 | @ Bot 后触发 | @ Bot 后触发 | @ Bot 后触发 | @ Bot 后触发 | @ Bot 或回复 Bot 后触发 |
-| 创建任务 | `/issue` 消息命令，按输入直接创建 | `/issue` slash 命令，智能体整理描述后创建 | `/issue` 消息命令，按输入直接创建 | `/issue` 消息命令，按输入直接创建 | `/issue` 消息命令，按输入直接创建 |
-| 新建 Chat | `/new [消息]` | 私聊：`/new [消息]`；频道/thread：`@Multica /new [消息]` | `/new [消息]` | `/new [消息]` | `/new [消息]` |
-| 清空当前 Chat 上下文 | `/clear [消息]` | 私聊：`/clear [消息]`；频道/thread：`@Multica /clear [消息]` | `/clear [消息]` | `/clear [消息]` | `/clear [消息]` |
-| 连接方式 | 平台长连接 | Socket Mode | Stream 模式 | 平台长连接 | `getUpdates` 长轮询 |
+| | 飞书 / Lark | Slack | 钉钉 | 企业微信 | Telegram | Zalo |
+|---|---|---|---|---|---|---|
+| 安装方式 | 在 Multica 中生成二维码，用飞书扫码授权 | 在 Slack 创建 app，再把两个 token 填入 Multica | 创建企业内部应用和 Stream 模式机器人，再把 AppKey 与 AppSecret 填入 Multica | 在企业微信管理后台创建智能机器人并开启长连接，再把 Bot ID 与 Secret 填入 Multica | 用 @BotFather 创建 Bot，再把 token 填入 Multica | 在 Zalo Bot Platform 创建 Bot，再把 token 填入 Multica |
+| 私聊智能体 | 支持 | 支持 | 支持 | 支持 | 支持 | 支持 |
+| 群聊或频道 | @ Bot 后触发 | @ Bot 后触发 | @ Bot 后触发 | @ Bot 后触发 | @ Bot 或回复 Bot 后触发 | 明确 @ Bot 后触发 |
+| 创建任务 | `/issue` 消息命令，按输入直接创建 | `/issue` slash 命令，智能体整理描述后创建 | `/issue` 消息命令，按输入直接创建 | `/issue` 消息命令，按输入直接创建 | `/issue` 消息命令，按输入直接创建 | `/issue` 消息命令，按输入直接创建 |
+| 新建 Chat | `/new [消息]` | 私聊：`/new [消息]`；频道/thread：`@Multica /new [消息]` | `/new [消息]` | `/new [消息]` | `/new [消息]` | `/new [消息]` |
+| 清空当前 Chat 上下文 | `/clear [消息]` | 私聊：`/clear [消息]`；频道/thread：`@Multica /clear [消息]` | `/clear [消息]` | `/clear [消息]` | `/clear [消息]` | `/clear [消息]` |
+| 连接方式 | 平台长连接 | Socket Mode | Stream 模式 | 平台长连接 | `getUpdates` 长轮询 | `getUpdates` 长轮询 |
 
 新连接目前只开放中国大陆版飞书；已有的国际版 Lark 连接仍可继续使用和管理。
 
@@ -32,12 +32,15 @@ import { ChannelChatDemo } from "@/components/demos/channel-chat-demo";
 
 Telegram 会把图片、文件、视频和音频作为附件转交给智能体，并把智能体生成的文件发回聊天；这两个方向都需要服务端配置对象存储，未配置时媒体消息仍像以前一样收到不支持提示。贴纸等非文件消息会收到同样的提示，不会转交给智能体。
 
+Zalo 在配置附件存储后会把收到的图片转交给智能体。Bot 在接收消息时发送一次输入中状态，最终回复只发纯文字；不支持编辑消息、原生引用或 topic 隔离。Multica 不会向 Zalo 发送图片或其他文件，智能体附件保留在 Multica。已获取的入站消息先写入本地数据库收件队列，落库后可重试。
+
 详细步骤：
 
 - [飞书 / Lark Bot 接入](/lark-bot-integration)
 - [Slack Bot 接入](/slack-bot-integration)
 - [钉钉 Bot 接入](/dingtalk-bot-integration)
 - [Telegram Bot 接入](/telegram-bot-integration)
+- [Zalo Bot 接入](/zalo-bot-integration)
 
 ## 消息的执行流程
 
@@ -47,7 +50,7 @@ Telegram 会把图片、文件、视频和音频作为附件转交给智能体�
 4. 消息进入一段[智能体对话](/chat)，并创建一次运行。
 5. 智能体的回复回到原来的私聊或讨论串。
 
-没有 @ Bot 的频道消息不会触发智能体，也不会单独成为对话的一轮。飞书和 Telegram 会在有人向 Bot 发出指令时，把群里最近的几条消息作为只读上下文附在这一轮前面，细节见各平台页面。
+没有 @ Bot 的频道消息不会触发智能体，也不会单独成为对话的一轮。飞书、Telegram 和 Zalo 会在有人向 Bot 发出指令时，把群里最近的几条消息作为只读上下文附在这一轮前面，细节见各平台页面。
 
 `/issue` 是命令，不算对话的一轮：Multica 按消息创建任务，负责人是这个 Bot 绑定的智能体，结果回到原来的聊天，命令本身不会出现在 Multica Chat 中。Slack 原生 slash 命令另走一条异步创建任务的流程。
 
@@ -68,6 +71,7 @@ Telegram 会把图片、文件、视频和音频作为附件转交给智能体�
 - 钉钉按 conversation 区分会话；每个单聊或群聊分别延续自己的会话。
 - 企业微信按聊天区分会话；每个单聊或群聊分别延续自己的会话。
 - Telegram 按聊天区分会话；forum 的每个 topic 分别隔离。
+- Zalo 按聊天区分会话，不按 forum topic 隔离。
 
 在频道中继续追问时仍需再次 @ Bot。除了上面提到的近期上下文，智能体不会自动读取整个频道的历史。
 
@@ -75,11 +79,13 @@ Telegram 会把图片、文件、视频和音频作为附件转交给智能体�
 
 成员第一次向 Bot 发消息时，会收到一个账号绑定链接。登录 Multica 后，平台账号与当前工作区成员关联。
 
-绑定完成后，Multica 才会运行智能体。每条消息都会重新检查账号绑定和工作区成员身份；离开工作区后，不能继续通过 Bot 使用它。
+成员完成账号绑定后，Multica 才会运行智能体。每条消息都会重新检查账号绑定和工作区成员身份；离开工作区后，不能继续通过 Bot 使用它。
 
 <Callout type="info">
 账号绑定只用于确认发送者身份。聊天平台中的其他成员不会因此自动加入 Multica 工作区。
 </Callout>
+
+Telegram 和 Zalo 也支持智能体所有者邀请的访客，无需加入工作区。配对、权限和私聊可见范围见 [Telegram 访客访问](/telegram-bot-integration#访客访问)和 [Zalo 访客访问](/zalo-bot-integration#访客访问)。
 
 ## 管理连接
 
@@ -97,6 +103,7 @@ MULTICA_SLACK_SECRET_KEY=<base64 编码的 32 字节密钥>
 MULTICA_DINGTALK_SECRET_KEY=<base64 编码的 32 字节密钥>
 MULTICA_WECOM_SECRET_KEY=<base64 编码的 32 字节密钥>
 MULTICA_TELEGRAM_SECRET_KEY=<base64 编码的 32 字节密钥>
+MULTICA_ZALO_SECRET_KEY=<base64 编码的 32 字节密钥>
 ```
 
 这些密钥用于加密保存 Bot 凭据。生成、保存和轮换方法见[环境变量](/environment-variables)。Multica Cloud 已完成这项配置。
@@ -114,4 +121,5 @@ MULTICA_TELEGRAM_SECRET_KEY=<base64 编码的 32 字节密钥>
 - [Slack Bot 接入](/slack-bot-integration)
 - [钉钉 Bot 接入](/dingtalk-bot-integration)
 - [Telegram Bot 接入](/telegram-bot-integration)
+- [Zalo Bot 接入](/zalo-bot-integration)
 - [与智能体对话](/chat)

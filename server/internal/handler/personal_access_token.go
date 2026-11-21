@@ -71,6 +71,10 @@ func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if !h.requireNonShadowUser(w, r, userID) {
+		return
+	}
+
 	var req CreatePATRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -167,6 +171,10 @@ type RenewPATResponse struct {
 func (h *Handler) RenewCurrentPersonalAccessToken(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
+		return
+	}
+
+	if !h.requireNonShadowUser(w, r, userID) {
 		return
 	}
 

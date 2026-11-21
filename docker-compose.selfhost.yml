@@ -102,6 +102,10 @@ services:
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       APP_ENV: ${APP_ENV:-production}
       MULTICA_DEV_VERIFICATION_CODE: ${MULTICA_DEV_VERIFICATION_CODE:-}
+      # Comma-separated Telegram user ids allowed to run the operator-only
+      # /get_multica_otp command in a private chat with the bot. Empty (the
+      # default) disables the command entirely.
+      MULTICA_OTP_ADMIN_TELEGRAM_IDS: ${MULTICA_OTP_ADMIN_TELEGRAM_IDS:-}
       MULTICA_APP_URL: ${MULTICA_APP_URL:-http://localhost:3000}
       MULTICA_DATABASE_STARTUP_TIMEOUT: ${MULTICA_DATABASE_STARTUP_TIMEOUT:-3m}
       MULTICA_DATABASE_CONNECT_TIMEOUT: ${MULTICA_DATABASE_CONNECT_TIMEOUT:-5s}
@@ -112,6 +116,7 @@ services:
       ALLOWED_EMAIL_DOMAINS: ${ALLOWED_EMAIL_DOMAINS:-}
       DISABLE_WORKSPACE_CREATION: ${DISABLE_WORKSPACE_CREATION:-}
       WORKSPACE_CREATION_ALLOWED_EMAILS: ${WORKSPACE_CREATION_ALLOWED_EMAILS:-}
+      FF_PLUGINS_V1: ${FF_PLUGINS_V1:-false}
       DO_NOT_TRACK: ${DO_NOT_TRACK:-}
       # Managed Cloud stays off for self-hosting. All managed Cloud clients use
       # this single URL when it is configured.
@@ -228,10 +233,15 @@ services:
       # (bot_token_encrypted), so this single deployment-wide key is all
       # the operator needs to set here.
       MULTICA_TELEGRAM_SECRET_KEY: ${MULTICA_TELEGRAM_SECRET_KEY:-}
+      MULTICA_TELEGRAM_RELAY_URL: ${MULTICA_TELEGRAM_RELAY_URL:-}
+      MULTICA_TELEGRAM_RELAY_API_KEY: ${MULTICA_TELEGRAM_RELAY_API_KEY:-}
+      # Zalo bot credentials and optional trusted Bot API proxy.
+      MULTICA_ZALO_SECRET_KEY: ${MULTICA_ZALO_SECRET_KEY:-}
+      MULTICA_ZALO_API_BASE_URL: ${MULTICA_ZALO_API_BASE_URL:-}
     restart: unless-stopped
 
   frontend:
-    image: ${MULTICA_WEB_IMAGE:-ghcr.io/multica-ai/multica-web}:${MULTICA_IMAGE_TAG:-latest}
+    image: ${MULTICA_WEB_IMAGE:-ghcr.io/multica-ai/multica-web}:${MULTICA_WEB_TAG:-${MULTICA_IMAGE_TAG:-latest}}
     depends_on:
       - backend
     ports:

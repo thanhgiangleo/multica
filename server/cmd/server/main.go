@@ -31,6 +31,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/scheduler"
 	"github.com/multica-ai/multica/server/internal/selfhosttelemetry"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/zbs"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/llm"
@@ -602,12 +603,12 @@ func main() {
 			channelLeaseRedis = newNamedRedisClient(opts, "channel-lease")
 		}
 	}
-	registerListeners(bus, broadcaster)
+	queries := db.New(pool)
+	registerListeners(bus, broadcaster, dbChatEventAudienceResolver{q: queries})
 
 	analyticsClient := analytics.NewFromEnv()
 	defer analyticsClient.Close()
 
-	queries := db.New(pool)
 	hub.SetAuthorizer(newScopeAuthorizer(queries))
 	// Order matters: subscriber listeners must register BEFORE notification listeners.
 	// The notification listener queries the subscriber table to determine recipients,
@@ -783,6 +784,10 @@ func main() {
 	if h.TelegramOutbound != nil {
 		h.TelegramOutbound.Start(sweepCtx)
 	}
+	if h.TelegramIssueAlerts != nil {
+		h.TelegramIssueAlerts.Start(sweepCtx)
+	}
+	zbs.StartZalo(sweepCtx, h)
 	// GitHub PR-card API snapshot pipeline (MUL-5265): worker pool + TTL sweeper.
 	// No-op when unconfigured (no App private key).
 	h.PRRefresh.Start(sweepCtx)
@@ -946,7 +951,11 @@ func main() {
 			if h.TelegramOutbound != nil && !h.TelegramOutbound.WaitWithTimeout(5*time.Second) {
 				slog.Warn("telegram outbound workers did not exit within shutdown timeout")
 			}
+			if h.TelegramIssueAlerts != nil && !h.TelegramIssueAlerts.WaitWithTimeout(5*time.Second) {
+				slog.Warn("telegram issue alert worker did not exit within shutdown timeout")
+			}
 		},
+		JoinZalo: func() { zbs.JoinZalo(h, 5*time.Second) },
 		// Joined so the lease renewer can issue a final release before exit;
 		// otherwise the next replica waits out the whole LeaseTTL on the far
 		// side of a redeploy. Bounded: a wedged supervisor falls back to the

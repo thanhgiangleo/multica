@@ -2,14 +2,138 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+type fakeIdentityQueries struct {
+	binding    db.ChannelUserBinding
+	bindingErr error
+	member     db.Member
+	memberErr  error
+	agent      db.Agent
+	agentErr   error
+	targets    []db.AgentInvocationTarget
+	targetsErr error
+}
+
+func (f fakeIdentityQueries) GetChannelUserBindingByUserID(context.Context, db.GetChannelUserBindingByUserIDParams) (db.ChannelUserBinding, error) {
+	return f.binding, f.bindingErr
+}
+
+func (f fakeIdentityQueries) GetMemberByUserAndWorkspace(context.Context, db.GetMemberByUserAndWorkspaceParams) (db.Member, error) {
+	return f.member, f.memberErr
+}
+
+func (f fakeIdentityQueries) GetAgentInWorkspace(context.Context, db.GetAgentInWorkspaceParams) (db.Agent, error) {
+	return f.agent, f.agentErr
+}
+
+func (f fakeIdentityQueries) ListAgentInvocationTargets(context.Context, pgtype.UUID) ([]db.AgentInvocationTarget, error) {
+	return f.targets, f.targetsErr
+}
+
+func TestTelegramIdentityResolverRechecksMembershipAndMemberAllowList(t *testing.T) {
+	userID := telegramTestUUID(3)
+	workspaceID := telegramTestUUID(2)
+	agentID := telegramTestUUID(4)
+	inst := engine.ResolvedInstallation{ID: telegramTestUUID(1), WorkspaceID: workspaceID, AgentID: agentID}
+	msg := channel.InboundMessage{Source: channel.Source{ChatType: channel.ChatTypeGroup, SenderID: "42"}}
+
+	base := fakeIdentityQueries{
+		binding: db.ChannelUserBinding{MulticaUserID: userID},
+		member:  db.Member{UserID: userID, Role: "member"},
+		agent:   db.Agent{ID: agentID, OwnerID: telegramTestUUID(9), PermissionMode: "public_to"},
+		targets: []db.AgentInvocationTarget{{TargetType: "member", TargetID: userID}},
+	}
+
+	identity, err := (&identityResolver{q: base}).ResolveSender(context.Background(), inst, msg)
+	if err != nil || identity.UserID != userID {
+		t.Fatalf("allow-listed identity = %+v, err = %v", identity, err)
+	}
+
+	removedMember := base
+	removedMember.memberErr = pgx.ErrNoRows
+	if _, err := (&identityResolver{q: removedMember}).ResolveSender(context.Background(), inst, msg); !errors.Is(err, engine.ErrSenderNotMember) {
+		t.Fatalf("removed workspace member: want ErrSenderNotMember, got %v", err)
+	}
+
+	removedTarget := base
+	removedTarget.targets = nil
+	if _, err := (&identityResolver{q: removedTarget}).ResolveSender(context.Background(), inst, msg); !errors.Is(err, engine.ErrSenderNotAllowed) {
+		t.Fatalf("removed allow-list member: want ErrSenderNotAllowed, got %v", err)
+	}
+
+	flippedPrivate := base
+	flippedPrivate.agent.PermissionMode = "private"
+	if _, err := (&identityResolver{q: flippedPrivate}).ResolveSender(context.Background(), inst, msg); !errors.Is(err, engine.ErrSenderNotAllowed) {
+		t.Fatalf("agent changed to private: want ErrSenderNotAllowed, got %v", err)
+	}
+}
+
+func TestTelegramIdentityResolverAppliesAgentInvocationPolicy(t *testing.T) {
+	userID := telegramTestUUID(3)
+	agentID := telegramTestUUID(4)
+	inst := engine.ResolvedInstallation{ID: telegramTestUUID(1), WorkspaceID: telegramTestUUID(2), AgentID: agentID}
+
+	for _, chatType := range []channel.ChatType{channel.ChatTypeGroup, channel.ChatTypeP2P} {
+		msg := channel.InboundMessage{Source: channel.Source{ChatType: chatType, SenderID: "42"}}
+		for _, role := range []string{"owner", "admin", "member"} {
+			r := &identityResolver{q: fakeIdentityQueries{
+				binding: db.ChannelUserBinding{MulticaUserID: userID},
+				member:  db.Member{UserID: userID, Role: role},
+				agent:   db.Agent{ID: agentID, OwnerID: telegramTestUUID(9), PermissionMode: "private"},
+			}}
+			if _, err := r.ResolveSender(context.Background(), inst, msg); !errors.Is(err, engine.ErrSenderNotAllowed) {
+				t.Fatalf("non-owner in %s with workspace role %q error = %v, want ErrSenderNotAllowed", chatType, role, err)
+			}
+		}
+
+		r := &identityResolver{q: fakeIdentityQueries{
+			binding: db.ChannelUserBinding{MulticaUserID: userID},
+			member:  db.Member{UserID: userID, Role: "member"},
+			agent:   db.Agent{ID: agentID, OwnerID: userID},
+		}}
+		identity, err := r.ResolveSender(context.Background(), inst, msg)
+		if err != nil || identity.UserID != userID {
+			t.Fatalf("agent-owner identity in %s = %+v, err = %v", chatType, identity, err)
+		}
+
+		workspacePublic := &identityResolver{q: fakeIdentityQueries{
+			binding: db.ChannelUserBinding{MulticaUserID: userID},
+			member:  db.Member{UserID: userID, Role: "member"},
+			agent:   db.Agent{ID: agentID, OwnerID: telegramTestUUID(9), PermissionMode: "public_to"},
+			targets: []db.AgentInvocationTarget{{TargetType: "workspace", TargetID: inst.WorkspaceID}},
+		}}
+		identity, err = workspacePublic.ResolveSender(context.Background(), inst, msg)
+		if err != nil || identity.UserID != userID {
+			t.Fatalf("workspace-public identity in %s = %+v, err = %v", chatType, identity, err)
+		}
+	}
+}
+
+func TestTelegramIdentityResolverRejectsOldNonOwnerBindingInPrivateChat(t *testing.T) {
+	userID := telegramTestUUID(3)
+	r := &identityResolver{q: fakeIdentityQueries{
+		binding: db.ChannelUserBinding{MulticaUserID: userID},
+		member:  db.Member{UserID: userID, Role: "member"},
+		agent:   db.Agent{OwnerID: telegramTestUUID(9), PermissionMode: "private"},
+	}}
+	_, err := r.ResolveSender(context.Background(), engine.ResolvedInstallation{
+		ID: telegramTestUUID(1), WorkspaceID: telegramTestUUID(2),
+	}, channel.InboundMessage{Source: channel.Source{ChatType: channel.ChatTypeP2P, SenderID: "42"}})
+	if !errors.Is(err, engine.ErrSenderNotAllowed) {
+		t.Fatalf("old non-owner private binding: want ErrSenderNotAllowed, got %v", err)
+	}
+}
 
 type captureChatSession struct {
 	startIn  engine.StartSessionInput
@@ -142,5 +266,34 @@ func TestTelegramQuotedTitleSourceReachesSession(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type guestLookupStub struct {
+	grant db.TelegramGuestGrant
+	err   error
+	calls int
+}
+
+func (g *guestLookupStub) ResolveGuest(_ context.Context, _ pgtype.UUID, _ string) (db.TelegramGuestGrant, error) {
+	g.calls++
+	return g.grant, g.err
+}
+
+func TestGuestResolverMemberBindingWinsAndMissingBindingFallsBack(t *testing.T) {
+	guest := &guestLookupStub{grant: db.TelegramGuestGrant{ShadowUserID: telegramTestUUID(7), WorkspaceID: telegramTestUUID(2), AgentID: telegramTestUUID(3), GrantGeneration: 3}}
+	inst := engine.ResolvedInstallation{ID: telegramTestUUID(1), AgentID: telegramTestUUID(3), WorkspaceID: telegramTestUUID(2), Active: true}
+	msg := channel.InboundMessage{Source: channel.Source{SenderID: "44", ChatType: channel.ChatTypeP2P}}
+	memberMissing := fakeIdentityQueries{bindingErr: pgx.ErrNoRows}
+	got, err := (&identityResolver{q: memberMissing, guest: guest}).ResolveSender(context.Background(), inst, msg)
+	if err != nil || got.UserID != guest.grant.ShadowUserID || got.Kind != engine.SenderGuest || got.GrantGeneration != 3 {
+		t.Fatalf("guest = %+v, err = %v", got, err)
+	}
+	boundButRemoved := memberMissing
+	boundButRemoved.bindingErr = nil
+	boundButRemoved.memberErr = pgx.ErrNoRows
+	_, err = (&identityResolver{q: boundButRemoved, guest: guest}).ResolveSender(context.Background(), inst, msg)
+	if !errors.Is(err, engine.ErrSenderNotMember) || guest.calls != 1 {
+		t.Fatalf("member binding fell through: err=%v lookups=%d", err, guest.calls)
 	}
 }

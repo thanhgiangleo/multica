@@ -27,6 +27,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/internal/zbs/credential"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -736,7 +737,9 @@ func (h *Handler) hydrateTaskAttributions(ctx context.Context, attrs []*TaskAttr
 		}
 		if u, ok := byID[ref.ID]; ok {
 			ref.Name = u.Name
-			ref.Email = u.Email
+			if !credential.ReservedEmail(u.Email) {
+				ref.Email = u.Email
+			}
 			if u.AvatarUrl.Valid {
 				ref.AvatarURL = h.resolveAvatarURL(u.AvatarUrl.String)
 			}
@@ -2962,7 +2965,8 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	tasks, err := h.Queries.ListAgentTasks(r.Context(), db.ListAgentTasksParams{
-		AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
+		AgentID: agent.ID, ViewerID: parseUUID(requestUserID(r)),
+		BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
 		PageLimit: int32(limit + 1),
 	})
 	if err != nil {
@@ -2976,6 +2980,7 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 		last := tasks[len(tasks)-1]
 		nextCursor = transcriptCursor(last.CreatedAt.Time, last.ID)
 	}
+	tasks = hideChatTasksFromMachines(r, tasks)
 	resp := make([]AgentTaskResponse, len(tasks))
 	var taskIDs []pgtype.UUID
 	if includeUsage {
@@ -2986,11 +2991,6 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 		if includeUsage {
 			taskIDs[i] = t.ID
 		}
-	}
-	if err := h.redactForeignChatTaskContent(r.Context(), requestUserID(r), tasks, resp); err != nil {
-		slog.Warn("list agent tasks: resolve chat owners failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
-		writeError(w, http.StatusInternalServerError, "failed to list agent tasks")
-		return
 	}
 	h.hydrateTaskSupplementMetadata(r.Context(), r, agent.WorkspaceID, tasks, resp)
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
@@ -3281,20 +3281,44 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 	}
 
 	resp := make([]AgentTaskResponse, 0, len(tasks))
-	kept := make([]db.AgentTaskQueue, 0, len(tasks))
 	for _, t := range tasks {
 		if _, ok := allowed[uuidToString(t.AgentID)]; !ok {
 			continue
 		}
-		resp = append(resp, taskToResponse(t, workspaceID))
-		kept = append(kept, t)
-	}
-	if err := h.redactForeignChatTaskContent(r.Context(), requestUserID(r), kept, resp); err != nil {
-		slog.Warn("agent task snapshot: resolve chat owners failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")
-		return
+		resp = append(resp, redactChatTaskContent(taskToResponse(t, workspaceID)))
 	}
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// redactChatTaskContent strips every content-bearing field from a chat task's
+// wire shape. The workspace snapshot reaches every member who can see the
+// agent, but a chat transcript is private to its creator (plus the current
+// agent owner for channel sessions), and a chat task's result is the agent's
+// final reply, its trigger summary the user's message, its error provider
+// detail and its work dir a filesystem path. Presence and the "last activity"
+// line need only identity, kind, status and timestamps, so the snapshot keeps
+// those (chat_session_id included, which classifies the run as a chat run and
+// is useless without the session's own read gate) and drops the rest
+// unconditionally rather than evaluating the chat read rule per row.
+func redactChatTaskContent(resp AgentTaskResponse) AgentTaskResponse {
+	if resp.ChatSessionID == "" {
+		return resp
+	}
+	resp.Result = nil
+	resp.Error = nil
+	resp.TriggerSummary = nil
+	resp.TriggerCommentContent = ""
+	resp.HandoffNote = ""
+	resp.WakeupJoined = ""
+	resp.WorkDir = ""
+	resp.RelativeWorkDir = ""
+	resp.DurableWorkDir = ""
+	resp.RelativeDurableWorkDir = ""
+	resp.BranchName = ""
+	resp.ChatMessage = ""
+	resp.ChatMessageAttachments = nil
+	resp.Attribution = nil
+	return resp
 }

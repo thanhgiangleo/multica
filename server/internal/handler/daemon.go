@@ -2465,6 +2465,9 @@ func (h *Handler) finalizeClaimDelivery(
 			response.RequestingUserName = ""
 			response.RequestingUserProfileDescription = ""
 		}
+		if err := authorizeGuestClaimDelivery(ctx, qtx, task.ID); err != nil {
+			return err
+		}
 		agent, aerr := qtx.GetAgentForUpdate(ctx, task.AgentID)
 		if aerr != nil {
 			return fmt.Errorf("re-read agent for delivery authorization: %w", aerr)
@@ -2516,6 +2519,8 @@ func (h *Handler) finalizeClaimDelivery(
 	// Authorization rejected at the delivery boundary: settle through the
 	// existing failure path so the task never reaches the daemon.
 	switch authzErr.Reason {
+	case guestGrantInactiveReason:
+		return nil, h.failInactiveGuestClaim(ctx, task), nil
 	case "error_agent_runtime_changed":
 		failure := h.failClaimedTaskBeforeLaunch(
 			ctx, task,
@@ -6541,11 +6546,10 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "task not found")
 		return
 	}
-	// A chat task's transcript belongs to the chat session's creator alone;
-	// to anyone else it does not exist either.
-	if task.ChatSessionID.Valid && (scope.ChatSessionOwnerID == "" || scope.ChatSessionOwnerID != requestUserID(r)) {
-		writeError(w, http.StatusNotFound, "task not found")
-		return
+	if task.ChatSessionID.Valid {
+		if _, ok := h.gateChatSessionForReader(w, r, requestUserID(r), wsID, uuidToString(task.ChatSessionID)); !ok {
+			return
+		}
 	}
 
 	var (

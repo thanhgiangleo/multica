@@ -92,6 +92,7 @@ type fakeSessionQueries struct {
 	lastReplyTarget       db.UpdateChannelChatSessionBindingReplyTargetParams
 	contextReplyTargets   int
 	lastContextReply      db.SetChannelChatContextReplyTargetParams
+	guestHistoryMarked    []pgtype.UUID
 	lockedWorkspace       int    // count of LockWorkspaceForChatSessionCreate calls
 	lastConfig            []byte // config of the most recent CreateChannelChatSessionBinding
 	attachments           []db.CreateAttachmentParams
@@ -152,6 +153,19 @@ func (f *fakeSessionQueries) CreateChatSession(_ context.Context, arg db.CreateC
 	f.createdSessions++
 	f.lastSessionCreate = arg
 	return db.ChatSession{ID: uid(f.nextSession)}, nil
+}
+
+func (f *fakeSessionQueries) MarkChatSessionGuestHistory(_ context.Context, id pgtype.UUID) error {
+	f.guestHistoryMarked = append(f.guestHistoryMarked, id)
+	return nil
+}
+
+func (f *fakeSessionQueries) SetChatSessionChannelSource(_ context.Context, arg db.SetChatSessionChannelSourceParams) (db.ChatSession, error) {
+	return db.ChatSession{
+		ID:                    arg.ID,
+		SourceChannelType:     arg.SourceChannelType,
+		SourceChannelChatType: arg.SourceChannelChatType,
+	}, nil
 }
 
 func (f *fakeSessionQueries) CreateChannelChatSessionBinding(_ context.Context, arg db.CreateChannelChatSessionBindingParams) (db.ChannelChatSessionBinding, error) {
@@ -1410,5 +1424,29 @@ func TestAppendUserMessage_ReplyTargetSenderNullWhenAbsent(t *testing.T) {
 	}
 	if f.lastContextReply.LastSenderID.Valid {
 		t.Errorf("absent sender must be NULL; got %+v", f.lastContextReply.LastSenderID)
+	}
+}
+
+func TestGuestMessagesMarkSessionGuestHistoryInTransaction(t *testing.T) {
+	f := newFake()
+	s := newTestSession(f)
+	started, err := s.StartSession(context.Background(), StartSessionInput{
+		EnsureSessionInput: EnsureSessionInput{
+			WorkspaceID: uid(2), AgentID: uid(3), InstallationID: uid(1), Sender: uid(7),
+			BindingKey: "group", ChatType: channel.ChatTypeGroup,
+		},
+		Initiator: uid(8), InitiatorGuestGeneration: 2, Body: "guest first", PersistMessage: true,
+	})
+	if err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+	if _, err := s.AppendUserMessage(context.Background(), AppendInput{SessionID: uid(1), Sender: uid(7), Body: "member"}); err != nil {
+		t.Fatalf("member AppendUserMessage: %v", err)
+	}
+	if _, err := s.AppendUserMessage(context.Background(), AppendInput{SessionID: uid(1), Sender: uid(8), SenderGuestGeneration: 3, Body: "guest later"}); err != nil {
+		t.Fatalf("guest AppendUserMessage: %v", err)
+	}
+	if len(f.guestHistoryMarked) != 2 || f.guestHistoryMarked[0] != started.SessionID || f.guestHistoryMarked[1] != uid(1) {
+		t.Fatalf("guest history marks=%v, want started session then appended guest session", f.guestHistoryMarked)
 	}
 }

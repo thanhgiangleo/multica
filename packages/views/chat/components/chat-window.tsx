@@ -44,6 +44,7 @@ import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 import { OfflineBanner } from "./offline-banner";
 import { NoAgentBanner } from "./no-agent-banner";
 import { ArchivedAgentBanner } from "./archived-agent-banner";
+import { ChannelReadOnlyBanner, ChannelReadOnlyPill } from "../../zbs/chat"; // zbs
 import { AgentAccessRevokedBanner } from "./agent-access-revoked-banner";
 import { RuntimeRequiredBanner } from "./runtime-required-banner";
 import {
@@ -117,11 +118,17 @@ export function ChatWindow() {
   const user = useAuthStore((s) => s.user);
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: members = [] } = useQuery(memberListOptions(wsId));
+  const senderNames = useMemo(
+    () => Object.fromEntries(members.map((member) => [member.user_id, member.name])),
+    [members],
+  );
   // Single sessions cache — eliminates the separate active/all queries
   // that used to drift during the WS-invalidate window.
   const { data: sessions = [], isSuccess: sessionsLoaded } = useQuery(
     chatSessionsOptions(wsId),
   );
+  const activeSessionReadOnly =
+    sessions.find((session) => session.id === activeSessionId)?.read_only === true;
   const { data: projects = [], isSuccess: projectsLoaded } = useQuery(
     projectListOptions(wsId),
   );
@@ -131,7 +138,7 @@ export function ChatWindow() {
   //
   // This is the SOLE source for pendingTaskId — no mirror in the store.
   const { data: pendingTask, isLoading: pendingTaskLoading } = useQuery(
-    pendingChatTaskOptions(activeSessionId ?? ""),
+    pendingChatTaskOptions(activeSessionId ?? "", !activeSessionReadOnly),
   );
   const pendingTaskId = pendingTask?.task_id ?? null;
   const stopRequestedBeforeTaskRef = useRef(false);
@@ -148,7 +155,7 @@ export function ChatWindow() {
   // fetch. (appForeground also gates auto mark-read below.)
   const appForeground = useAppForeground();
   const { restoreDraftRequest, enqueueLocalRestore, handleRestoreDraftApplied } =
-    useChatDraftRestore(activeSessionId, isOpen && appForeground);
+    useChatDraftRestore(activeSessionId, isOpen && appForeground && !activeSessionReadOnly);
   const {
     cancelChatTask,
     handleEditQueuedTask,
@@ -320,12 +327,12 @@ export function ChatWindow() {
   const currentHasUnread =
     sessions.find((s) => s.id === activeSessionId)?.has_unread ?? false;
   useEffect(() => {
-    if (!isOpen || !appForeground || !activeSessionId) return;
+    if (!isOpen || !appForeground || !activeSessionId || activeSessionReadOnly) return;
     if (!currentHasUnread) return;
     uiLogger.info("auto markRead", { sessionId: activeSessionId });
     markRead.mutate(activeSessionId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- markRead ref stable
-  }, [isOpen, appForeground, activeSessionId, currentHasUnread]);
+  }, [isOpen, appForeground, activeSessionId, currentHasUnread, activeSessionReadOnly]);
 
   // Lazy-creates a chat_session the first time the user needs an id —
   // either to send a message or to attach an uploaded file. Pulled out of
@@ -409,6 +416,13 @@ export function ChatWindow() {
     ): Promise<boolean> => {
       if (!activeAgent) {
         apiLogger.warn("sendChatMessage skipped: no active agent");
+        return false;
+      }
+      if (activeSessionReadOnly) {
+        apiLogger.warn("sendChatMessage skipped: session is read-only", {
+          sessionId: activeSessionId,
+          agentId: activeAgent.id,
+        });
         return false;
       }
       // Read-only conversation: the agent is retired and can no longer pick up
@@ -581,6 +595,7 @@ export function ChatWindow() {
     [
       activeSessionId,
       activeAgent,
+      activeSessionReadOnly,
       activeAgentRuntimeBound,
       isAgentArchived,
       isAgentAccessRevoked,
@@ -891,11 +906,14 @@ export function ChatWindow() {
         {isOpen && (
           <ChatWindowMessages
             sessionId={activeSessionId}
+            senderNames={senderNames}
+            isReadOnly={activeSessionReadOnly}
             pendingTask={pendingTask}
             pendingTaskLoading={pendingTaskLoading}
             availability={availability}
             onQuickAction={(action) => handleSend(action.prompt)}
             quickActionsDisabled={
+              activeSessionReadOnly ||
               !!pendingTaskId ||
               isSessionArchived ||
               isAgentArchived ||
@@ -925,7 +943,9 @@ export function ChatWindow() {
        *  We key off `noAgent` (the resolved-empty state) rather than
        *  `!activeAgent`, so the loading window between mount and the
        *  first agent-list response stays banner-free. */}
-      {noAgent ? (
+      {activeSessionReadOnly ? (
+        <ChannelReadOnlyBanner session={sessions.find((session) => session.id === activeSessionId)} />
+      ) : noAgent ? (
         <NoAgentBanner />
       ) : isAgentAccessRevoked ? (
         <AgentAccessRevokedBanner agentName={activeAgent?.name} />
@@ -940,7 +960,7 @@ export function ChatWindow() {
         <OfflineBanner agentName={activeAgent?.name} availability={availability} />
       )}
 
-      <ChatQueue
+      {!activeSessionReadOnly && <ChatQueue
         tasks={queuedTasks}
         headStatus={pendingTask?.status}
         onSendNow={handleSendQueuedTaskNow}
@@ -948,12 +968,12 @@ export function ChatWindow() {
         onEdit={handleEditQueuedTask}
         onRemove={handleRemoveQueuedTask}
         onClear={handleClearQueuedTasks}
-      />
+      />}
 
       {/* Input — disabled for legacy archived sessions and for sessions whose
        *  agent has been archived (read-only); locked out entirely when there's
        *  no agent (the EmptyState above carries the CTA). */}
-      <ChatInput
+      {!activeSessionReadOnly && <ChatInput
         onSend={handleSend}
         restoreDraftRequest={restoreDraftRequest}
         conversationStarterRequest={conversationStarterRequest}
@@ -991,7 +1011,7 @@ export function ChatWindow() {
         }
         contextItems={contextItems}
         focusRequest={focusRequest}
-      />
+      />}
     </motion.div>
   );
 }
@@ -1362,7 +1382,9 @@ function SessionDropdown({
 
     // One list drives both action surfaces — the compact menu without hover
     // and the hover strip with it — so they cannot drift.
-    const rowActions: SessionRowAction[] = isRunning
+    const rowActions: SessionRowAction[] = session.read_only
+      ? []
+      : isRunning
       ? [
           {
             key: "stop",
@@ -1492,15 +1514,18 @@ function SessionDropdown({
                     className="size-1.5 rounded-full bg-brand"
                   />
                 )}
+                {session.read_only && (
+                  <ChannelReadOnlyPill className="rounded bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground" />
+                )}
                 <span className={cn("truncate", (showUnread || showCompleted || isRunning) && "font-medium text-foreground")}>{trailingStatus}</span>
               </div>
               {/* Touch has no hover: without it the status above stays put and
                   these same actions move into the row's compact menu. */}
-              <RowActionsMenu
+              {rowActions.length > 0 && <RowActionsMenu
                 label={t(($) => $.session_history.row_actions_aria)}
                 groups={[rowActions]}
-              />
-              <div className="hidden h-7 items-center gap-0.5 [@media(hover:hover)]:group-hover/history-row:flex [@media(hover:hover)]:group-focus-within/history-row:flex">
+              />}
+              {rowActions.length > 0 && <div className="hidden h-7 items-center gap-0.5 [@media(hover:hover)]:group-hover/history-row:flex [@media(hover:hover)]:group-focus-within/history-row:flex">
                 {rowActions.map((action) => {
                   const button = (
                     <button
@@ -1528,7 +1553,7 @@ function SessionDropdown({
                   );
                   return <DeferredTooltip key={action.key} content={action.label} trigger={button} />;
                 })}
-              </div>
+              </div>}
             </div>
           )
         )}

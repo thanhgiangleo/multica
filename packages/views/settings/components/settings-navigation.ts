@@ -1,3 +1,5 @@
+import { isZbsChannelIntegration } from "../../zbs/channels"; // zbs
+
 /** Messaging integrations that live under the Channels page. */
 export const CHANNEL_INTEGRATIONS = [
   "lark",
@@ -64,11 +66,11 @@ export function resolveSettingsLocation(
       return {
         tab: "channels",
         section: null,
-        integration: isChannelIntegration(integration) ? integration : null,
+        integration: isChannelIntegration(integration) || isZbsChannelIntegration(integration) ? integration : null, // zbs
       };
     }
     default:
-      if (isChannelIntegration(tab)) {
+      if (isChannelIntegration(tab) || isZbsChannelIntegration(tab)) { // zbs
         return { tab: "channels", section: null, integration: tab };
       }
       return { tab, section, integration };

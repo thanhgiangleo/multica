@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/zbs/lifecycle"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -1284,6 +1285,12 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		{
 			name: "delete chat messages",
 			run:  func() error { return qtx.DeleteWorkspaceChatMessages(ctx, requester.WorkspaceID) },
+		},
+		{
+			// No FK joins the durable Zalo inbox to the workspace. Delete it
+			// inside the same transaction as channel installations, never on revoke.
+			name: "delete fork workspace data",
+			run:  func() error { return lifecycle.DeleteWorkspaceData(ctx, tx, requester.WorkspaceID) },
 		},
 		{
 			name: "delete communication roots",

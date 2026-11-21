@@ -18,6 +18,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/zbs/credential"
 )
 
 // MembershipChecker verifies a user belongs to a workspace.
@@ -37,6 +38,7 @@ type SlugResolver func(ctx context.Context, slug string) (workspaceID string, er
 // PATResolver resolves a Personal Access Token to a user ID.
 type PATResolver interface {
 	ResolveToken(ctx context.Context, token string) (userID string, ok bool)
+	IsShadowUser(ctx context.Context, userID string) (bool, error)
 }
 
 // ScopeAuthorizer decides whether a connection (identified by userID +
@@ -599,6 +601,16 @@ func (h *Hub) SendToUser(userID string, message []byte, excludeWorkspace ...stri
 	h.fanoutUser(userID, message, exclude, "")
 }
 
+// SendToUserInWorkspace delivers message only to userID's connections bound to
+// workspaceID. Use it for workspace-scoped private data (chat transcripts) so
+// it never lands on a socket the user opened for a different workspace.
+func SendToUserInWorkspace(b Broadcaster, userID, workspaceID string, message []byte) {
+	if b == nil || userID == "" || workspaceID == "" {
+		return
+	}
+	b.BroadcastToScope(ScopeWorkspaceMember, WorkspaceMemberScopeID(workspaceID, userID), message)
+}
+
 // Broadcast sends a message to every connected client (daemon events).
 func (h *Hub) Broadcast(message []byte) {
 	h.broadcast <- message
@@ -708,6 +720,9 @@ func authenticateToken(tokenStr string, pr PATResolver, ctx context.Context) (st
 		if !ok {
 			return "", `{"error":"invalid token"}`
 		}
+		if shadowCredential(pr, ctx, uid) {
+			return "", `{"error":"invalid token"}`
+		}
 		if auth.IsTemporarilyDisabledUserID(uid) {
 			return "", `{"error":"account disabled"}`
 		}
@@ -734,6 +749,12 @@ func authenticateToken(tokenStr string, pr PATResolver, ctx context.Context) (st
 		return "", `{"error":"invalid claims"}`
 	}
 	email, _ := claims["email"].(string)
+	if shadowCredential(pr, ctx, uid) {
+		return "", `{"error":"invalid token"}`
+	}
+	if credential.ReservedEmail(email) {
+		return "", `{"error":"invalid token"}`
+	}
 	if auth.IsTemporarilyDisabledUser(uid, email) {
 		return "", `{"error":"account disabled"}`
 	}

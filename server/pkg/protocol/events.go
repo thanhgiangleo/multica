@@ -235,4 +235,7 @@ const (
 	// front-ends invalidate the Telegram installations query on either.
 	EventTelegramInstallationCreated = "telegram_installation:created"
 	EventTelegramInstallationRevoked = "telegram_installation:revoked"
+
+	EventZaloInstallationCreated = "zalo_installation:created"
+	EventZaloInstallationRevoked = "zalo_installation:revoked"
 )

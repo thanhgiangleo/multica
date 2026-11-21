@@ -158,9 +158,9 @@ WITH closed AS (
            NOT $4::boolean,
            TRUE
     FROM advanced
-    RETURNING chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id
+    RETURNING chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id, zbs_guest_shadow_user_id, zbs_guest_grant_generation
 )
-SELECT chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id FROM opened
+SELECT chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id, zbs_guest_shadow_user_id, zbs_guest_grant_generation FROM opened
 `
 
 type AdvanceChannelChatContextGenerationParams struct {
@@ -182,6 +182,8 @@ type AdvanceChannelChatContextGenerationRow struct {
 	LastMessageID          pgtype.Text        `json:"last_message_id"`
 	LastThreadID           pgtype.Text        `json:"last_thread_id"`
 	LastSenderID           pgtype.Text        `json:"last_sender_id"`
+	GuestShadowUserID      pgtype.UUID        `json:"zbs_guest_shadow_user_id"`
+	GuestGrantGeneration   pgtype.Int8        `json:"zbs_guest_grant_generation"`
 }
 
 // Opens a new agent-visible context while retaining the same Multica Chat.
@@ -207,6 +209,8 @@ func (q *Queries) AdvanceChannelChatContextGeneration(ctx context.Context, arg A
 		&i.LastMessageID,
 		&i.LastThreadID,
 		&i.LastSenderID,
+		&i.GuestShadowUserID,
+		&i.GuestGrantGeneration,
 	)
 	return i, err
 }
@@ -635,11 +639,14 @@ func (q *Queries) ConsumeChannelBindingToken(ctx context.Context, tokenHash stri
 const copyChannelTaskDelivery = `-- name: CopyChannelTaskDelivery :exec
 INSERT INTO channel_task_delivery (
     task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type,
-    channel_message_id, channel_thread_id, channel_sender_id, route_revision, config
+    channel_message_id, channel_thread_id, channel_sender_id, route_revision, config,
+    zbs_guest_shadow_user_id, zbs_guest_grant_generation
 )
 SELECT
     $1, delivery.binding_id, delivery.installation_id, delivery.channel_type, delivery.channel_chat_id, delivery.chat_type,
-    delivery.channel_message_id, delivery.channel_thread_id, delivery.channel_sender_id, delivery.route_revision, delivery.config
+    delivery.channel_message_id, delivery.channel_thread_id, delivery.channel_sender_id, delivery.route_revision, delivery.config,
+    -- A retry/child inherits the guest fence: it answers the same admission.
+    delivery.zbs_guest_shadow_user_id, delivery.zbs_guest_grant_generation
 FROM channel_task_delivery AS delivery
 WHERE delivery.task_id = $2
 `
@@ -977,7 +984,7 @@ JOIN channel_chat_context_generation AS generation
   ON generation.chat_session_id = binding.chat_session_id
  AND generation.revision = $2
 WHERE binding.chat_session_id = $3
-RETURNING task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type, channel_message_id, channel_thread_id, route_revision, config, created_at, channel_sender_id
+RETURNING task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type, channel_message_id, channel_thread_id, route_revision, config, created_at, channel_sender_id, zbs_guest_shadow_user_id, zbs_guest_grant_generation
 `
 
 type CreateChannelTaskDeliveryFromSessionParams struct {
@@ -1030,6 +1037,8 @@ func (q *Queries) CreateChannelTaskDeliveryFromSession(ctx context.Context, arg 
 		&i.Config,
 		&i.CreatedAt,
 		&i.ChannelSenderID,
+		&i.GuestShadowUserID,
+		&i.GuestGrantGeneration,
 	)
 	return i, err
 }
@@ -1550,7 +1559,7 @@ func (q *Queries) FindReusableChannelUserBinding(ctx context.Context, arg FindRe
 }
 
 const getChannelChatContextGeneration = `-- name: GetChannelChatContextGeneration :one
-SELECT chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id FROM channel_chat_context_generation
+SELECT chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id, zbs_guest_shadow_user_id, zbs_guest_grant_generation FROM channel_chat_context_generation
 WHERE chat_session_id = $1
   AND revision = $2
 `
@@ -1575,6 +1584,8 @@ func (q *Queries) GetChannelChatContextGeneration(ctx context.Context, arg GetCh
 		&i.LastMessageID,
 		&i.LastThreadID,
 		&i.LastSenderID,
+		&i.GuestShadowUserID,
+		&i.GuestGrantGeneration,
 	)
 	return i, err
 }
@@ -1988,7 +1999,7 @@ func (q *Queries) GetChannelReplyTurn(ctx context.Context, id pgtype.UUID) (GetC
 }
 
 const getChannelTaskDelivery = `-- name: GetChannelTaskDelivery :one
-SELECT task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type, channel_message_id, channel_thread_id, route_revision, config, created_at, channel_sender_id FROM channel_task_delivery WHERE task_id = $1
+SELECT task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type, channel_message_id, channel_thread_id, route_revision, config, created_at, channel_sender_id, zbs_guest_shadow_user_id, zbs_guest_grant_generation FROM channel_task_delivery WHERE task_id = $1
 `
 
 func (q *Queries) GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (ChannelTaskDelivery, error) {
@@ -2007,6 +2018,8 @@ func (q *Queries) GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID
 		&i.Config,
 		&i.CreatedAt,
 		&i.ChannelSenderID,
+		&i.GuestShadowUserID,
+		&i.GuestGrantGeneration,
 	)
 	return i, err
 }
@@ -2400,8 +2413,66 @@ func (q *Queries) ListChannelOutboundMessagesByIDs(ctx context.Context, arg List
 	return items, nil
 }
 
+const listPendingChannelReplyTasks = `-- name: ListPendingChannelReplyTasks :many
+SELECT task.id
+FROM agent_task_queue AS task
+JOIN channel_task_delivery AS delivery ON delivery.task_id = task.id
+WHERE task.status IN ('completed', 'failed')
+  AND task.completed_at >= now() - make_interval(secs => $1::double precision)
+  AND task.completed_at <= now() - make_interval(secs => $2::double precision)
+  AND delivery.channel_type = $3
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_task_queue AS retry
+      WHERE retry.parent_task_id = task.id AND retry.retry_of_task_id = task.id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM channel_reply_delivery AS reply
+      WHERE reply.task_id = task.id AND reply.phase = 'settled'
+  )
+ORDER BY task.completed_at ASC
+LIMIT $4
+`
+
+type ListPendingChannelReplyTasksParams struct {
+	WindowSeconds float64 `json:"window_seconds"`
+	GraceSeconds  float64 `json:"grace_seconds"`
+	ChannelType   string  `json:"channel_type"`
+	RowLimit      int32   `json:"row_limit"`
+}
+
+// Terminal attempts of one channel type whose reply turn was never settled —
+// the recovery set for an outbound whose in-process trigger was lost to a full
+// queue, a restart, or a transient provider failure. Only the last attempt of
+// a retry chain qualifies: an attempt that spawned an automatic retry has no
+// reply of its own. The grace keeps the sweep behind the live event path, and
+// the window bounds how stale a recovered reply may be.
+func (q *Queries) ListPendingChannelReplyTasks(ctx context.Context, arg ListPendingChannelReplyTasksParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listPendingChannelReplyTasks,
+		arg.WindowSeconds,
+		arg.GraceSeconds,
+		arg.ChannelType,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockChannelChatContextGenerationByRevision = `-- name: LockChannelChatContextGenerationByRevision :one
-SELECT chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id FROM channel_chat_context_generation
+SELECT chat_session_id, revision, history_start_message_id, history_end_message_id, history_boundary_pending, pending_fresh, initiator_user_id, created_at, last_message_id, last_thread_id, last_sender_id, zbs_guest_shadow_user_id, zbs_guest_grant_generation FROM channel_chat_context_generation
 WHERE chat_session_id = $1
   AND revision = $2
 FOR UPDATE
@@ -2427,6 +2498,8 @@ func (q *Queries) LockChannelChatContextGenerationByRevision(ctx context.Context
 		&i.LastMessageID,
 		&i.LastThreadID,
 		&i.LastSenderID,
+		&i.GuestShadowUserID,
+		&i.GuestGrantGeneration,
 	)
 	return i, err
 }
@@ -3192,23 +3265,33 @@ func (q *Queries) RetireChannelChatSessionBinding(ctx context.Context, arg Retir
 
 const setChannelChatContextInitiator = `-- name: SetChannelChatContextInitiator :one
 UPDATE channel_chat_context_generation
-SET initiator_user_id = $1
-WHERE chat_session_id = $2
-  AND revision = $3
+SET initiator_user_id = $1,
+    zbs_guest_shadow_user_id = $2,
+    zbs_guest_grant_generation = $3
+WHERE chat_session_id = $4
+  AND revision = $5
 RETURNING initiator_user_id
 `
 
 type SetChannelChatContextInitiatorParams struct {
-	InitiatorUserID pgtype.UUID `json:"initiator_user_id"`
-	ChatSessionID   pgtype.UUID `json:"chat_session_id"`
-	Revision        int64       `json:"revision"`
+	InitiatorUserID      pgtype.UUID `json:"initiator_user_id"`
+	GuestShadowUserID    pgtype.UUID `json:"zbs_guest_shadow_user_id"`
+	GuestGrantGeneration pgtype.Int8 `json:"zbs_guest_grant_generation"`
+	ChatSessionID        pgtype.UUID `json:"chat_session_id"`
+	Revision             int64       `json:"revision"`
 }
 
 // Snapshots the latest authenticated sender whose durable input belongs to a
 // generation. Crash recovery must use this identity rather than the sender of
 // a later generation that happened to re-arm the lost debounce timer.
 func (q *Queries) SetChannelChatContextInitiator(ctx context.Context, arg SetChannelChatContextInitiatorParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, setChannelChatContextInitiator, arg.InitiatorUserID, arg.ChatSessionID, arg.Revision)
+	row := q.db.QueryRow(ctx, setChannelChatContextInitiator,
+		arg.InitiatorUserID,
+		arg.GuestShadowUserID,
+		arg.GuestGrantGeneration,
+		arg.ChatSessionID,
+		arg.Revision,
+	)
 	var initiator_user_id pgtype.UUID
 	err := row.Scan(&initiator_user_id)
 	return initiator_user_id, err

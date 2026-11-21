@@ -44,6 +44,7 @@ type DropReason string
 const (
 	DropReasonUnboundUser         DropReason = "unbound_user"
 	DropReasonNonWorkspaceMember  DropReason = "non_workspace_member"
+	DropReasonInvocationDenied    DropReason = "invocation_denied"
 	DropReasonNotAddressedInGroup DropReason = "not_addressed_in_group"
 	DropReasonDuplicate           DropReason = "duplicate"
 	DropReasonRevokedInstallation DropReason = "revoked_installation"
@@ -97,9 +98,20 @@ type ResolvedInstallation struct {
 	Platform        any
 }
 
-// ResolvedIdentity is the sender mapped to a Multica user.
+// SenderKind distinguishes a member identity from a non-login guest.
+type SenderKind string
+
+const (
+	SenderMember SenderKind = "member"
+	SenderGuest  SenderKind = "guest"
+)
+
+// ResolvedIdentity is the sender mapped to a Multica user. A guest's
+// generation must follow the turn through task enqueue and delivery.
 type ResolvedIdentity struct {
-	UserID pgtype.UUID
+	UserID          pgtype.UUID
+	Kind            SenderKind
+	GrantGeneration int64
 }
 
 // EnsureSessionParams carries the inputs for SessionBinder.EnsureSession.
@@ -125,6 +137,7 @@ type StartSessionParams struct {
 	MediaPendingSeconds    float64
 	PersistMessage         bool
 	HistoryBoundaryPending bool
+	GuestGeneration        int64
 	BeforeCommit           func(context.Context, pgx.Tx, db.ChatSession) error
 }
 
@@ -148,6 +161,7 @@ type AppendParams struct {
 	Message             channel.InboundMessage
 	ClaimToken          pgtype.UUID
 	MediaPendingSeconds float64
+	GuestGeneration     int64
 }
 
 // AppendResult reports what AppendMessage decided.
@@ -182,6 +196,10 @@ type AppendResult struct {
 type PendingContext struct {
 	Revision        int64
 	InitiatorUserID pgtype.UUID
+	// GuestShadowUserID/GuestGrantGeneration are set when the initiator was a
+	// Telegram guest; recovery must re-check that exact grant generation.
+	GuestShadowUserID    pgtype.UUID
+	GuestGrantGeneration int64
 }
 
 // ChannelChatLifecycle bridges committed channel Chat changes to the server's
@@ -223,6 +241,7 @@ type BindMediaParams struct {
 	IssueCommandText     string
 	Body                 string
 	MediaRefs            []channel.MediaRef
+	UploaderType         string
 }
 
 // BindMediaResult reports a title initialized only after the first media
@@ -250,6 +269,9 @@ var (
 	// ErrSenderNotMember: the sender is bound but not a workspace member →
 	// non_workspace_member drop.
 	ErrSenderNotMember = errors.New("engine: sender not a workspace member")
+	// ErrSenderNotAllowed: the sender is still a workspace member, but the
+	// target agent's current invocation policy no longer admits them.
+	ErrSenderNotAllowed = errors.New("engine: sender may not invoke this agent")
 	// ErrRouteChanged asks the Router to resolve the platform route again and
 	// retry the same claimed message before any durable write is made.
 	ErrRouteChanged = errors.New("engine: route changed")

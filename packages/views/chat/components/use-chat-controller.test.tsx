@@ -1232,3 +1232,45 @@ describe("useChatController revoked invoke permission", () => {
     expect(h.createSessionMutate).not.toHaveBeenCalled();
   });
 });
+
+describe.each(["telegram", "zalo"] as const)("useChatController %s owner view", (channel) => {
+  const readOnlySession = makeSession({
+    id: "telegram-owner-view",
+    agent_id: "agent-a",
+    read_only: true,
+    access_mode: "viewer",
+    source_channel_type: channel,
+    source_channel_chat_type: "private",
+    has_unread: true,
+    unread_count: 1,
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    h.appForeground.value = true;
+    h.markReadMutate.mockClear();
+    h.createSessionMutate.mockClear();
+    vi.mocked(api.sendChatMessage).mockClear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("keeps the owner view read-only without consuming the creator unread cursor", async () => {
+    const result = setup("telegram-owner-view", [readOnlySession], [agentA]);
+
+    expect(result.current.isReadOnly).toBe(true);
+    act(() => vi.advanceTimersByTime(1));
+    expect(h.markReadMutate).not.toHaveBeenCalled();
+
+    let sent: boolean | undefined;
+    await act(async () => {
+      sent = await result.current.handleSend("owner must not send here");
+    });
+
+    expect(sent).toBe(false);
+    expect(vi.mocked(api.sendChatMessage)).not.toHaveBeenCalled();
+    expect(h.createSessionMutate).not.toHaveBeenCalled();
+  });
+});

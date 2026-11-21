@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { chatKeys } from "@multica/core/chat/queries";
-import type { Attachment, TaskMessagePayload } from "@multica/core/types";
+import type { Attachment, ChatMessage, TaskMessagePayload } from "@multica/core/types";
 import type { ReactElement } from "react";
 import enChat from "../../locales/en/chat.json";
 import zhHansAgents from "../../locales/zh-Hans/agents.json";
@@ -152,6 +152,65 @@ describe("ChatMessageList live follow (#6697)", () => {
       "data-follow-at-bottom",
       "false",
     );
+  });
+});
+
+describe("ChatMessageList Telegram sender attribution", () => {
+  const message: ChatMessage = {
+    id: "message-telegram-1",
+    chat_session_id: "session-telegram-1",
+    role: "user",
+    content: "hello from Telegram",
+    task_id: null,
+    created_at: "2026-09-29T00:00:00Z",
+    sender_user_id: "member-1",
+    sender_external_id: "8354312601",
+    sender_display_name: "Telegram Alice",
+  };
+
+  function renderSender(senderNames?: Readonly<Record<string, string>>) {
+    return render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList
+            messages={[message]}
+            senderNames={senderNames}
+            pendingTask={null}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+  }
+
+  it("prefers the current Multica member name", () => {
+    renderSender({ "member-1": "Alice Multica" });
+
+    expect(screen.getByText("Alice Multica")).toBeInTheDocument();
+    expect(screen.queryByText("Telegram Alice")).not.toBeInTheDocument();
+  });
+
+  it("falls back to the durable Telegram display snapshot", () => {
+    renderSender();
+
+    expect(screen.getByText("Telegram Alice")).toBeInTheDocument();
+  });
+
+  it("masks the Telegram external id when no name is available", () => {
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList
+            messages={[{ ...message, sender_display_name: undefined }]}
+            pendingTask={null}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText("***2601")).toBeInTheDocument();
+    expect(screen.queryByText("8354312601")).not.toBeInTheDocument();
   });
 });
 

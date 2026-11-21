@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/internal/zbs/credential"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -47,13 +48,13 @@ func ownerLookupFor(queries *db.Queries) auth.OwnerLookupFunc {
 			// reject the token like any owner_unknown.
 			return false, nil
 		}
-		_, err = queries.GetUser(ctx, uuid)
+		user, err := queries.GetUser(ctx, uuid)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return false, nil
 			}
 			return false, err
 		}
-		return true, nil
+		return credential.HumanAccount(user.IsShadow), nil
 	}
 }

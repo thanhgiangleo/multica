@@ -204,3 +204,30 @@ func TestPendingBatcher_RealTimerFlushes(t *testing.T) {
 		t.Fatal("real-timer flush did not fire within 2s")
 	}
 }
+
+// A pending window for one sender class must flush before a message from a
+// different class is persisted, so each run seals only its own class's input.
+func TestPendingBatcher_FlushOtherClassRunsDifferentClassOnly(t *testing.T) {
+	f := &fakeTimerFactory{}
+	b := newTestBatcher(f)
+	var flushed []string
+	b.ScheduleAs("s1:1", "member", func() { flushed = append(flushed, "s1 member") }, true)
+	b.ScheduleAs("s2:1", "member", func() { flushed = append(flushed, "s2 member") }, true)
+
+	b.FlushOtherClass("s1", "member")
+	if len(flushed) != 0 {
+		t.Fatalf("same class flushed early: %v", flushed)
+	}
+
+	b.FlushOtherClass("s1", "guest:a:1")
+	if len(flushed) != 1 || flushed[0] != "s1 member" {
+		t.Fatalf("flushed = %v, want only s1's member window", flushed)
+	}
+	if got := b.pendingCount(); got != 1 {
+		t.Fatalf("pending = %d, want only s2's window left", got)
+	}
+	f.fireArmed()
+	if len(flushed) != 2 || flushed[1] != "s2 member" {
+		t.Fatalf("flushed after timers = %v; s1 must not flush twice", flushed)
+	}
+}

@@ -110,6 +110,11 @@ export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   // DingTalk identity. Reserve the prefix so a workspace slug cannot shadow it.
   "dingtalk",
 
+  // Zalo account-bind route
+  // `/zalo/bind` is a root-level account-linking page; reserve its prefix so a
+  // workspace slug cannot shadow it.
+  "zalo",
+
   // Backend ops / observability
   // `/health`, `/readyz`, `/healthz`, and `/ws` exist on the backend host;
   // reserving them on the workspace slug space prevents naming confusion if/when

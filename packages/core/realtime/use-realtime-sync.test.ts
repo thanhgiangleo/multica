@@ -240,6 +240,19 @@ describe("applyChatSessionUpdatedToCache", () => {
     expect(row.project_id).toBeNull();
   });
 
+  it("reports a missing row so a targeted channel update can trigger list discovery", () => {
+    const qc = createQueryClient();
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [makeSession()]);
+
+    const patched = applyChatSessionUpdatedToCache(qc, WS_ID, {
+      chat_session_id: "new-telegram-session",
+      title: "Telegram conversation",
+    });
+
+    expect(patched).toBe(false);
+    expect(qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))).toHaveLength(1);
+  });
+
   // MUL-4360 cross-tab: chatSessionsOptions is staleTime: Infinity, so a stale
   // cache in another tab never self-heals. When an archive event lands there,
   // the row's unread must be forced to 0 to match the archive mutation and the

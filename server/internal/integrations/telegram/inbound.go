@@ -137,11 +137,21 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	if !ok {
 		return channel.InboundMessage{}, false
 	}
+	// Defense in depth: the polling loop consumes pairing attempts before
+	// translation, but a secret-bearing message must never become a turn
+	// whichever caller reaches this function.
+	if isGuestPairAttempt(m.Text, m.Caption) {
+		return channel.InboundMessage{}, false
+	}
 
 	text := m.Text
 	if text == "" {
 		text = m.Caption
 	}
+	// A bare invitation code pasted without a command is not an attempt, but
+	// it is still a secret: redact it before it becomes the transcript, the
+	// command text or agent context.
+	text = redactGuestPairSecrets(text)
 	msgType := classifyMessage(m)
 	media := mediaFromMessage(m)
 
@@ -209,6 +219,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	}
 
 	senderID := strconv.FormatInt(m.From.ID, 10)
+	senderName := senderDisplayName(m.From)
 	chatID := strconv.FormatInt(m.Chat.ID, 10)
 	threadID := ""
 	if m.IsTopicMessage && m.MessageThreadID != 0 {
@@ -225,7 +236,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	raw, _ := json.Marshal(telegramRawEvent{
 		BotID:      strconv.FormatInt(botID, 10),
 		EventType:  "message",
-		SenderName: senderDisplayName(m.From),
+		SenderName: senderName,
 		Media:      files,
 	})
 
@@ -254,6 +265,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 			ChatID:      chatID,
 			ChatType:    chatType,
 			SenderID:    senderID,
+			SenderName:  senderName,
 			// Telegram user ids are global, so the per-installation id doubles as
 			// the cross-installation stable id.
 			SenderStableID: senderID,
@@ -375,6 +387,10 @@ func enrichWithQuotedMessage(instruction string, chatID int64, quoted *Message, 
 	if quotedText == "" {
 		quotedText = quoted.Caption
 	}
+	// Telegram echoes the replied-to message in full, including a pairing
+	// command the polling loop swallowed when it was first sent. The code must
+	// never become agent context.
+	quotedText = redactGuestPairSecrets(quotedText)
 	if media != nil {
 		quotedText = leadWithPlaceholder(media.Placeholder, quotedText)
 	} else if strings.TrimSpace(quotedText) == "" {

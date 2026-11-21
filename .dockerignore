@@ -45,6 +45,10 @@ coverage
 !/apps/mobile/patches/**
 
 # Repository-only tooling
+/.claude/
+/.context/
+/.agent_context/
+/.turbo/
 /.github/
 /deploy/
 /scripts/

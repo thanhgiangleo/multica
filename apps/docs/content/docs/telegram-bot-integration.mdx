@@ -16,7 +16,7 @@ Telegram support is [community-maintained](/community-maintained): it ships in e
 ## Before you start
 
 - A Multica workspace owner or admin must connect the Bot.
-- The API server must be able to reach `https://api.telegram.org`.
+- The API server must be able to reach `https://api.telegram.org` or a configured [Telegram relay](#telegram-relay).
 - You need the Bot token issued by @BotFather. Treat it as a password.
 
 ## Connect the Bot
@@ -55,7 +55,7 @@ The first time a member messages the Bot, it sends a single-use Multica account-
 
 In a group, the Bot never posts the bearer link publicly. It asks the sender to start a private chat first.
 
-Only current workspace members can use the Bot. Membership is checked again for every message.
+Only current workspace members and [guests](#guest-access) invited by the agent's owner can use the Bot. Membership is checked again for every message.
 
 ## Hand work to the agent in Telegram [#use-the-bot]
 
@@ -123,9 +123,65 @@ Without object storage, the Bot answers media with the unsupported-message notic
 </Accordion>
 </Accordions>
 
+## Guest access
+
+Guest access lets the agent's owner give someone without a Multica account, such as a client or partner, permission to talk to this agent through the Bot.
+
+<Callout type="warning">
+A guest's messages run the agent with its normal tools, skills, and runtime, exactly as a member's would. Granting guest access means letting that person use this agent. Invite only people you trust with it.
+</Callout>
+
+### Invite a guest
+
+Only the agent's owner can invite or revoke guests. Workspace owners and admins who do not own the agent cannot, and neither can the member who connected the Bot. Guests can be invited only when the whole workspace may run the agent (**Who can run this agent** set to **Workspace**). For an agent limited to its owner or to specific people, Multica refuses to create an invite. In that case the **Guest access** panel shows "Guests follow this agent's permission. Share the agent with the whole workspace to invite guests." and disables the guest name field and **Create invite**; existing guests and invites can still be revoked.
+
+1. Open **Agents**, select the agent, and open **Integrations**. The **Guest access** panel appears under the connected Telegram Bot.
+2. Enter a guest name (required, up to 80 characters). It labels the guest in Multica and is visible to the owner.
+3. Click **Create invite**. The invite code is shown once: copy the Telegram link or the code before closing the dialog. It cannot be displayed again.
+4. Send it to the guest privately.
+
+An invite works once and expires after 24 hours. Until it is used, you can revoke it from the **Invites** list. An invite also stops working if the agent is archived or gets a different owner.
+
+### Pair as a guest
+
+Pairing happens only in a private chat with the Bot. The guest either opens the Telegram link and taps **Start**, or sends:
+
+```text
+/pair <invite-code>
+```
+
+The Bot confirms the pairing, or answers that the invitation is invalid or expired. Messages that carry a pairing command or invite link never reach the agent or the conversation history. An invite code pasted on its own, without a command, never pairs anyone: anywhere it appears, in a private chat or a group, in message text, a caption, or a quoted reply, it is replaced with `[redacted]` before it is stored or shown to the agent. This also applies when the code is glued to other text, such as `invite-<code>`. Only `/pair`, the Telegram link, or `/start <invite-code>` pairs.
+
+Never post an invite code or link in a group. Pairing in a group is refused: the Bot discards the message silently, but everyone in the group may already have seen the code. If that happens, revoke the invite and create a new one.
+
+Pairing attempts are rate limited, mistyped codes included: about five per sender every 15 minutes. When that limit is reached, or pairing cannot be checked right now, the Bot replies that pairing is temporarily unavailable; try again in a few minutes. Until the window passes, even a correct code is not accepted.
+
+### What guests can do
+
+- Chat with the agent in a private chat with the Bot, and in groups the Bot belongs to. In groups the same rules apply as for members: @-mention the Bot or reply to one of its messages.
+- Use `/new` and `/clear`.
+
+Group conversation context is shared with everyone in the group, guests included: the group's continued Multica chat, recent group messages, and the Bot's replies. Keep this in mind before adding a guest to a group, or before adding the Bot to a group that has guests.
+
+Guests cannot use `/issue`; it is ignored. Their turns run without any member's personal MCP connections. Guests follow the agent's run permission as ordinary members do: a guest can use the agent only while it is shared with the whole workspace. If the agent is later limited to its owner or to specific people, guests are blocked from their next message, which is ignored silently, as for a member without permission. Their grants are kept, and sharing the agent with the workspace again lets them back in.
+
+A member account link always takes precedence over a guest grant. A Telegram account that is already linked to a member cannot pair as a guest, and once it is linked, it acts as that member.
+
+### Visibility
+
+A private chat between a guest and the Bot is visible only to the agent's current owner, read-only. Other members, including workspace admins and the member who connected the Bot, cannot open it. A group chat stays visible to the member who connected the Bot and to the agent's owner even after a guest posts in it.
+
+### Revoke access
+
+In **Guests**, click **Revoke** next to a guest. The Bot stops accepting the guest's new messages and does not deliver replies still pending for them. Multica also stops the guest's queued and running agent runs, on a best-effort basis. Chat history and attachments are kept. Revoking cannot be undone; to restore access, create a new invite.
+
+If the agent's owner leaves or is removed from the workspace, every guest of that agent is revoked, every open invite for it stops working, and the guests' queued and running runs are stopped, on a best-effort basis. Chat history, attachments, and the guest records are kept. A new owner has to invite guests again.
+
+Disconnecting the Bot revokes every guest and every open invite of that connection and stops runs its guests started; connecting again does not restore them. In the app, switching to a different Bot means disconnecting first, so guests must be invited again. If a different Bot token is connected to the agent without disconnecting first (through the API), guest grants and open invites are kept, because Telegram user IDs are the same for every Bot. The Telegram link in an earlier invite still points to the previous Bot, so the guest sends `/pair <invite-code>` to the new Bot instead.
+
 ## Manage connections
 
-Open **Settings → Messaging → Telegram** to view connected Bots. Owners and admins can disconnect one. Disconnecting stops long polling and outbound replies but preserves Multica conversations and audit records.
+Open **Settings → Messaging → Telegram** to view connected Bots. Owners and admins can disconnect one. Disconnecting stops long polling and outbound replies and revokes all guest access, but preserves Multica conversations and audit records.
 
 ## Self-hosting setup
 
@@ -137,7 +193,18 @@ MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 
 Generate one with `openssl rand -base64 32`. Keep it long-term: losing or rotating it makes existing Bot tokens unreadable and requires reconnecting each Bot.
 
-Binding links use `MULTICA_APP_URL`, falling back to `FRONTEND_ORIGIN`. The resulting address must be reachable by members. The server's network or proxy must allow HTTPS access to `api.telegram.org`; Go honors standard `HTTPS_PROXY` and `NO_PROXY` environment variables.
+Binding links use `MULTICA_APP_URL`, falling back to `FRONTEND_ORIGIN`. The resulting address must be reachable by members. For direct access, the server's network or proxy must allow HTTPS to `api.telegram.org`; Go honors standard `HTTPS_PROXY` and `NO_PROXY` environment variables. When a relay is configured, the server instead needs HTTPS access to that relay.
+
+### Optional Telegram relay [#telegram-relay]
+
+If the server cannot reach Telegram directly, configure a trusted HTTPS relay compatible with Multica's relay protocol. Set both variables together; leave both empty for direct Telegram access. Incomplete or invalid relay configuration is rejected, not silently replaced with a direct connection.
+
+```dotenv
+MULTICA_TELEGRAM_RELAY_URL=https://relay.example.com/telegram
+MULTICA_TELEGRAM_RELAY_API_KEY=<relay-authentication-key>
+```
+
+Use an HTTPS URL without embedded credentials, query, or fragment. Bot API calls and file downloads go through the relay, which receives the Bot token, message content, and media. The relay key authenticates Multica to the relay; it is not the Bot token. Trust its operator and keep both credentials out of logs and repositories. Relay redirects are not followed.
 
 ## Troubleshooting
 

@@ -45,6 +45,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
+	"github.com/multica-ai/multica/server/internal/zbs"
+	"github.com/multica-ai/multica/server/internal/zbs/credential"
 	composiosdk "github.com/multica-ai/multica/server/pkg/composio"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
@@ -1268,24 +1270,28 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// same storage exists to read them back from. One `if` decides both
 			// halves so the capability and the promise cannot drift (same rule
 			// as WeCom above).
+			telegramGuests := telegram.NewGuestService(queries, pool)
 			var telegramMedia engine.MediaResolver
 			telegramOutbound := telegram.NewOutbound(queries, box.Open, "", nil, slog.Default())
 			if store != nil {
-				telegramMedia = telegram.NewMediaResolver(box.Open, store, engine.NewDBMediaIntentLedger(queries), "", nil, slog.Default())
+				telegramMedia = telegram.NewMediaResolver(box.Open, store, engine.NewDBMediaIntentLedger(queries), "", nil, slog.Default(), telegramGuests)
 				telegramOutbound.EnableFileDelivery(store)
 				h.DeclareChannelFileDelivery(string(telegram.TypeTelegram))
 			}
-			channelRouter.Register(telegram.TypeTelegram, telegram.NewTelegramResolverSet(queries, pool, telegramReplier, telegramTyping, telegramMedia))
+			h.TelegramGuests = telegramGuests
+			channelRouter.Register(telegram.TypeTelegram, telegram.NewTelegramResolverSet(queries, pool, telegramReplier, telegramTyping, telegramMedia, telegramGuests))
 			telegramOutbound.Register(bus)
 			h.TelegramOutbound = telegramOutbound
 
 			// Per-installation inbound: the Supervisor builds + supervises one
 			// long-polling loop per active Telegram installation.
 			telegram.RegisterTelegram(channelRegistry, telegram.ChannelDeps{
+				Guest:             telegramGuests,
 				Decrypt:           box.Open,
 				Logger:            slog.Default(),
 				RecentContextSize: telegram.DefaultRecentContextSize,
 				AcceptsMedia:      store != nil,
+				Pool:              pool,
 			})
 
 			installSvc, ierr := telegram.NewInstallService(queries, pool, box, slog.Default())
@@ -1299,6 +1305,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	} else {
 		slog.Info("telegram integration disabled (MULTICA_TELEGRAM_SECRET_KEY not set)")
 	}
+
+	// Fork channel wiring stays isolated from upstream channel registration.
+	zbs.ConfigureZalo(h, queries, pool, bus, channelRegistry, channelRouter, store, appURLFromEnv())
+	zbs.ConfigureTelegramIssueAlerts(h, pool, appURLFromEnv())
 
 	// Composio integration (MUL-3720). Gated by COMPOSIO_API_KEY plus the
 	// composio_mcp_apps feature flag. The env var is the project-scoped key the
@@ -1525,12 +1535,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		realtime.HandleWebSocket(hub, mc, pr, slugResolver, w, r)
 	})
 
-	// Local file serving (when using local storage). Served through the
-	// handler so /uploads/* carries the same preview security headers as the
-	// /api/attachments download endpoint; self-hosted split-origin/same-origin
-	// clients can then iframe-preview PDFs/HTML fetched straight from the
-	// static route instead of hitting the global frame-ancestors 'none' CSP.
-	// See MUL-3821 / #4477.
+	// Local file serving. Workspace attachment URLs are redirected to the
+	// authenticated download route; non-addressable channel media fails closed.
 	if _, ok := store.(*storage.LocalStorage); ok {
 		r.Get("/uploads/*", h.ServeLocalUpload)
 	}
@@ -1933,8 +1939,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/dingtalk/install/byo", h.RegisterDingTalkBYO)
 				})
 
-				// Telegram integration. Same admin/member split as Slack:
-				// listing is member-visible; install + revoke are admin-only.
+				// Telegram installation management remains upstream; fork guest
+				// management and Zalo routes are registered by the ZBS module.
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
 					r.Get("/telegram/installations", h.ListTelegramInstallations)
@@ -1944,6 +1950,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/telegram/installations/{installationId}", h.RevokeTelegramInstallation)
 					r.Post("/telegram/install", h.RegisterTelegramBot)
 				})
+				zbs.Register(r, zbs.New(h), queries)
 			})
 		})
 
@@ -1971,6 +1978,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// workspace-scoped, identity from the session, token proves only
 		// "this Telegram user id requested binding".
 		r.Post("/api/telegram/binding/redeem", h.RedeemTelegramBindingToken)
+		r.Post("/api/zalo/binding/redeem", zbs.New(h).RedeemZaloBindingToken)
 
 		// Composio integration (MUL-3720). User-scoped (no workspace context):
 		// a connection belongs to a user. These four require a logged-in
@@ -2716,11 +2724,20 @@ func (pr *patResolver) ResolveToken(ctx context.Context, token string) (string, 
 	hash := auth.HashToken(token)
 
 	if userID, ok := pr.cache.Get(ctx, hash); ok {
+		if shadow, err := pr.IsShadowUser(ctx, userID); err != nil || shadow {
+			return "", false
+		}
 		return userID, true
 	}
 
 	pat, err := pr.queries.GetPersonalAccessTokenByHash(ctx, hash)
 	if err != nil {
+		return "", false
+	}
+
+	// Shadow guests cannot mint PATs; reject any pre-existing one before it
+	// enters the shared cache.
+	if shadow, err := credential.ShadowStatus(ctx, pr.queries, pat.UserID); err != nil || shadow {
 		return "", false
 	}
 

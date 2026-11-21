@@ -15,6 +15,8 @@ const CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX = 1_000_000;
 /** Message-only observers leave with the fading list; the composer stays alive. */
 export function ChatWindowMessages({
   sessionId,
+  senderNames,
+  isReadOnly,
   pendingTask,
   pendingTaskLoading,
   availability,
@@ -25,6 +27,8 @@ export function ChatWindowMessages({
   children,
 }: {
   sessionId: string | null;
+  senderNames?: Readonly<Record<string, string>>;
+  isReadOnly: boolean;
   pendingTask: ChatPendingTask | null | undefined;
   pendingTaskLoading: boolean;
   availability: AgentAvailability | undefined;
@@ -54,7 +58,7 @@ export function ChatWindowMessages({
     (count, page) => count + page.messages.length,
     0,
   );
-  const showSkeleton = !!sessionId && (isLoading || pendingTaskLoading);
+  const showSkeleton = !!sessionId && (isLoading || (!isReadOnly && pendingTaskLoading));
   const showList = !showSkeleton && (messages.length > 0 || !!pendingTask?.task_id);
 
   // The skeleton and the empty state are right on their first frame; the list
@@ -80,6 +84,7 @@ export function ChatWindowMessages({
           revealKey={sessionId}
           onRevealed={onReady}
           messages={messages}
+          senderNames={senderNames}
           pendingTask={pendingTask}
           availability={availability}
           firstItemIndex={messages.length > 0
@@ -88,9 +93,9 @@ export function ChatWindowMessages({
           hasOlderMessages={!!hasNextPage}
           isFetchingOlderMessages={isFetchingNextPage}
           onLoadOlderMessages={() => void fetchNextPage()}
-          onQuickAction={onQuickAction}
-          quickActionsDisabled={quickActionsDisabled}
-          onRegenerateQuickActions={(message) => sessionId
+          onQuickAction={isReadOnly ? undefined : onQuickAction}
+          quickActionsDisabled={isReadOnly || quickActionsDisabled}
+          onRegenerateQuickActions={isReadOnly ? undefined : (message) => sessionId
             ? regenerateQuickActions.mutateAsync({ sessionId, messageId: message.id })
             : undefined}
           quickActionsPendingMessageId={quickActionsPendingMessageId}
