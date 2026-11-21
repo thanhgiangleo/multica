@@ -28,6 +28,7 @@ export function PanelHeader({
   leading,
   meta,
   children,
+  titleGrows = true,
 }: {
   title: React.ReactNode;
   as?: "h1" | "h2";
@@ -37,11 +38,20 @@ export function PanelHeader({
   meta?: React.ReactNode;
   /** Trailing actions (icon buttons). */
   children?: React.ReactNode;
+  /**
+   * Whether the title block takes the header's free space. Leave it on when
+   * the trailing slot holds icon buttons — that flex-1 is what pushes them to
+   * the right edge. Turn it off when a trailing control claims that space
+   * itself (the chat search field): two flex-1 siblings split the space evenly,
+   * so the field got half a header no matter how much it needed and its
+   * placeholder was clipped mid-word.
+   */
+  titleGrows?: boolean;
 }) {
   return (
     <div className="flex h-12 shrink-0 items-center gap-1 pl-5 pr-2">
       {leading}
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className={cn("flex min-w-0 items-center gap-2", titleGrows ? "flex-1" : "shrink")}>
         {/* A control passed as the title truncates its own label; clipping
             here would also cut off its hover background. */}
         <Heading

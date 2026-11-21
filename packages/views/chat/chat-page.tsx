@@ -289,8 +289,10 @@ export function ChatPage() {
 
   // Rounded search pill. The glyph and the clear button are overlaid on the
   // input rather than given their own layout space, so the text area keeps the
-  // full panel width — at the 240px `list` panel minimum the reserved padding
-  // left only a few characters of field and read as a clipped box.
+  // full field width. The field is the header's only flex-1 child (see
+  // `titleGrows={false}` below): while the title block also grew, the two split
+  // the free space evenly and the pill was half a header wide whatever it
+  // needed, so its placeholder was clipped mid-word.
   const searchInput = (
     <div className="relative min-w-0 flex-1">
       <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -337,7 +339,12 @@ export function ChatPage() {
   // `min-w-0 flex-1` and this pill `min-w-0 flex-1`, so at a narrow column the
   // field keeps a usable width instead of shrinking to a few characters.
   const listHeader = (
-    <PanelHeader as="h1" title={t(($) => $.page.title)} leading={<CollapsedNavTrigger />}>
+    <PanelHeader
+      as="h1"
+      title={t(($) => $.page.title)}
+      leading={<CollapsedNavTrigger />}
+      titleGrows={false}
+    >
       {searchInput}
       {newChatButton}
     </PanelHeader>
