@@ -5,7 +5,13 @@
     "no_agent_description": "Create an agent, then talk through a request here and let it turn the request into issues.",
     "no_agent_action": "New agent",
     "select_prompt": "Pick a conversation, or start a new one with +",
-    "agent_link_no_access": "You don't have access to chat with this agent."
+    "agent_link_no_access": "You don't have access to chat with this agent.",
+    "search_placeholder": "Search chats",
+    "search_clear": "Clear search",
+    "search_searching": "Searching messages…",
+    "search_no_matches": "No chats match your search",
+    "search_failed": "Couldn't search message history — matching titles and recent messages only",
+    "search_truncated": "Showing the first 250 matching messages — refine the search to narrow it down"
   },
   "fab": {
     "running": "Multica is working...",
