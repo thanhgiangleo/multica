@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { BarChart3, RefreshCw } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { cn } from "@multica/ui/lib/utils";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import {
@@ -27,7 +28,7 @@ import {
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import { CollectionPageState } from "../../layout/collection-page";
-import { PageHeader } from "../../layout/page-header";
+import { CollapsedNavTrigger, PAGE_GUTTER } from "../../layout/page-header";
 import { KpiCard } from "../../runtimes/components/shared";
 import { useNavigation } from "../../navigation";
 import {
@@ -463,9 +464,23 @@ export function DashboardPage() {
     >
       {/* The two tabs are views of the same data, so they sit beside the
           title; both share the range and project filter, which is why the
-          filters live in the header and not inside a tab. */}
-      <PageHeader>
-        <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
+          filters live in the header and not inside a tab.
+
+          Below `sm` the header stacks into two rows. One row cannot hold the
+          title, both tabs and the three filters on a phone: the filter group
+          is `shrink-0`, so it used to run past the right edge and the period
+          and project triggers sat on top of each other. Stacking gives each
+          row the full width, and the filter row still scrolls if a long
+          project name leaves it no room. */}
+      <header
+        className={cn(
+          "flex shrink-0 flex-col gap-1 border-b pb-1.5",
+          PAGE_GUTTER,
+          "sm:h-12 sm:flex-row sm:items-center sm:gap-2 sm:pb-0",
+        )}
+      >
+        <div className="flex h-12 min-w-0 flex-1 items-center gap-2 sm:h-full">
+          <CollapsedNavTrigger />
           <h1 className="flex min-w-0 items-center gap-2 px-2 text-body font-medium">
             <BarChart3 aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <span className="truncate">{t(($) => $.title)}</span>
@@ -485,7 +500,7 @@ export function DashboardPage() {
             </TabsTrigger>
           </TabsList>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto sm:shrink-0 sm:overflow-visible">
           {tzLabel ? (
             <span className="mr-1 hidden text-caption text-muted-foreground lg:inline">
               {updatedLabel
@@ -512,7 +527,7 @@ export function DashboardPage() {
             <RefreshCw className={isRefreshing ? "animate-spin" : undefined} />
           </IconButton>
         </div>
-      </PageHeader>
+      </header>
 
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-6xl p-6">

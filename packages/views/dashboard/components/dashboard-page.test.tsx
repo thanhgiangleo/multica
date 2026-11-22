@@ -740,6 +740,14 @@ describe("DashboardPage — one header carries the tabs and the filters", () => 
     expect(bar.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
   });
 
+  it("stacks the tabs and the filters on narrow screens", () => {
+    renderDashboard();
+
+    const bar = screen.getByRole("banner");
+    expect(bar).toHaveClass("flex-col", "sm:flex-row");
+    expect(bar.lastElementChild).toHaveClass("overflow-x-auto", "sm:overflow-visible");
+  });
+
   it("shows each filter's current value on its trigger", () => {
     renderDashboard();
 
