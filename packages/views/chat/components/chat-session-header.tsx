@@ -36,6 +36,7 @@ import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ChatUsageWidget } from "./chat-usage-widget";
+import { ChatTriageHeaderChip } from "./message-triage";
 
 /**
  * Per-session header for the conversation pane, read as a breadcrumb: the
@@ -240,6 +241,7 @@ export function ChatSessionHeader({
         }
         actions={
           <>
+            <ChatTriageHeaderChip sessionId={session.id} />
             <ChatUsageWidget />
             <DropdownMenu>
               <DropdownMenuTrigger
