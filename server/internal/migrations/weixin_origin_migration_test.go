@@ -49,9 +49,14 @@ func TestWeixinOriginMigrationsUpDownAndCatalog(t *testing.T) {
 			origin_type TEXT NULL
 		);
 		ALTER TABLE issue ADD CONSTRAINT issue_origin_type_check
-			CHECK (origin_type IN ('autopilot', 'quick_create', 'lark_chat', 'slack_chat', 'agent_create', 'dingtalk_chat', 'wecom_chat', 'telegram_chat'));
+			CHECK (origin_type IN ('autopilot', 'quick_create', 'lark_chat', 'slack_chat', 'agent_create', 'dingtalk_chat', 'wecom_chat', 'telegram_chat', 'external_chat'));
 	`); err != nil {
 		t.Fatalf("create pre-channel issue table: %v", err)
+	}
+	// Production already carries issues created through the generic external chat
+	// origin; widening for WeChat/Zalo must neither reject nor drop them.
+	if _, err := conn.Exec(ctx, `INSERT INTO issue (id, origin_type) VALUES ($1, 'external_chat')`, "00000000-0000-4000-8000-000000000030"); err != nil {
+		t.Fatalf("insert external_chat before widening: %v", err)
 	}
 
 	assertWeixinOriginRejected(t, ctx, conn.Conn(), "00000000-0000-4000-8000-000000000001")
@@ -73,6 +78,9 @@ func TestWeixinOriginMigrationsUpDownAndCatalog(t *testing.T) {
 	assertWeixinOriginConstraint(t, ctx, conn.Conn(), true, true)
 	if _, err := conn.Exec(ctx, `INSERT INTO issue (id, origin_type) VALUES ($1, 'zalo_chat')`, "00000000-0000-4000-8000-000000000012"); err != nil {
 		t.Fatalf("insert zalo_chat after ZBS widening: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO issue (id, origin_type) VALUES ($1, 'external_chat')`, "00000000-0000-4000-8000-000000000031"); err != nil {
+		t.Fatalf("insert external_chat after ZBS widening: %v", err)
 	}
 
 	// Roll back ZBS before upstream, matching runAllMigrations(down).
@@ -103,6 +111,10 @@ func TestWeixinOriginMigrationsUpDownAndCatalog(t *testing.T) {
 	assertWeixinOriginConstraint(t, ctx, conn.Conn(), true, false)
 	assertZaloOriginRejectedAfterWeixin(t, ctx, conn.Conn(), "00000000-0000-4000-8000-000000000020")
 	assertWeixinOriginRejected(t, ctx, conn.Conn(), "00000000-0000-4000-8000-000000000021")
+	var external int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM issue WHERE origin_type = 'external_chat'`).Scan(&external); err != nil || external != 2 {
+		t.Fatalf("external_chat rows after full rollback = %d (err %v), want 2 untouched", external, err)
+	}
 }
 
 func assertWeixinOriginConstraint(t *testing.T, ctx context.Context, conn *pgx.Conn, wantValidated, wantWeixin bool) {
