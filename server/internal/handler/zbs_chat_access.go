@@ -27,6 +27,13 @@ func (h *Handler) gateChatSessionForReader(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return db.ChatSession{}, false
 	}
+	// Upstream rule: a task token's user is its runtime owner whoever started
+	// the run, so it only represents that owner when the owner started the run.
+	// The ZBS reader policy below narrows further (own session, no guest
+	// history); it must never widen what this check refuses.
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return db.ChatSession{}, false
+	}
 	session, err := h.Queries.GetChatSessionInWorkspace(r.Context(), db.GetChatSessionInWorkspaceParams{ID: sessionUUID, WorkspaceID: workspaceUUID})
 	if err != nil {
 		writeError(w, http.StatusNotFound, "chat session not found")

@@ -59,7 +59,7 @@ export function useServerSearch(query: string, options: { projects: boolean; cha
         const [issueRes, projectRes, chatRes] = await Promise.all([
           searchIssues({ q, limit: 20, include_closed: true, signal: controller.signal }),
           withProjects
-            ? searchProjects({ q, limit: 10, include_closed: true, signal: controller.signal })
+            ? searchProjects({ q, limit: 10, include_closed: true, include_archived: true, signal: controller.signal })
             : Promise.resolve({ projects: [] as SearchProjectResult[] }),
           // Chat search is the one arm of this that can legitimately fail on
           // its own — a member without any accessible agent gets an empty

@@ -44,6 +44,9 @@ func TestChatReadGates_TaskTokenAgentPinnedToOwnSession(t *testing.T) {
 	agentID := createHandlerTestAgent(t, "ChatReaderPinnedAgent", []byte("[]"))
 	ownSession := createHandlerTestChatSession(t, agentID)
 	ownTask := seedRunningChatTask(t, agentID, ownSession)
+	// Upstream also requires the run to be one the runtime owner started; ZBS
+	// then pins it to its own session. Both gates must pass for the list.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET originator_user_id = $2, accountable_user_id = $2 WHERE id = $1`, ownTask, testUserID)
 	otherSession := createHandlerTestChatSession(t, agentID)
 	guestSession := createHandlerTestChatSession(t, agentID)
 	dbfx.Exec(t, `UPDATE chat_session SET zbs_source_channel_type = 'telegram' WHERE id = $1`, otherSession)

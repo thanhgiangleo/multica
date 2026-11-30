@@ -37,6 +37,7 @@ import { useT } from "../../i18n";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ChatUsageWidget } from "./chat-usage-widget";
 import { ChatTriageHeaderChip } from "./message-triage";
+import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 
 /**
  * Per-session header for the conversation pane, read as a breadcrumb: the
@@ -69,6 +70,7 @@ export function ChatSessionHeader({
   const deleteSession = useDeleteChatSession();
   const setArchived = useSetChatSessionArchived();
   const setActiveSession = useChatStore((s) => s.setActiveSession);
+  const wakeups = useChatWakeups(session.id);
 
   const isArchived = session.status === "archived";
   const isReadOnly = session.read_only === true;
@@ -84,6 +86,16 @@ export function ChatSessionHeader({
   const blurCommitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const title = session.title?.trim() || t(($) => $.window.untitled);
+
+  useEffect(() => {
+    clearPendingBlurCommit();
+    isComposingRef.current = false;
+    commitAfterCompositionRef.current = false;
+    setEditing(false);
+    setConfirmDelete(false);
+    setDraft(session.title ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset transient header UI only when switching sessions
+  }, [session.id]);
 
   useEffect(() => {
     if (editing) {
@@ -240,7 +252,8 @@ export function ChatSessionHeader({
           </>
         }
         actions={
-          <>
+          <div className="flex items-center gap-0.5">
+            <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
             <ChatTriageHeaderChip sessionId={session.id} />
             <ChatUsageWidget />
             <DropdownMenu>
@@ -292,7 +305,7 @@ export function ChatSessionHeader({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-          </>
+          </div>
         }
       />
 

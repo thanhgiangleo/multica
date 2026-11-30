@@ -153,9 +153,12 @@ func TestUnreviewedUpstreamCheckChangesFlagsNewRedefinitions(t *testing.T) {
 
 // zbsReviewedUpstreamCheckChanges records upstream migrations after the fork
 // base that redefine a CHECK the fork widens, mapped to the zbs migration that
-// re-widens it with the union of upstream's values and the fork's. Add an
+// rewidened it with the union of upstream's values and the fork's. Add an
 // entry only together with that zbs migration.
-var zbsReviewedUpstreamCheckChanges = map[string]string{}
+var zbsReviewedUpstreamCheckChanges = map[string]string{
+	"667_issue_origin_weixin_chat":          "005_issue_origin_zalo_chat_rewiden",
+	"668_issue_origin_weixin_chat_validate": "005_issue_origin_zalo_chat_rewiden",
+}
 
 // zbsUpstreamBaseVersion is the last upstream migration the fork's widened
 // CHECKs were written against.

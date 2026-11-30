@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Attachment as AttachmentRecord } from "@multica/core/types";
@@ -9,7 +9,6 @@ const {
   getAttachmentMock,
   getAttachmentBlobMock,
   getBaseUrlMock,
-  getTokenMock,
   downloadMock,
   openExternalMock,
   openByUrlMock,
@@ -22,7 +21,6 @@ const {
   // absolutize-specific suite below overrides this to simulate Desktop /
   // mobile webview, where the renderer's origin does NOT proxy /api.
   getBaseUrlMock: vi.fn(() => ""),
-  getTokenMock: vi.fn((): string | null => null),
   downloadMock: vi.fn(),
   openExternalMock: vi.fn(),
   openByUrlMock: vi.fn(),
@@ -34,7 +32,6 @@ vi.mock("@multica/core/api", () => ({
     getAttachment: getAttachmentMock,
     getAttachmentBlob: getAttachmentBlobMock,
     getBaseUrl: getBaseUrlMock,
-    getToken: getTokenMock,
   },
   PreviewTooLargeError: class extends Error {},
   PreviewUnsupportedError: class extends Error {},
@@ -179,7 +176,6 @@ beforeEach(() => {
   // the web app's same-origin proxy. Tests that simulate Desktop / mobile
   // webview override per-case via getBaseUrlMock.mockReturnValue(...).
   getBaseUrlMock.mockReturnValue("");
-  getTokenMock.mockReturnValue(null);
 
   originalCreateObjectURL = URL.createObjectURL;
   originalRevokeObjectURL = URL.revokeObjectURL;
@@ -258,6 +254,38 @@ describe("Attachment — image dispatch", () => {
     expect(onDelete).toHaveBeenCalled();
   });
 
+  it("keeps the editable image toolbar open after a touch tap until tapping outside", () => {
+    const onDelete = vi.fn();
+    const { container } = renderWithQuery(
+      <Attachment
+        attachment={{ kind: "record", attachment: makeRecord() }}
+        editable
+        onDelete={onDelete}
+      />,
+    );
+    const image = screen.getByRole("img", { name: "shot.png" });
+    const trash = screen.getByRole("button", { name: "Delete" });
+    const toolbar = trash.closest(".image-toolbar");
+    const touch = { pointerId: 1, pointerType: "touch" };
+
+    expect(toolbar).not.toHaveAttribute("data-placement");
+    fireEvent.pointerOver(image, touch);
+    fireEvent.pointerDown(image, touch);
+    fireEvent.pointerUp(image, touch);
+    fireEvent.pointerOut(image, touch);
+    fireEvent.click(image);
+
+    expect(toolbar).toHaveAttribute("data-placement");
+    fireEvent.pointerDown(trash, touch);
+    fireEvent.pointerUp(trash, touch);
+    fireEvent.pointerOut(trash, touch);
+    fireEvent.click(trash);
+    expect(onDelete).toHaveBeenCalledOnce();
+
+    fireEvent.pointerDown(container, touch);
+    expect(toolbar).not.toHaveAttribute("data-placement");
+  });
+
   it("url-only image resolves to a record via context and uses its id for download", () => {
     const att = makeRecord({
       filename: "from-resolver.png",
@@ -317,125 +345,61 @@ describe("Attachment — image dispatch", () => {
     );
   });
 
-  it.each(["record", "url"] as const)(
-    "loads a private workspace upload through authenticated bytes in token-mode web (%s)",
-    async (inputKind) => {
-      getTokenMock.mockReturnValue("test-token");
-      const id = "11111111-2222-3333-4444-555555555555";
-      const markdownUrl = `/api/attachments/${id}/download`;
-      const att = makeRecord({
-        id,
-        url: `/uploads/workspaces/ws-1/${id}.png`,
-        markdown_url: markdownUrl,
-        download_url: markdownUrl,
-      });
-      resolverState.attachments = [att];
-      getAttachmentMock.mockResolvedValue(att);
-      const blob = new Blob(["png-bytes"], { type: "image/png" });
-      getAttachmentBlobMock.mockResolvedValue(blob);
-
-      renderWithQuery(
-        <Attachment
-          attachment={
-            inputKind === "record"
-              ? { kind: "record", attachment: att }
-              : { kind: "url", url: att.url, filename: att.filename, forceKind: "image" }
-          }
-        />,
-      );
-
-      await waitFor(() => {
-        expect(document.querySelector("img")?.getAttribute("src")).toBe(OBJECT_URL);
-      });
-      expect(getAttachmentMock).toHaveBeenCalledWith(id);
-      expect(getAttachmentBlobMock).toHaveBeenCalledWith(id);
-      expect(createObjectURLMock).toHaveBeenCalledWith(blob);
-    },
-  );
-
-  it("never paints the auth-gated endpoint while the bytes are still loading in token-mode web", async () => {
-    // A freshly pasted image settles from its local blob preview straight to
-    // the durable endpoint, and a token-mode <img> request for that endpoint
-    // 401s. Painting it while the authenticated byte fetch is in flight is
-    // what showed the browser's broken-image glyph before the real image.
-    getTokenMock.mockReturnValue("test-token");
+  it("authenticates local disk images in split-origin self-host", async () => {
+    getBaseUrlMock.mockReturnValue("https://api.example.test");
     const id = "11111111-2222-3333-4444-555555555555";
-    const markdownUrl = `/api/attachments/${id}/download`;
+    const markdownUrl = `https://api.example.test/api/attachments/${id}/download`;
+    const mediaUrl = OBJECT_URL;
     const att = makeRecord({
       id,
-      url: `/uploads/workspaces/ws-1/${id}.png`,
+      url: "/uploads/workspaces/ws-1/shot.png",
       markdown_url: markdownUrl,
-      download_url: markdownUrl,
+      download_url: `/api/attachments/${id}/download`,
     });
     resolverState.attachments = [att];
-    getAttachmentMock.mockResolvedValue(att);
-    getAttachmentBlobMock.mockReturnValue(new Promise(() => {}));
+    getAttachmentMock.mockResolvedValue({ ...att, download_url: `/api/attachments/${id}/signed-download?exp=1&sig=short` });
+    getAttachmentBlobMock.mockResolvedValue(new Blob(["image"], { type: "image/png" }));
 
     renderWithQuery(
       <Attachment
-        attachment={{ kind: "url", url: markdownUrl, filename: "shot.png", forceKind: "image" }}
+        attachment={{
+          kind: "url",
+          url: markdownUrl,
+          filename: "shot.png",
+          forceKind: "image",
+        }}
       />,
     );
 
-    await waitFor(() => {
-      expect(getAttachmentBlobMock).toHaveBeenCalledWith(id);
-    });
-    // Safari can paint a broken-image glyph even for <img alt=""> with no
-    // src. The pending frame must contain no native image element at all.
-    expect(document.querySelector("img")).toBeNull();
-  });
+    await waitFor(() => expect(document.querySelector("img")?.getAttribute("src")).toBe(mediaUrl));
+    expect(getAttachmentBlobMock).toHaveBeenCalledWith(id);
 
-  it("uses the authorized markdown URL instead of a private local upload in cookie mode", () => {
-    const id = "11111111-2222-3333-4444-555555555555";
-    const markdownUrl = `/api/attachments/${id}/download`;
-    const att = makeRecord({
-      id,
-      url: `/uploads/workspaces/ws-1/${id}.png`,
-      markdown_url: markdownUrl,
-      download_url: markdownUrl,
-    });
-    resolverState.attachments = [att];
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
 
-    renderWithQuery(
-      <Attachment attachment={{ kind: "url", url: att.url, filename: att.filename, forceKind: "image" }} />,
+    await waitFor(() =>
+      expect(document.querySelectorAll("img")).toHaveLength(2),
     );
 
-    expect(document.querySelector("img")?.getAttribute("src")).toBe(markdownUrl);
-    expect(getAttachmentMock).not.toHaveBeenCalled();
-  });
-
-  it("does not treat workspace uploads as public even if their host matches the CDN setting", () => {
-    configStore.setState({ cdnDomain: "api.example.test" });
-    const id = "11111111-2222-3333-4444-555555555555";
-    const att = makeRecord({
-      id,
-      url: `https://api.example.test/uploads/workspaces/ws-1/${id}.png`,
-      markdown_url: `/api/attachments/${id}/download`,
-      download_url: `/api/attachments/${id}/download`,
-    });
-
-    renderWithQuery(<Attachment attachment={{ kind: "record", attachment: att }} />);
-
-    expect(document.querySelector("img")?.getAttribute("src")).toBe(att.markdown_url);
-  });
-
-  it("uses the attachment endpoint when private upload metadata has no markdown URL", () => {
-    const id = "11111111-2222-3333-4444-555555555555";
-    const att = makeRecord({
-      id,
-      url: `/uploads/workspaces/ws-1/${id}.png`,
-      markdown_url: "",
-      download_url: `/api/attachments/${id}/download`,
-    });
-
-    renderWithQuery(<Attachment attachment={{ kind: "record", attachment: att }} />);
-
-    expect(document.querySelector("img")?.getAttribute("src")).toBe(
-      `/api/attachments/${id}/download`,
+    const imageSrcs = [...document.querySelectorAll("img")].map((img) =>
+      img.getAttribute("src"),
     );
+    expect(imageSrcs).toEqual([mediaUrl, mediaUrl]);
   });
 
-  it("opens preview with the same resolved media URL when a reopened draft record has no download_url", () => {
+  it.each(["draft", "historical body"])("authenticates a local %s without a current attachment list", async (source) => {
+    const id = "11111111-2222-3333-4444-555555555555";
+    const raw = `/uploads/workspaces/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/${id}.png`;
+    getBaseUrlMock.mockReturnValue("https://api.example.test");
+    configStore.setState({ cdnDomain: "api.example.test", cdnSigned: false });
+    const att = makeRecord({ id, url: raw, markdown_url: "", download_url: "" });
+    getAttachmentMock.mockResolvedValue({ ...att, download_url: `/api/attachments/${id}/signed-download?exp=1&sig=short` });
+    getAttachmentBlobMock.mockResolvedValue(new Blob(["image"], { type: "image/png" }));
+    renderWithQuery(<Attachment attachment={source === "draft" ? { kind: "record", attachment: att } : { kind: "url", url: `https://old-host.test${raw}`, filename: "shot.png", forceKind: "image" }} />);
+    await waitFor(() => expect(document.querySelector("img")?.getAttribute("src")).toBe(OBJECT_URL));
+    expect(getAttachmentBlobMock).toHaveBeenCalledWith(id);
+  });
+
+  it("opens preview with the same resolved media URL when a reopened draft record has no download_url", async () => {
     configStore.setState({ cdnDomain: "cdn.example.test" });
     const id = "11111111-2222-3333-4444-555555555555";
     const markdownUrl = `https://multica-api.copilothub.ai/api/attachments/${id}/download`;
@@ -447,6 +411,7 @@ describe("Attachment — image dispatch", () => {
       download_url: "",
     });
     resolverState.attachments = [att];
+    getAttachmentMock.mockResolvedValue({ ...att, download_url: mediaUrl });
 
     renderWithQuery(
       <Attachment
@@ -460,6 +425,9 @@ describe("Attachment — image dispatch", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "View" }));
+
+    await waitFor(() =>
+      expect(document.querySelectorAll("img")).toHaveLength(2));
 
     const imageSrcs = [...document.querySelectorAll("img")].map((img) =>
       img.getAttribute("src"),
@@ -499,24 +467,6 @@ describe("Attachment — image dispatch", () => {
     // Web (same-origin proxy / same-site cookie): the API endpoint loads
     // natively, so no metadata re-fetch is needed.
     expect(getAttachmentMock).not.toHaveBeenCalled();
-  });
-
-  it("re-signs a same-origin API URL without a resolver in token-mode web", async () => {
-    getTokenMock.mockReturnValue("test-token");
-    const id = "11111111-2222-3333-4444-555555555555";
-    const markdownUrl = `/api/attachments/${id}/download`;
-    const signed = "https://cdn.example.test/shot.png?Signature=fresh";
-    getAttachmentMock.mockResolvedValue(makeRecord({ id, download_url: signed }));
-
-    renderWithQuery(
-      <Attachment attachment={{ kind: "url", url: markdownUrl, filename: "shot.png", forceKind: "image" }} />,
-    );
-
-    await waitFor(() => {
-      expect(document.querySelector("img")?.getAttribute("src")).toBe(signed);
-    });
-    expect(getAttachmentMock).toHaveBeenCalledWith(id);
-    expect(getAttachmentBlobMock).not.toHaveBeenCalled();
   });
 
   it("re-signs a cross-origin API image URL in the web editor", async () => {
@@ -891,6 +841,69 @@ describe("Attachment — image dispatch", () => {
     renderWithQuery(<Attachment attachment={{ kind: "record", attachment: att }} />);
     const img = document.querySelector("img");
     expect(img?.getAttribute("src")).toBe("https://cdn.example.test/legacy.png");
+  });
+});
+
+describe("Attachment — lazy images and reserved box (MUL-8182)", () => {
+  it("loads the original lazily in the recorded box", () => {
+    const att = makeRecord({ width: 3200, height: 2000 });
+    renderWithQuery(<Attachment attachment={{ kind: "record", attachment: att }} />);
+    const img = document.querySelector("img")!;
+    expect(img.getAttribute("src")).toBe(att.download_url);
+    expect(img.getAttribute("loading")).toBe("lazy");
+    expect(img.getAttribute("decoding")).toBe("async");
+    expect(img.getAttribute("width")).toBe("3200");
+    const figure = img.closest(".image-figure") as HTMLElement;
+    expect(figure.hasAttribute("data-sized")).toBe(true);
+    expect(figure.hasAttribute("data-pending")).toBe(false);
+    expect(figure.style.getPropertyValue("--image-width")).toBe("3200px");
+    expect(figure.style.getPropertyValue("--image-aspect")).toBe("1.6");
+  });
+
+  it("takes dimensions from the resolved record for markdown images", () => {
+    const att = makeRecord({ width: 1170, height: 2532 });
+    resolverState.attachments = [att];
+    renderWithQuery(<Attachment attachment={{ kind: "url", url: att.url, filename: "", forceKind: "image" }} />);
+    expect(document.querySelector("img")?.getAttribute("height")).toBe("2532");
+  });
+
+  it("ignores malformed dimensions on an unparsed record", () => {
+    const att = makeRecord({ width: -1, height: "big" as unknown as number });
+    renderWithQuery(<Attachment attachment={{ kind: "record", attachment: att }} />);
+    expect(document.querySelector("img")?.hasAttribute("width")).toBe(false);
+  });
+
+  it("holds an unknown-size placeholder until load or error", () => {
+    const att = makeRecord();
+    renderWithQuery(<Attachment attachment={{ kind: "record", attachment: att }} />);
+    const img = document.querySelector("img")!;
+    const figure = img.closest(".image-figure") as HTMLElement;
+    expect(figure.hasAttribute("data-pending")).toBe(true);
+    fireEvent.load(img);
+    expect(figure.hasAttribute("data-pending")).toBe(false);
+    expect(img.hasAttribute("data-loaded")).toBe(true);
+  });
+
+  it("restores the placeholder when a reused image changes source", () => {
+    const att = makeRecord();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <Attachment attachment={{ kind: "record", attachment: att }} />
+      </QueryClientProvider>,
+    );
+    fireEvent.load(document.querySelector("img")!);
+    rerender(
+      <QueryClientProvider client={client}>
+        <Attachment attachment={{
+          kind: "record",
+          attachment: { ...att, id: "att-2", download_url: "https://cdn.example.test/second.png" },
+        }} />
+      </QueryClientProvider>,
+    );
+    expect(document.querySelector(".image-figure")?.hasAttribute("data-pending")).toBe(true);
   });
 });
 
@@ -1278,8 +1291,7 @@ describe("Attachment — blob URL GC (MUL-7741)", () => {
       </QueryClientProvider>,
     );
     await new Promise((r) => setTimeout(r, 20));
-    // The upgrade is in flight, so there is no loadable src yet — the point
-    // here is only that A's blob URL is not reused.
+    expect(document.querySelector("img")?.getAttribute("src")).toBe(markdownUrl);
     expect(document.querySelector("img")?.getAttribute("src")).not.toBe(OBJECT_URL);
     expect(getAttachmentBlobMock).not.toHaveBeenCalled();
     unmountB();
@@ -1298,5 +1310,47 @@ describe("Attachment — blob URL GC (MUL-7741)", () => {
     // and B still shows fallback, not A's bytes. The GC timer itself is
     // exercised by the sibling tests above.
     expect(revokeObjectURLMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("image download feedback", () => {
+  it("shows pending feedback and blocks repeat clicks until completion", async () => {
+    const pending = Promise.withResolvers<void>();
+    downloadMock.mockReturnValueOnce(pending.promise);
+    renderWithQuery(<Attachment attachment={{ kind: "record", attachment: makeRecord() }} />);
+    const button = screen.getByRole("button", { name: "Download" });
+    const toolbar = button.closest(".image-toolbar");
+
+    fireEvent.click(button);
+
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button.querySelector(".animate-spin")).toBeInTheDocument();
+    expect(toolbar).toHaveAttribute("data-placement");
+    fireEvent.click(button);
+    expect(downloadMock).toHaveBeenCalledExactlyOnceWith("att-1");
+
+    await act(async () => pending.resolve());
+
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute("aria-busy", "false");
+    expect(button.querySelector(".animate-spin")).toBeNull();
+    expect(toolbar).not.toHaveAttribute("data-placement");
+  });
+
+  it("keeps sibling images available while preparing a download", async () => {
+    const pending = Promise.withResolvers<void>();
+    downloadMock.mockReturnValueOnce(pending.promise);
+    renderWithQuery(<>
+      <Attachment attachment={{ kind: "record", attachment: makeRecord() }} />
+      <Attachment attachment={{ kind: "record", attachment: makeRecord({ id: "att-2" }) }} />
+    </>);
+    const [first, second] = screen.getAllByRole("button", { name: "Download" });
+
+    fireEvent.click(first!);
+    fireEvent.click(second!);
+
+    expect(downloadMock.mock.calls).toEqual([["att-1"], ["att-2"]]);
+    await act(async () => pending.resolve());
   });
 });

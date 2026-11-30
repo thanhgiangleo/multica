@@ -47,7 +47,7 @@ export function ChatUsageWidget({ compact = false }: { compact?: boolean }) {
   const ranges: readonly UsageRange[] = compact ? COMPACT_RANGES : RANGES;
   const queries = useQueries({
     queries: ranges.map((range) =>
-      dashboardUsageDailyOptions(wsId, range, null, viewTZ),
+      dashboardUsageDailyOptions(wsId, range, null, viewTZ, null),
     ),
   });
   const data = queries[ranges.indexOf(days)]?.data;
@@ -126,7 +126,7 @@ export function ChatUsageWidget({ compact = false }: { compact?: boolean }) {
               aria-pressed={selected}
               onClick={() => setDays(range)}
               className={cn(
-                "rounded-full px-2 py-0.5 text-caption font-medium transition-colors",
+                "rounded-md px-2 py-0.5 text-caption font-medium transition-colors",
                 selected
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground",

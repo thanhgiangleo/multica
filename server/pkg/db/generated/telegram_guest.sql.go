@@ -102,7 +102,7 @@ const createShadowUser = `-- name: CreateShadowUser :one
 
 INSERT INTO "user" (id, name, email, zbs_is_shadow)
 VALUES ($1, $2, 'guest.' || ($1::uuid)::text || '@channel.invalid', true)
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, zbs_is_shadow
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, zbs_is_shadow
 `
 
 type CreateShadowUserParams struct {
@@ -138,6 +138,10 @@ func (q *Queries) CreateShadowUser(ctx context.Context, arg CreateShadowUserPara
 		&i.Language,
 		&i.ProfileDescription,
 		&i.Timezone,
+		&i.WhatsNewSeenVersion,
+		&i.StarPromptShownCount,
+		&i.StarPromptLastShownAt,
+		&i.StarPromptStarredAt,
 		&i.IsShadow,
 	)
 	return i, err
@@ -236,7 +240,7 @@ func (q *Queries) DeleteTelegramGuestInvitesForWorkspace(ctx context.Context, wo
 }
 
 const getShadowUser = `-- name: GetShadowUser :one
-SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, zbs_is_shadow FROM "user" WHERE id = $1 AND zbs_is_shadow = true
+SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, zbs_is_shadow FROM "user" WHERE id = $1 AND zbs_is_shadow = true
 `
 
 func (q *Queries) GetShadowUser(ctx context.Context, id pgtype.UUID) (User, error) {
@@ -257,6 +261,10 @@ func (q *Queries) GetShadowUser(ctx context.Context, id pgtype.UUID) (User, erro
 		&i.Language,
 		&i.ProfileDescription,
 		&i.Timezone,
+		&i.WhatsNewSeenVersion,
+		&i.StarPromptShownCount,
+		&i.StarPromptLastShownAt,
+		&i.StarPromptStarredAt,
 		&i.IsShadow,
 	)
 	return i, err

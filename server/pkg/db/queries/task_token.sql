@@ -9,8 +9,14 @@ RETURNING *;
 -- issue it to the runtime owner). This fences tools in already-running tasks
 -- after revocation or re-pairing, without relying on daemon cancellation.
 -- A shadow user can only ever hold the token of its own guest task.
+-- A token authenticates only while its task is live. Terminal task rows never
+-- return to a live status (retries are new rows), so a token whose task is
+-- completed, failed or cancelled is dead even when no path deleted it
+-- (GitHub #11378). zbs: the guest fences below still apply on top.
 SELECT t.* FROM task_token AS t
+JOIN agent_task_queue AS q ON q.id = t.task_id
 WHERE t.token_hash = $1 AND t.expires_at > now()
+  AND q.status NOT IN ('completed', 'failed', 'cancelled')
   AND EXISTS (
     SELECT 1 FROM "user" AS u
     WHERE u.id = t.user_id
