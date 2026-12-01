@@ -120,7 +120,8 @@
     "triage_handle": "Marquer comme traité",
     "triage_needs_action": "À traiter",
     "triage_handled": "Traité",
-    "triage_handled_at": "Traité à {{time}}"
+    "triage_handled_at": "Traité à {{time}}",
+    "triage_not_loaded": "Cette réponse est plus ancienne que l'historique chargé — faites défiler vers le haut pour en charger davantage, puis réessayez."
   },
   "session_history": {
     "untitled": "Sans titre",
@@ -181,7 +182,9 @@
     "triage_handle_all": "Tout marquer comme traité",
     "triage_chip_one": "{{count}} à traiter",
     "triage_chip_other": "{{count}} à traiter",
-    "triage_thread_badge": "{{count}} à traiter"
+    "triage_thread_badge": "{{count}} à traiter",
+    "triage_list_title": "Réponses à traiter",
+    "triage_list_unknown": "Réponse hors de l'historique chargé"
   },
   "empty_state": {
     "first_time_title": "Discutez avec vos agents",

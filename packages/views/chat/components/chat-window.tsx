@@ -52,7 +52,7 @@ import { useChatInputFocus } from "./use-chat-input-focus";
 import { useChatOpenReveal } from "./use-chat-open-reveal";
 import { ChatWindowMessages } from "./chat-window-messages";
 import { ChannelReadOnlyBanner } from "../../zbs/chat"; // zbs
-import { ChatTriageBar, ChatTriageHeaderChip } from "./message-triage"; // zbs
+import { ChatTriageBar, ChatTriageHeaderChip, ChatTriageJumpProvider } from "./message-triage"; // zbs
 import { ChatInput } from "./chat-input";
 import { useChatAnnotations } from "./use-chat-annotations";
 import { ChatQueue } from "./chat-queue";
@@ -380,10 +380,11 @@ export function ChatWindow() {
       </div>
 
       {/* zbs: outstanding-reply bar, between the header and the transcript. */}
-      <ChatTriageBar sessionId={activeSessionId} />
+      <ChatTriageJumpProvider>
+        <ChatTriageBar sessionId={activeSessionId} />
 
-      {/* Messages / skeleton / empty state */}
-      <AnimatePresence initial={false}>
+        {/* Messages / skeleton / empty state */}
+        <AnimatePresence initial={false}>
         {isOpen && (
           <ChatWindowMessages
             sessionId={activeSessionId}
@@ -413,7 +414,8 @@ export function ChatWindow() {
             />
           </ChatWindowMessages>
         )}
-      </AnimatePresence>
+        </AnimatePresence>
+      </ChatTriageJumpProvider>
 
       {/* Status banner above the input — single mutually-exclusive slot.
        *  Priority: no-agent > offline / unstable. Agent presence is the

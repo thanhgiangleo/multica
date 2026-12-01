@@ -115,7 +115,8 @@
     "triage_handle": "対応済みにする",
     "triage_needs_action": "要対応",
     "triage_handled": "対応済み",
-    "triage_handled_at": "{{time}} に対応済み"
+    "triage_handled_at": "{{time}} に対応済み",
+    "triage_not_loaded": "この返信は読み込み済みの履歴より古いため表示できません。上にスクロールして追加読み込みしてから再度お試しください。"
   },
   "session_history": {
     "untitled": "無題",
@@ -174,7 +175,9 @@
     "triage_bar_other": "{{count}} 件の返信が要対応になっています",
     "triage_handle_all": "すべて対応済みにする",
     "triage_chip_other": "{{count}} 件要対応",
-    "triage_thread_badge": "{{count}} 件要対応"
+    "triage_thread_badge": "{{count}} 件要対応",
+    "triage_list_title": "対応が必要な返信",
+    "triage_list_unknown": "読み込み済みの履歴にない返信"
   },
   "empty_state": {
     "first_time_title": "エージェントとチャット",

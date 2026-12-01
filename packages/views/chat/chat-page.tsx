@@ -37,7 +37,7 @@ import { ChatWakeupStrip, useChatWakeups } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
 import { ChatUsageWidget } from "./components/chat-usage-widget";
-import { ChatTriageBar, ChatTriageProvider } from "./components/message-triage";
+import { ChatTriageBar, ChatTriageJumpProvider, ChatTriageProvider } from "./components/message-triage";
 import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
@@ -499,6 +499,7 @@ export function ChatPage() {
       : undefined;
   const conversation = (
     <div className="flex flex-1 flex-col min-h-0 @container">
+      <ChatTriageJumpProvider>
       {c.currentSession ? (
         <ChatSessionHeader
           leading={
@@ -651,6 +652,7 @@ export function ChatPage() {
         focusRequest={c.focusInputRequest}
         annotations={annotations}
       />}
+      </ChatTriageJumpProvider>
     </div>
   );
 

@@ -61,6 +61,7 @@ import {
   TriageFlagChip,
   TriageHandledCaption,
   TriageRail,
+  useChatTriageJumpTarget,
   useHasTriageSession,
   useMessageTriageState,
 } from "./message-triage";
@@ -250,6 +251,7 @@ export function ChatMessageList({
   annotations,
   wakeups,
 }: ChatMessageListProps) {
+  const { t } = useT("chat");
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollContainerEl, setScrollContainerEl] = useState<HTMLDivElement | null>(null);
   const setScrollContainerRef = useCallback((node: HTMLDivElement | null) => {
@@ -384,6 +386,30 @@ export function ChatMessageList({
     tailIsReply: tailItem?.kind === "live" || tailItem?.message.role === "assistant",
   });
 
+  // Jump requests from the outstanding-reply queue. The target lives in a
+  // provider above both the bar and this list; each request is consumed once
+  // (guarded by nonce) so later message growth does not re-scroll the reader.
+  const jumpTarget = useChatTriageJumpTarget();
+  const consumedJumpNonce = useRef(0);
+  const [flashMessageId, setFlashMessageId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!jumpTarget || jumpTarget.nonce === consumedJumpNonce.current) return;
+    consumedJumpNonce.current = jumpTarget.nonce;
+    const index = renderItems.findIndex(
+      (item) => item.kind === "message" && item.message.id === jumpTarget.messageId,
+    );
+    if (index === -1) {
+      // The queue outlives page loads; a reply older than the loaded window
+      // cannot be scrolled to, and silently doing nothing would look broken.
+      toast.error(t(($) => $.message_list.triage_not_loaded));
+      return;
+    }
+    virtuosoRef.current?.scrollToIndex({ index, align: "center", behavior: "smooth" });
+    setFlashMessageId(jumpTarget.messageId);
+    const timer = window.setTimeout(() => setFlashMessageId(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [jumpTarget, renderItems, t]);
+
   const listContext: ChatListContext = {
     isFetchingOlderMessages,
     showStatusPill,
@@ -492,6 +518,8 @@ export function ChatMessageList({
               "group/msg relative",
               CHAT_COLUMN,
               "py-2",
+              flashMessageId === (item.kind === "message" ? item.message.id : null) &&
+                "rounded-md bg-warning/5 ring-2 ring-warning/60",
             )}
             data-mc="chat-message"
             data-role={item.kind === "live" ? "assistant" : item.message.role}

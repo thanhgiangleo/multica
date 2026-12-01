@@ -22,11 +22,16 @@ const queryData = vi.hoisted<{ current: { states: ChatMessageTriageState[]; open
   () => ({ current: undefined }),
 );
 
+const messagesData = vi.hoisted<{ current: { pages: { messages: unknown[] }[] } | undefined }>(
+  () => ({ current: undefined }),
+);
+
 vi.mock("@tanstack/react-query", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tanstack/react-query")>();
   return {
     ...actual,
     useQuery: () => ({ data: queryData.current }),
+    useInfiniteQuery: () => ({ data: messagesData.current }),
   };
 });
 
@@ -38,13 +43,16 @@ vi.mock("@multica/core/chat/mutations", () => ({
   useHandleAllOpenChatMessages: () => ({ mutate: mutate.handleAll, isPending: false }),
 }));
 
+import type { ChatMessage } from "@multica/core/types";
 import {
   ChatTriageBar,
   ChatTriageHeaderChip,
+  ChatTriageJumpProvider,
   ChatTriageProvider,
   TriageActions,
   TriageFlagChip,
   TriageRail,
+  useChatTriageJumpTarget,
   useMessageTriageState,
 } from "./message-triage";
 
@@ -58,8 +66,19 @@ function flaggedRow(): ChatMessageTriageState {
   };
 }
 
+function reply(id: string, content: string): ChatMessage {
+  return {
+    id,
+    chat_session_id: "s1",
+    role: "assistant",
+    content,
+    created_at: "2026-11-26T09:00:00Z",
+  } as ChatMessage;
+}
+
 beforeEach(() => {
   queryData.current = undefined;
+  messagesData.current = undefined;
   vi.clearAllMocks();
 });
 
@@ -145,6 +164,54 @@ describe("session-level triage", () => {
     renderWithI18n(<ChatTriageBar sessionId="s1" />);
     fireEvent.click(screen.getByRole("button", { name: enChat.window.triage_handle_all }));
     expect(mutate.handleAll).toHaveBeenCalledWith("s1");
+  });
+
+  it("opens the queue with one row per outstanding reply and jumps on click", () => {
+    queryData.current = {
+      states: [
+        { ...flaggedRow(), chat_message_id: "m1" },
+        { ...flaggedRow(), chat_message_id: "m2", flagged_at: "2026-11-26T11:00:00Z" },
+        // Handled rows are history, not queue entries.
+        { chat_message_id: "m3", flagged: true, handled: true, revision: 1 },
+      ],
+      open_count: 2,
+    };
+    messagesData.current = {
+      pages: [{ messages: [reply("m1", "First reply that needs a look"), reply("m2", "Second one")] }],
+    };
+    function Target() {
+      const target = useChatTriageJumpTarget();
+      return <span data-testid="target">{target?.messageId ?? "none"}</span>;
+    }
+    renderWithI18n(
+      <ChatTriageJumpProvider>
+        <ChatTriageBar sessionId="s1" />
+        <Target />
+      </ChatTriageJumpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /replies are marked as needing action/ }));
+
+    expect(screen.getByText(enChat.window.triage_list_title)).toBeInTheDocument();
+    expect(screen.getByText("First reply that needs a look")).toBeInTheDocument();
+    expect(screen.getByText("Second one")).toBeInTheDocument();
+    expect(screen.queryByText(/m3/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Second one"));
+    expect(screen.getByTestId("target")).toHaveTextContent("m2");
+  });
+
+  it("keeps a queue row for a reply outside the loaded pages", () => {
+    queryData.current = { states: [flaggedRow()], open_count: 1 };
+    messagesData.current = { pages: [{ messages: [] }] };
+    renderWithI18n(
+      <ChatTriageJumpProvider>
+        <ChatTriageBar sessionId="s1" />
+      </ChatTriageJumpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /reply is marked as needing action/ }));
+    expect(screen.getByText(enChat.window.triage_list_unknown)).toBeInTheDocument();
   });
 
   it("hides the header chip at zero and shows the count otherwise", () => {
