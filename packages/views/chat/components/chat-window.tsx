@@ -71,7 +71,7 @@ import { useChatTaskActions } from "./use-chat-task-actions";
 import { useChatInputFocus } from "./use-chat-input-focus";
 import { useChatOpenReveal } from "./use-chat-open-reveal";
 import { ChatWindowMessages } from "./chat-window-messages";
-import { ChatTriageBar, ChatTriageHeaderChip } from "./message-triage";
+import { ChatTriageBar, ChatTriageHeaderChip, ChatTriageJumpProvider } from "./message-triage";
 import { ChatInput } from "./chat-input";
 import { ChatQueue } from "./chat-queue";
 import { EmptyState } from "./chat-empty-state";
@@ -892,10 +892,11 @@ export function ChatWindow() {
           AnimatePresence only in the sense that it shares the pane's session:
           it disappears with the window, and renders nothing when nothing is
           waiting. */}
-      <ChatTriageBar sessionId={activeSessionId} />
+      <ChatTriageJumpProvider>
+        <ChatTriageBar sessionId={activeSessionId} />
 
-      {/* Messages / skeleton / empty state */}
-      <AnimatePresence initial={false}>
+        {/* Messages / skeleton / empty state */}
+        <AnimatePresence initial={false}>
         {isOpen && (
           <ChatWindowMessages
             sessionId={activeSessionId}
@@ -922,7 +923,8 @@ export function ChatWindow() {
             />
           </ChatWindowMessages>
         )}
-      </AnimatePresence>
+        </AnimatePresence>
+      </ChatTriageJumpProvider>
 
       {/* Status banner above the input — single mutually-exclusive slot.
        *  Priority: no-agent > offline / unstable. Agent presence is the

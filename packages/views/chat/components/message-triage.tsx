@@ -1,13 +1,18 @@
 "use client";
 
-import { createContext, useContext, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@multica/ui/components/ui/popover";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
-import { Check, Flag } from "@multica/ui/icons";
-import type { ChatMessageTriageState } from "@multica/core/types";
-import { chatMessageTriageOptions } from "@multica/core/chat/queries";
+import { Check, ChevronDown, Flag } from "@multica/ui/icons";
+import type { ChatMessage, ChatMessageTriageState } from "@multica/core/types";
+import { chatMessageTriageOptions, chatMessagesPageOptions } from "@multica/core/chat/queries";
 import {
   useFlagChatMessage,
   useHandleAllOpenChatMessages,
@@ -97,6 +102,49 @@ function useTriageSessionId(): string | null {
  */
 export function useHasTriageSession(): boolean {
   return useTriageSessionId() !== null;
+}
+
+/**
+ * Jump channel between the outstanding-reply bar (above the transcript) and the
+ * message list (inside it).
+ *
+ * The bar renders as a sibling of the list in both layouts, so a click cannot
+ * reach Virtuoso directly. The provider holds one pending target; the list
+ * consumes it once, scrolls that row to the middle of the viewport and flashes
+ * it, so a reader who came from the bar can see which reply they landed on.
+ *
+ * `nonce` lets the same reply be jumped to twice in a row: the list keys its
+ * effect on the target object, and a repeat click must still re-scroll after
+ * the reader has scrolled away in between.
+ */
+interface ChatTriageJumpValue {
+  jumpToMessage: (messageId: string) => void;
+  target: { messageId: string; nonce: number } | null;
+}
+
+const ChatTriageJumpContext = createContext<ChatTriageJumpValue | null>(null);
+
+export function ChatTriageJumpProvider({ children }: { children: React.ReactNode }) {
+  const [target, setTarget] = useState<{ messageId: string; nonce: number } | null>(null);
+  const jumpToMessage = useCallback(
+    (messageId: string) => setTarget({ messageId, nonce: Date.now() }),
+    [],
+  );
+  const value = useMemo<ChatTriageJumpValue>(
+    () => ({ jumpToMessage, target }),
+    [jumpToMessage, target],
+  );
+  return <ChatTriageJumpContext.Provider value={value}>{children}</ChatTriageJumpContext.Provider>;
+}
+
+/** The pending jump, or null when nothing asked the list to move. */
+export function useChatTriageJumpTarget(): { messageId: string; nonce: number } | null {
+  return useContext(ChatTriageJumpContext)?.target ?? null;
+}
+
+/** The bar's jump trigger; null outside the provider (agent builder). */
+function useChatTriageJump(): ((messageId: string) => void) | null {
+  return useContext(ChatTriageJumpContext)?.jumpToMessage ?? null;
 }
 
 /** "Done 14:19" caption, or just "Done" when the server sent no timestamp. */
@@ -241,31 +289,127 @@ export function TriageActions({
 }
 
 /**
+ * One-line preview of the reply a queue row points at.
+ *
+ * Whitespace is folded so a multi-paragraph answer stays one row; the queue is
+ * a pointer, not a reader. A reply that is not in the loaded pages (the queue
+ * survives page loads) still gets a row — the list reports the miss when the
+ * reader asks it to jump there.
+ */
+function triageSnippet(message: ChatMessage | undefined, fallback: string): string {
+  const text = message?.content.replace(/\s+/g, " ").trim() ?? "";
+  if (!text) return fallback;
+  return text.length > 90 ? `${text.slice(0, 90)}…` : text;
+}
+
+/**
  * Session-level bar under the header: how many replies are waiting, and one
  * action that discharges them all.
  *
- * Rendered only while something is outstanding, so a conversation with nothing
- * pending carries no extra chrome. The bulk action is the escape hatch for a
- * reader who saw the batch and owes nothing on any of it — which is also what
- * keeps a stale flag from becoming permanent noise.
+ * The count is the trigger for a queue of the outstanding replies, the same
+ * way a pinned-items strip opens its list: each row shows when it was flagged
+ * and the first line of the reply, and picking one scrolls the transcript to
+ * that reply and flashes it. The bar itself is still the only chrome a
+ * conversation with nothing pending carries none of.
+ *
+ * Rendered only while something is outstanding. The bulk action is the escape
+ * hatch for a reader who saw the batch and owes nothing on any of it — which is
+ * also what keeps a stale flag from becoming permanent noise.
  */
 export function ChatTriageBar({ sessionId }: { sessionId: string | null | undefined }) {
-  const { t } = useT("chat");
+  const { t, i18n } = useT("chat");
+  const locale = i18n.resolvedLanguage ?? i18n.language;
   const { data } = useQuery({
     ...chatMessageTriageOptions(sessionId ?? ""),
     enabled: !!sessionId,
   });
+  // Shares the transcript's own cache entry, so the queue adds no request:
+  // the list has already fetched these pages (or is fetching them now).
+  const { data: messagePages } = useInfiniteQuery(chatMessagesPageOptions(sessionId ?? ""));
   const handleAll = useHandleAllOpenChatMessages();
+  const jumpToMessage = useChatTriageJump();
+  const [open, setOpen] = useState(false);
   const openCount = data?.open_count ?? 0;
+
+  const messages = useMemo(
+    () => [...(messagePages?.pages ?? [])].reverse().flatMap((page) => page.messages),
+    [messagePages],
+  );
+  const byId = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
+  // Newest flag first: the reply that just arrived is the one the reader most
+  // likely means. Replies missing from the loaded pages sort last.
+  const ordered = useMemo(() => {
+    const order = new Map(messages.map((message, index) => [message.id, index]));
+    return [...(data?.states ?? [])]
+      .filter((state) => state.flagged && !state.handled)
+      .sort(
+        (a, b) =>
+          (order.get(a.chat_message_id) ?? Number.MAX_SAFE_INTEGER) -
+          (order.get(b.chat_message_id) ?? Number.MAX_SAFE_INTEGER),
+      );
+  }, [data, messages]);
 
   if (!sessionId || openCount === 0) return null;
 
+  const flaggedAtLabel = (value: string | undefined): string | null => {
+    if (!value) return null;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleString(locale, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/15 px-4 py-1.5">
-      <Flag className="size-3 shrink-0 text-priority-high" aria-hidden="true" />
-      <span className="min-w-0 truncate text-label text-foreground">
-        {t(($) => $.window.triage_bar, { count: openCount })}
-      </span>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          render={
+            <button
+              type="button"
+              className="inline-flex min-w-0 items-center gap-1.5 text-left text-label text-foreground hover:underline"
+            />
+          }
+        >
+          <Flag className="size-3 shrink-0 text-priority-high" aria-hidden="true" />
+          <span className="min-w-0 truncate">
+            {t(($) => $.window.triage_bar, { count: openCount })}
+          </span>
+          <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-96 max-w-[calc(100vw-2rem)] p-1">
+          <div className="px-2 py-1 text-caption font-medium text-muted-foreground">
+            {t(($) => $.window.triage_list_title)}
+          </div>
+          <div className="max-h-80 overflow-y-auto">
+            {ordered.map((state) => {
+              const message = byId.get(state.chat_message_id);
+              const at = flaggedAtLabel(state.flagged_at);
+              return (
+                <button
+                  key={state.chat_message_id}
+                  type="button"
+                  onClick={() => {
+                    jumpToMessage?.(state.chat_message_id);
+                    setOpen(false);
+                  }}
+                  className="flex w-full flex-col gap-0.5 rounded-sm px-2 py-1.5 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-hidden"
+                >
+                  <span className="truncate text-label text-foreground">
+                    {triageSnippet(message, t(($) => $.window.triage_list_unknown))}
+                  </span>
+                  {at ? (
+                    <span className="text-caption text-muted-foreground">{at}</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </PopoverContent>
+      </Popover>
       <span className="flex-1" />
       <Button
         variant="ghost"

@@ -96,7 +96,8 @@
     "triage_handle": "처리 완료로 표시",
     "triage_needs_action": "처리 필요",
     "triage_handled": "처리 완료",
-    "triage_handled_at": "{{time}} 처리 완료"
+    "triage_handled_at": "{{time}} 처리 완료",
+    "triage_not_loaded": "이 답변은 불러온 기록보다 오래되어 표시할 수 없습니다. 위로 스크롤해 더 불러온 뒤 다시 시도하세요."
   },
   "session_history": {
     "untitled": "제목 없음",
@@ -154,7 +155,9 @@
     "triage_bar_other": "답변 {{count}}개가 처리 필요로 표시되어 있습니다",
     "triage_handle_all": "모두 처리 완료로 표시",
     "triage_chip_other": "{{count}}개 처리 필요",
-    "triage_thread_badge": "{{count}}개 처리 필요"
+    "triage_thread_badge": "{{count}}개 처리 필요",
+    "triage_list_title": "처리 필요 답변",
+    "triage_list_unknown": "불러온 기록에 없는 답변"
   },
   "empty_state": {
     "first_time_title": "에이전트와 채팅하기",

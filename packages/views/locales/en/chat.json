@@ -100,7 +100,8 @@
     "triage_handle": "Mark as done",
     "triage_needs_action": "Needs action",
     "triage_handled": "Done",
-    "triage_handled_at": "Done {{time}}"
+    "triage_handled_at": "Done {{time}}",
+    "triage_not_loaded": "That reply is older than the loaded history — scroll up to load more, then try again."
   },
   "session_history": {
     "untitled": "Untitled",
@@ -160,7 +161,9 @@
     "triage_handle_all": "Mark all done",
     "triage_chip_one": "{{count}} needs action",
     "triage_chip_other": "{{count}} needs action",
-    "triage_thread_badge": "{{count}} needs action"
+    "triage_thread_badge": "{{count}} needs action",
+    "triage_list_title": "Replies needing action",
+    "triage_list_unknown": "Reply outside the loaded history"
   },
   "empty_state": {
     "first_time_title": "Chat with your agents",
