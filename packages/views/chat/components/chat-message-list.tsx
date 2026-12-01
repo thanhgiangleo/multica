@@ -392,30 +392,57 @@ export function ChatMessageList({
   const jumpTarget = useChatTriageJumpTarget();
   const consumedJumpNonce = useRef(0);
   const [flashMessageId, setFlashMessageId] = useState<string | null>(null);
+  // Read inside the retry timers: the provider can hand over a target a render
+  // before the page it just loaded reaches this list, so the search runs again
+  // without re-subscribing the effect.
+  const renderItemsRef = useRef(renderItems);
+  renderItemsRef.current = renderItems;
   useEffect(() => {
     if (!jumpTarget || jumpTarget.nonce === consumedJumpNonce.current) return;
-    consumedJumpNonce.current = jumpTarget.nonce;
-    const index = renderItems.findIndex(
-      (item) => item.kind === "message" && item.message.id === jumpTarget.messageId,
-    );
-    if (index === -1) {
-      // The provider has already loaded the page that holds the target, but
-      // this list can receive the page one render later. Give that render a
-      // moment, then report a target that really is absent (a reply the
-      // transcript filters out) instead of leaving the click looking dead.
-      const retry = window.setTimeout(() => {
-        if (consumedJumpNonce.current === jumpTarget.nonce) return;
-        consumedJumpNonce.current = jumpTarget.nonce;
-        toast.error(t(($) => $.message_list.triage_not_loaded));
-      }, 200);
-      return () => window.clearTimeout(retry);
-    }
-    consumedJumpNonce.current = jumpTarget.nonce;
-    virtuosoRef.current?.scrollToIndex({ index, align: "center", behavior: "smooth" });
-    setFlashMessageId(jumpTarget.messageId);
+    const { messageId, nonce } = jumpTarget;
+    // Release the live-end follow FIRST. While it is engaged the latch answers
+    // every scroll event with "pin back to the newest reply", so the jump's own
+    // scroll is undone the moment it starts and the click looks dead. The same
+    // release guards the annotations' reveal-to-source scroll.
+    disengage();
+    // Virtuoso needs a frame to apply the offset of a page that was prepended
+    // in the same commit as this target; a single immediate call would scroll
+    // against the pre-prepend indices.
+    const retries = [0, 120, 320];
+    let attempt = 0;
+    let timer: number | undefined;
+    const tryScroll = () => {
+      const index = renderItemsRef.current.findIndex(
+        (item) => item.kind === "message" && item.message.id === messageId,
+      );
+      if (index !== -1) {
+        consumedJumpNonce.current = nonce;
+        virtuosoRef.current?.scrollToIndex({ index, align: "center", behavior: "smooth" });
+        setFlashMessageId(messageId);
+        return;
+      }
+      attempt += 1;
+      if (attempt < retries.length) {
+        timer = window.setTimeout(tryScroll, retries[attempt]);
+        return;
+      }
+      // The provider confirmed the reply is in the session's pages, so an item
+      // this list still cannot find was filtered out of the transcript.
+      consumedJumpNonce.current = nonce;
+      toast.error(t(($) => $.message_list.triage_not_loaded));
+    };
+    timer = window.setTimeout(tryScroll, retries[0]);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [jumpTarget, disengage, t]);
+
+  // The flash outlives the scroll attempts and clears on its own.
+  useEffect(() => {
+    if (!flashMessageId) return;
     const timer = window.setTimeout(() => setFlashMessageId(null), 2000);
     return () => window.clearTimeout(timer);
-  }, [jumpTarget, renderItems, t]);
+  }, [flashMessageId]);
 
   const listContext: ChatListContext = {
     isFetchingOlderMessages,
