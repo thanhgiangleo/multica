@@ -31,7 +31,7 @@ import { ChatQueue } from "./components/chat-queue";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
 import { ChatUsageWidget } from "./components/chat-usage-widget";
-import { ChatTriageBar, ChatTriageProvider } from "./components/message-triage";
+import { ChatTriageBar, ChatTriageJumpProvider, ChatTriageProvider } from "./components/message-triage";
 import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
@@ -384,6 +384,7 @@ export function ChatPage() {
   const queuedTasks = c.pendingTask?.queued_tasks ?? [];
   const conversation = (
     <div className="flex flex-1 flex-col min-h-0 @container">
+      <ChatTriageJumpProvider>
       {c.currentSession && (
         <ChatSessionHeader
           session={c.currentSession}
@@ -491,6 +492,7 @@ export function ChatPage() {
         isProjectUpdating={c.isProjectUpdating}
         focusRequest={c.focusInputRequest}
       />
+      </ChatTriageJumpProvider>
     </div>
   );
 
