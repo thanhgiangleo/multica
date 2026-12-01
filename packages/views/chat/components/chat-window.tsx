@@ -892,7 +892,7 @@ export function ChatWindow() {
           AnimatePresence only in the sense that it shares the pane's session:
           it disappears with the window, and renders nothing when nothing is
           waiting. */}
-      <ChatTriageJumpProvider>
+      <ChatTriageJumpProvider sessionId={activeSessionId}>
         <ChatTriageBar sessionId={activeSessionId} />
 
         {/* Messages / skeleton / empty state */}

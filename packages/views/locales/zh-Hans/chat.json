@@ -97,7 +97,8 @@
     "triage_needs_action": "待处理",
     "triage_handled": "已处理",
     "triage_handled_at": "{{time}} 已处理",
-    "triage_not_loaded": "该回复早于已加载的记录，请向上滚动加载更多后重试。"
+    "triage_not_loaded": "该回复已不在当前会话中。",
+    "triage_load_failed": "无法加载该回复之前的消息，请重试。"
   },
   "session_history": {
     "untitled": "无标题",

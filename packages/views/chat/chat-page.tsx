@@ -384,7 +384,7 @@ export function ChatPage() {
   const queuedTasks = c.pendingTask?.queued_tasks ?? [];
   const conversation = (
     <div className="flex flex-1 flex-col min-h-0 @container">
-      <ChatTriageJumpProvider>
+      <ChatTriageJumpProvider sessionId={c.activeSessionId}>
       {c.currentSession && (
         <ChatSessionHeader
           session={c.currentSession}
