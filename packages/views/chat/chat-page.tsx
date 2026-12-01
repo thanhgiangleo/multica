@@ -499,7 +499,7 @@ export function ChatPage() {
       : undefined;
   const conversation = (
     <div className="flex flex-1 flex-col min-h-0 @container">
-      <ChatTriageJumpProvider>
+      <ChatTriageJumpProvider sessionId={c.activeSessionId}>
       {c.currentSession ? (
         <ChatSessionHeader
           leading={

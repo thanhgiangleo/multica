@@ -1,7 +1,16 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -117,28 +126,140 @@ export function useHasTriageSession(): boolean {
  * effect on the target object, and a repeat click must still re-scroll after
  * the reader has scrolled away in between.
  */
+export interface ChatTriageJumpTarget {
+  messageId: string;
+  nonce: number;
+  /** The conversation this jump was requested in. */
+  sessionId: string | null;
+}
+
 interface ChatTriageJumpValue {
   jumpToMessage: (messageId: string) => void;
-  target: { messageId: string; nonce: number } | null;
+  target: ChatTriageJumpTarget | null;
 }
 
 const ChatTriageJumpContext = createContext<ChatTriageJumpValue | null>(null);
 
-export function ChatTriageJumpProvider({ children }: { children: React.ReactNode }) {
-  const [target, setTarget] = useState<{ messageId: string; nonce: number } | null>(null);
-  const jumpToMessage = useCallback(
-    (messageId: string) => setTarget({ messageId, nonce: Date.now() }),
+/**
+ * How many older pages one jump may pull before giving up.
+ *
+ * The queue only holds replies in this conversation, so a target normally sits
+ * a handful of pages back. The cap is for a server that keeps answering
+ * `has_more: true` without advancing: without it one click could fetch until
+ * the tab runs out of memory.
+ */
+const TRIAGE_JUMP_MAX_PAGES = 50;
+
+/**
+ * The sessionId lets the provider drop a jump as soon as the reader switches
+ * conversations. Without it a click made in one chat could survive the switch
+ * and scroll (or load history for) the next one.
+ *
+ * A target older than the loaded window is not an error: the provider walks
+ * the session's own message pages (the same cache the transcript reads) until
+ * the reply appears, then hands the list a target that is guaranteed present.
+ * Loading here rather than in the list means the queue owns the request, so a
+ * click that moves the reader away (or into another conversation) can stop
+ * cleanly instead of leaving a toast for a reply nobody is looking at.
+ */
+export function ChatTriageJumpProvider({
+  sessionId = null,
+  children,
+}: {
+  sessionId?: string | null;
+  children: React.ReactNode;
+}) {
+  const { t } = useT("chat");
+  const { data, fetchNextPage } = useInfiniteQuery(chatMessagesPageOptions(sessionId ?? ""));
+  const [target, setTarget] = useState<ChatTriageJumpTarget | null>(null);
+  // The latest click wins: a slower earlier request must not move the reader
+  // after they picked a different row or switched conversations.
+  const requestRef = useRef(0);
+  const sessionRef = useRef(sessionId);
+  const dataRef = useRef(data);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+  useEffect(() => {
+    sessionRef.current = sessionId;
+  }, [sessionId]);
+  // Switching conversations discards any target. Clearing here (rather than
+  // only filtering during render) means switching away and back cannot revive
+  // a jump the reader already abandoned.
+  useEffect(() => {
+    requestRef.current += 1;
+    setTarget(null);
+  }, [sessionId]);
+  // Leaving the surface invalidates any load still in flight, so a failure
+  // cannot toast after the reader has closed the chat.
+  useEffect(() => () => { requestRef.current += 1; }, []);
+
+  const pagesContain = useCallback(
+    (messageId: string) =>
+      (dataRef.current?.pages ?? []).some((page) =>
+        page.messages.some((message) => message.id === messageId),
+      ),
     [],
   );
+
+  const jumpToMessage = useCallback(
+    (messageId: string) => {
+      requestRef.current += 1;
+      const request = requestRef.current;
+      const requestedSession = sessionId;
+      const isCurrent = () =>
+        requestRef.current === request && sessionRef.current === requestedSession;
+
+      const settle = (next: ChatTriageJumpTarget) => {
+        if (!isCurrent()) return;
+        setTarget(next);
+      };
+
+      if (pagesContain(messageId)) {
+        settle({ messageId, nonce: request, sessionId: requestedSession });
+        return;
+      }
+
+      void (async () => {
+        for (let page = 0; page < TRIAGE_JUMP_MAX_PAGES; page++) {
+          if (!isCurrent()) return;
+          const pages = dataRef.current?.pages ?? [];
+          const lastPage = pages[pages.length - 1];
+          if (pages.length > 0 && !(lastPage?.has_more && lastPage.next_cursor)) {
+            // The whole conversation is loaded and the reply is not in it.
+            if (isCurrent()) toast.error(t(($) => $.message_list.triage_not_loaded));
+            return;
+          }
+          try {
+            const result = await fetchNextPage({ throwOnError: true, cancelRefetch: false });
+            dataRef.current = result.data;
+          } catch {
+            if (isCurrent()) toast.error(t(($) => $.message_list.triage_load_failed));
+            return;
+          }
+          if (pagesContain(messageId)) {
+            settle({ messageId, nonce: request, sessionId: requestedSession });
+            return;
+          }
+        }
+        if (isCurrent()) toast.error(t(($) => $.message_list.triage_not_loaded));
+      })();
+    },
+    [fetchNextPage, pagesContain, sessionId, t],
+  );
+
+  // A target from another conversation is inert immediately (during render,
+  // before child effects run), not one render later.
+  const activeTarget = target?.sessionId === sessionId ? target : null;
   const value = useMemo<ChatTriageJumpValue>(
-    () => ({ jumpToMessage, target }),
-    [jumpToMessage, target],
+    () => ({ jumpToMessage, target: activeTarget }),
+    [jumpToMessage, activeTarget],
   );
   return <ChatTriageJumpContext.Provider value={value}>{children}</ChatTriageJumpContext.Provider>;
 }
 
 /** The pending jump, or null when nothing asked the list to move. */
-export function useChatTriageJumpTarget(): { messageId: string; nonce: number } | null {
+export function useChatTriageJumpTarget(): ChatTriageJumpTarget | null {
   return useContext(ChatTriageJumpContext)?.target ?? null;
 }
 
@@ -292,9 +413,9 @@ export function TriageActions({
  * One-line preview of the reply a queue row points at.
  *
  * Whitespace is folded so a multi-paragraph answer stays one row; the queue is
- * a pointer, not a reader. A reply that is not in the loaded pages (the queue
- * survives page loads) still gets a row — the list reports the miss when the
- * reader asks it to jump there.
+ * a pointer, not a reader. A reply outside the loaded pages still gets a row:
+ * the provider loads the intervening history when the reader picks it, so the
+ * snippet is only a preview and the click is what resolves it.
  */
 function triageSnippet(message: ChatMessage | undefined, fallback: string): string {
   const text = message?.content.replace(/\s+/g, " ").trim() ?? "";

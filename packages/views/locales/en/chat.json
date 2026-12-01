@@ -121,7 +121,8 @@
     "triage_needs_action": "Needs action",
     "triage_handled": "Done",
     "triage_handled_at": "Done {{time}}",
-    "triage_not_loaded": "That reply is older than the loaded history — scroll up to load more, then try again."
+    "triage_not_loaded": "That reply is no longer in this conversation.",
+    "triage_load_failed": "Couldn't load the older messages for that reply. Please try again."
   },
   "session_history": {
     "untitled": "Untitled",

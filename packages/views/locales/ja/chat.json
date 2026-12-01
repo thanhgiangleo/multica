@@ -116,7 +116,8 @@
     "triage_needs_action": "要対応",
     "triage_handled": "対応済み",
     "triage_handled_at": "{{time}} に対応済み",
-    "triage_not_loaded": "この返信は読み込み済みの履歴より古いため表示できません。上にスクロールして追加読み込みしてから再度お試しください。"
+    "triage_not_loaded": "この返信はこの会話に残っていません。",
+    "triage_load_failed": "この返信より前のメッセージを読み込めませんでした。もう一度お試しください。"
   },
   "session_history": {
     "untitled": "無題",

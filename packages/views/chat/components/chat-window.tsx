@@ -380,7 +380,7 @@ export function ChatWindow() {
       </div>
 
       {/* zbs: outstanding-reply bar, between the header and the transcript. */}
-      <ChatTriageJumpProvider>
+      <ChatTriageJumpProvider sessionId={activeSessionId}>
         <ChatTriageBar sessionId={activeSessionId} />
 
         {/* Messages / skeleton / empty state */}

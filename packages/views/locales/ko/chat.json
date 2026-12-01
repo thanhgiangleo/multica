@@ -116,7 +116,8 @@
     "triage_needs_action": "처리 필요",
     "triage_handled": "처리 완료",
     "triage_handled_at": "{{time}} 처리 완료",
-    "triage_not_loaded": "이 답변은 불러온 기록보다 오래되어 표시할 수 없습니다. 위로 스크롤해 더 불러온 뒤 다시 시도하세요."
+    "triage_not_loaded": "이 답변은 더 이상 이 대화에 없습니다.",
+    "triage_load_failed": "이 답변 이전 메시지를 불러오지 못했습니다. 다시 시도하세요."
   },
   "session_history": {
     "untitled": "제목 없음",

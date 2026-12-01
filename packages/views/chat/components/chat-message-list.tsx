@@ -399,11 +399,18 @@ export function ChatMessageList({
       (item) => item.kind === "message" && item.message.id === jumpTarget.messageId,
     );
     if (index === -1) {
-      // The queue outlives page loads; a reply older than the loaded window
-      // cannot be scrolled to, and silently doing nothing would look broken.
-      toast.error(t(($) => $.message_list.triage_not_loaded));
-      return;
+      // The provider has already loaded the page that holds the target, but
+      // this list can receive the page one render later. Give that render a
+      // moment, then report a target that really is absent (a reply the
+      // transcript filters out) instead of leaving the click looking dead.
+      const retry = window.setTimeout(() => {
+        if (consumedJumpNonce.current === jumpTarget.nonce) return;
+        consumedJumpNonce.current = jumpTarget.nonce;
+        toast.error(t(($) => $.message_list.triage_not_loaded));
+      }, 200);
+      return () => window.clearTimeout(retry);
     }
+    consumedJumpNonce.current = jumpTarget.nonce;
     virtuosoRef.current?.scrollToIndex({ index, align: "center", behavior: "smooth" });
     setFlashMessageId(jumpTarget.messageId);
     const timer = window.setTimeout(() => setFlashMessageId(null), 2000);
