@@ -101,7 +101,8 @@
     "triage_needs_action": "À traiter",
     "triage_handled": "Traité",
     "triage_handled_at": "Traité à {{time}}",
-    "triage_not_loaded": "Cette réponse est plus ancienne que l'historique chargé — faites défiler vers le haut pour en charger davantage, puis réessayez."
+    "triage_not_loaded": "Cette réponse ne fait plus partie de cette discussion.",
+    "triage_load_failed": "Impossible de charger les messages plus anciens pour cette réponse. Veuillez réessayer."
   },
   "session_history": {
     "untitled": "Sans titre",

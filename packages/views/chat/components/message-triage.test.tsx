@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithI18n } from "../../test/i18n";
 import enChat from "../../locales/en/chat.json";
 import type { ChatMessageTriageState } from "@multica/core/types";
@@ -22,18 +22,35 @@ const queryData = vi.hoisted<{ current: { states: ChatMessageTriageState[]; open
   () => ({ current: undefined }),
 );
 
-const messagesData = vi.hoisted<{ current: { pages: { messages: unknown[] }[] } | undefined }>(
-  () => ({ current: undefined }),
-);
+const messagesData = vi.hoisted<{
+  current:
+    | {
+        pages: {
+          messages: unknown[];
+          limit?: number;
+          has_more?: boolean;
+          next_cursor?: unknown;
+        }[];
+      }
+    | undefined;
+}>(() => ({ current: undefined }));
+
+const messagesQuery = vi.hoisted(() => ({ fetchNextPage: vi.fn() }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tanstack/react-query")>();
   return {
     ...actual,
     useQuery: () => ({ data: queryData.current }),
-    useInfiniteQuery: () => ({ data: messagesData.current }),
+    useInfiniteQuery: () => ({
+      data: messagesData.current,
+      fetchNextPage: messagesQuery.fetchNextPage,
+    }),
   };
 });
+
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { error: toastError } }));
 
 vi.mock("@multica/core/chat/mutations", () => ({
   useFlagChatMessage: () => ({ mutate: mutate.flag, isPending: false }),
@@ -212,6 +229,142 @@ describe("session-level triage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /reply is marked as needing action/ }));
     expect(screen.getByText(enChat.window.triage_list_unknown)).toBeInTheDocument();
+  });
+
+  it("loads older pages before jumping to a reply outside the loaded window", async () => {
+    queryData.current = { states: [{ ...flaggedRow(), chat_message_id: "m1" }], open_count: 1 };
+    const newer = {
+      messages: [reply("m3", "Newest reply")],
+      limit: 50,
+      has_more: true,
+      next_cursor: { created_at: "2026-11-26T09:00:00Z", id: "m3" },
+    };
+    const older = {
+      messages: [reply("m1", "Older reply")],
+      limit: 50,
+      has_more: false,
+      next_cursor: null,
+    };
+    messagesData.current = { pages: [newer] };
+    messagesQuery.fetchNextPage.mockImplementation(async () => {
+      messagesData.current = { pages: [newer, older] };
+      return { data: messagesData.current };
+    });
+    function Target() {
+      const target = useChatTriageJumpTarget();
+      return <span data-testid="target">{target?.messageId ?? "none"}</span>;
+    }
+    renderWithI18n(
+      <ChatTriageJumpProvider sessionId="s1">
+        <ChatTriageBar sessionId="s1" />
+        <Target />
+      </ChatTriageJumpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /reply is marked as needing action/ }));
+    fireEvent.click(screen.getByText(enChat.window.triage_list_unknown));
+
+    await waitFor(() => expect(screen.getByTestId("target")).toHaveTextContent("m1"));
+    expect(messagesQuery.fetchNextPage).toHaveBeenCalledTimes(1);
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("reports a reply that is absent after the whole history is loaded", async () => {
+    queryData.current = { states: [{ ...flaggedRow(), chat_message_id: "gone" }], open_count: 1 };
+    messagesData.current = {
+      pages: [{ messages: [], limit: 50, has_more: false, next_cursor: null }],
+    };
+    renderWithI18n(
+      <ChatTriageJumpProvider sessionId="s1">
+        <ChatTriageBar sessionId="s1" />
+      </ChatTriageJumpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /reply is marked as needing action/ }));
+    fireEvent.click(screen.getByText(enChat.window.triage_list_unknown));
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(enChat.message_list.triage_not_loaded),
+    );
+    expect(messagesQuery.fetchNextPage).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed history load instead of jumping into nothing", async () => {
+    queryData.current = { states: [{ ...flaggedRow(), chat_message_id: "m1" }], open_count: 1 };
+    messagesData.current = {
+      pages: [
+        {
+          messages: [reply("m3", "Newest reply")],
+          limit: 50,
+          has_more: true,
+          next_cursor: { created_at: "2026-11-26T09:00:00Z", id: "m3" },
+        },
+      ],
+    };
+    messagesQuery.fetchNextPage.mockRejectedValue(new Error("network down"));
+    renderWithI18n(
+      <ChatTriageJumpProvider sessionId="s1">
+        <ChatTriageBar sessionId="s1" />
+      </ChatTriageJumpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /reply is marked as needing action/ }));
+    fireEvent.click(screen.getByText(enChat.window.triage_list_unknown));
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(enChat.message_list.triage_load_failed),
+    );
+  });
+
+  it("drops a jump whose load finishes after the reader switched sessions", async () => {
+    queryData.current = { states: [{ ...flaggedRow(), chat_message_id: "m1" }], open_count: 1 };
+    messagesData.current = {
+      pages: [
+        {
+          messages: [reply("m3", "Newest reply")],
+          limit: 50,
+          has_more: true,
+          next_cursor: { created_at: "2026-11-26T09:00:00Z", id: "m3" },
+        },
+      ],
+    };
+    let resolveLoad!: (value: unknown) => void;
+    messagesQuery.fetchNextPage.mockImplementation(
+      () => new Promise((resolve) => { resolveLoad = resolve; }),
+    );
+    function Target() {
+      const target = useChatTriageJumpTarget();
+      return <span data-testid="target">{target?.messageId ?? "none"}</span>;
+    }
+    const view = renderWithI18n(
+      <ChatTriageJumpProvider sessionId="s1">
+        <ChatTriageBar sessionId="s1" />
+        <Target />
+      </ChatTriageJumpProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /reply is marked as needing action/ }));
+    fireEvent.click(screen.getByText(enChat.window.triage_list_unknown));
+    await waitFor(() => expect(messagesQuery.fetchNextPage).toHaveBeenCalled());
+
+    view.rerender(
+      <ChatTriageJumpProvider sessionId="s2">
+        <Target />
+      </ChatTriageJumpProvider>,
+    );
+    await act(async () => {
+      resolveLoad({
+        data: {
+          pages: [
+            messagesData.current!.pages[0],
+            { messages: [reply("m1", "Older reply")], limit: 50, has_more: false, next_cursor: null },
+          ],
+        },
+      });
+    });
+
+    expect(screen.getByTestId("target")).toHaveTextContent("none");
+    expect(toastError).not.toHaveBeenCalled();
   });
 
   it("hides the header chip at zero and shows the count otherwise", () => {
