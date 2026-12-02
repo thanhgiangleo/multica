@@ -44,6 +44,21 @@ func restrictedRouteAllowed(method, path string) bool {
 		return read && len(segs) == 4 && segs[3] == "messages"
 	case "projects":
 		return read && (len(segs) == 2 || len(segs) == 3 || (len(segs) == 4 && segs[3] == "resources"))
+	case "inbox":
+		// The member's own notifications. Handlers filter to issues in their
+		// projects; the cross-workspace summary and the bulk archive/read
+		// actions stay closed because they span items the member cannot see.
+		if len(segs) == 2 {
+			return read
+		}
+		switch segs[2] {
+		case "archived", "unread-count":
+			return read
+		case "mark-all-read", "archive-all", "archive-all-read", "archive-completed", "unread-summary":
+			return false
+		}
+		// /api/inbox/{id}/{read|unread|archive|unarchive}
+		return method == http.MethodPost && len(segs) == 4
 	case "issue-statuses", "issue-workflows", "properties", "labels":
 		return read
 	case "agents":

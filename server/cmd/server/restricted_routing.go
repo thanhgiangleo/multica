@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -27,13 +28,65 @@ type issueProjectResolver func(ctx context.Context, workspaceID, issueID string)
 
 type listenerOptions struct {
 	resolveIssueProject issueProjectResolver
+	inboxVisible        inboxVisibility
 }
+
+// inboxVisibility says whether a notification about issueID may be pushed to
+// userID. It must fail closed for a confined member when the lookup fails.
+type inboxVisibility func(ctx context.Context, workspaceID, userID, issueID string) bool
 
 type listenerOption func(*listenerOptions)
 
 // withIssueProjectResolver enables project routing of issue-scoped events.
 func withIssueProjectResolver(r issueProjectResolver) listenerOption {
 	return func(o *listenerOptions) { o.resolveIssueProject = r }
+}
+
+// withInboxVisibility enables the per-recipient scope check on inbox pushes.
+func withInboxVisibility(v inboxVisibility) listenerOption {
+	return func(o *listenerOptions) { o.inboxVisible = v }
+}
+
+// newInboxVisibility lets everyone but a confined member through. A confined
+// member receives only notifications about issues in their granted projects.
+func newInboxVisibility(q *db.Queries) inboxVisibility {
+	return func(ctx context.Context, workspaceID, userID, issueID string) bool {
+		wsUUID, err := util.ParseUUID(workspaceID)
+		if err != nil {
+			return false
+		}
+		userUUID, err := util.ParseUUID(userID)
+		if err != nil {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: userUUID, WorkspaceID: wsUUID})
+		if err != nil {
+			return false
+		}
+		if !middleware.IsRestrictedMember(member) {
+			return true
+		}
+		issueUUID, err := util.ParseUUID(issueID)
+		if err != nil {
+			return false
+		}
+		projectID, err := q.GetIssueProjectID(ctx, db.GetIssueProjectIDParams{ID: issueUUID, WorkspaceID: wsUUID})
+		if err != nil || !projectID.Valid {
+			return false
+		}
+		granted, err := q.ListProjectMemberProjectIDs(ctx, db.ListProjectMemberProjectIDsParams{UserID: userUUID, WorkspaceID: wsUUID})
+		if err != nil {
+			return false
+		}
+		for _, id := range granted {
+			if id == projectID {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 func newIssueProjectResolver(q *db.Queries) issueProjectResolver {
@@ -152,6 +205,10 @@ func routeIssueEvent(b realtime.Broadcaster, e events.Event, data []byte, opts l
 	if payload == nil {
 		return
 	}
+	data = redactHandoffForRestricted(e.Type, data)
+	if data == nil {
+		return
+	}
 	targets := map[string]bool{}
 	if id := projectIDOf(payload); id != "" {
 		targets[id] = true
@@ -253,4 +310,45 @@ func issueIDsOf(payload map[string]any) []string {
 		}
 	}
 	return ids
+}
+
+// redactHandoffForRestricted strips the workflow brief from frames a confined
+// member receives. The brief names the handler of every step, some of whom the
+// member may not see; the rest of the frame is unchanged. A frame that cannot
+// be rewritten is dropped by the caller's nil check rather than sent whole.
+func redactHandoffForRestricted(eventType string, data []byte) []byte {
+	if eventType != protocol.EventIssueUpdated && eventType != protocol.EventActivityCreated {
+		return data
+	}
+	var frame map[string]any
+	if err := json.Unmarshal(data, &frame); err != nil {
+		return nil
+	}
+	payload, _ := frame["payload"].(map[string]any)
+	if payload == nil {
+		return data
+	}
+	changed := false
+	if handoff, ok := payload["workflow_handoff"].(map[string]any); ok {
+		if _, has := handoff["note"]; has {
+			delete(handoff, "note")
+			changed = true
+		}
+	}
+	if entry, ok := payload["entry"].(map[string]any); ok {
+		if details, ok := entry["details"].(map[string]any); ok {
+			if _, has := details["handoff_note"]; has {
+				delete(details, "handoff_note")
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return data
+	}
+	out, err := json.Marshal(frame)
+	if err != nil {
+		return nil
+	}
+	return out
 }

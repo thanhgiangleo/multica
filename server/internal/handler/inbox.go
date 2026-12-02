@@ -164,10 +164,16 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	scope, ok := h.scopedMemberOrDeny(w, r, workspaceID)
+	if !ok {
+		return
+	}
 	items, err := h.Queries.ListInboxItems(r.Context(), db.ListInboxItemsParams{
 		WorkspaceID:   wsUUID,
 		RecipientType: "member",
 		RecipientID:   parseUUID(userID),
+		Restricted:    scope.restricted,
+		ProjectIds:    scope.projectScopeArg(),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list inbox")
@@ -202,10 +208,16 @@ func (h *Handler) ListArchivedInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	scope, ok := h.scopedMemberOrDeny(w, r, workspaceID)
+	if !ok {
+		return
+	}
 	items, err := h.Queries.ListArchivedInboxItems(r.Context(), db.ListArchivedInboxItemsParams{
 		WorkspaceID:   wsUUID,
 		RecipientType: "member",
 		RecipientID:   parseUUID(userID),
+		Restricted:    scope.restricted,
+		ProjectIds:    scope.projectScopeArg(),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list archived inbox")
@@ -359,10 +371,16 @@ func (h *Handler) CountUnreadInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	scope, ok := h.scopedMemberOrDeny(w, r, workspaceID)
+	if !ok {
+		return
+	}
 	count, err := h.Queries.CountUnreadInbox(r.Context(), db.CountUnreadInboxParams{
 		WorkspaceID:   wsUUID,
 		RecipientType: "member",
 		RecipientID:   parseUUID(userID),
+		Restricted:    scope.restricted,
+		ProjectIds:    scope.projectScopeArg(),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to count unread inbox")

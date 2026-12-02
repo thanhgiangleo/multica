@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -132,6 +133,14 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, options ...liste
 			return
 		}
 		recipientID, _ := item["recipient_id"].(string)
+		// The push carries the issue's title and body, so a confined member
+		// gets it only for issues inside their projects.
+		if opts.inboxVisible != nil {
+			issueID := stringOrPtr(item["issue_id"])
+			if !opts.inboxVisible(context.Background(), e.WorkspaceID, recipientID, issueID) {
+				return
+			}
+		}
 		sendToRecipient(b, e, recipientID)
 	})
 
@@ -334,4 +343,18 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, options ...liste
 		}
 		// Otherwise drop — no global broadcast for non-daemon events without a workspace.
 	})
+}
+
+// stringOrPtr reads an id that a producer put in the payload as either a
+// string or a *string.
+func stringOrPtr(v any) string {
+	switch id := v.(type) {
+	case string:
+		return id
+	case *string:
+		if id != nil {
+			return *id
+		}
+	}
+	return ""
 }

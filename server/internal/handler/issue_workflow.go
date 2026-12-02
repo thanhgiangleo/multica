@@ -1427,7 +1427,13 @@ func (h *Handler) PreviewWorkflowHandoff(w http.ResponseWriter, r *http.Request)
 	next.ProjectID = params.ProjectID
 	next.AssigneeType = params.AssigneeType
 	next.AssigneeID = params.AssigneeID
-	resp.Brief = h.workflowHandoffBrief(r.Context(), next, hand)
+	// The brief names the handler of every workflow step; a confined member
+	// still sees who the issue goes to, but not the rest of the roster.
+	if scope, ok := h.scopedMemberOrDeny(w, r, uuidToString(issue.WorkspaceID)); !ok {
+		return
+	} else if !scope.restricted {
+		resp.Brief = h.workflowHandoffBrief(r.Context(), next, hand)
+	}
 	if issue.AssigneeType != params.AssigneeType || issue.AssigneeID != params.AssigneeID {
 		for _, task := range h.assigneeActiveRuns(r.Context(), issue) {
 			started := task.StartedAt

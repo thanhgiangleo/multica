@@ -1289,5 +1289,23 @@ func (h *Handler) loadInboxItemForUser(w http.ResponseWriter, r *http.Request, i
 		writeError(w, http.StatusNotFound, "inbox item not found")
 		return db.InboxItem{}, false
 	}
+	// A notification about an issue outside the member's projects is as
+	// invisible as the issue itself; one tied to no issue is not theirs either.
+	scope, ok := h.scopedMemberOrDeny(w, r, workspaceID)
+	if !ok {
+		return db.InboxItem{}, false
+	}
+	if scope.restricted {
+		inScope := false
+		if item.IssueID.Valid {
+			if projectID, err := h.Queries.GetIssueProjectID(r.Context(), db.GetIssueProjectIDParams{ID: item.IssueID, WorkspaceID: wsUUID}); err == nil {
+				inScope = scope.allowsProject(projectID)
+			}
+		}
+		if !inScope {
+			writeError(w, http.StatusNotFound, "inbox item not found")
+			return db.InboxItem{}, false
+		}
+	}
 	return item, true
 }

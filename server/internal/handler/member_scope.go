@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -274,4 +275,28 @@ func (h *Handler) visibleMemberFilter(ctx context.Context, viewer db.Member) fun
 	return func(userID pgtype.UUID, role string) bool {
 		return mates[userID] || role == "owner" || role == "admin"
 	}
+}
+
+// RedactHandoffDetails drops the workflow brief from a status_changed
+// activity's details. The brief lists the handler of every workflow step by
+// name, and for a confined member some of those agents and people are outside
+// what they may see. The handler of the step the issue actually entered stays:
+// it is the issue's own assignee.
+func RedactHandoffDetails(details []byte) []byte {
+	if len(details) == 0 {
+		return details
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(details, &m); err != nil {
+		return details
+	}
+	if _, has := m["handoff_note"]; !has {
+		return details
+	}
+	delete(m, "handoff_note")
+	out, err := json.Marshal(m)
+	if err != nil {
+		return details
+	}
+	return out
 }

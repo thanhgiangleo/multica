@@ -4,7 +4,11 @@ SELECT i.*,
        iss.priority AS issue_priority
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
-WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
+WHERE i.workspace_id = sqlc.arg(workspace_id) AND i.recipient_type = sqlc.arg(recipient_type) AND i.recipient_id = sqlc.arg(recipient_id) AND i.archived = false
+  AND (NOT sqlc.arg(restricted)::boolean OR EXISTS (
+        SELECT 1 FROM issue scope_issue
+        WHERE scope_issue.id = i.issue_id AND scope_issue.workspace_id = i.workspace_id
+          AND scope_issue.project_id = ANY(sqlc.arg(project_ids)::uuid[])))
 ORDER BY i.created_at DESC;
 
 -- name: ListArchivedInboxItems :many
@@ -35,10 +39,14 @@ WITH eligible_archived AS MATERIALIZED (
            i.created_at,
            i.details
     FROM inbox_item i
-    WHERE i.workspace_id = $1
-      AND i.recipient_type = $2
-      AND i.recipient_id = $3
+    WHERE i.workspace_id = sqlc.arg(workspace_id)
+      AND i.recipient_type = sqlc.arg(recipient_type)
+      AND i.recipient_id = sqlc.arg(recipient_id)
       AND i.archived = true
+      AND (NOT sqlc.arg(restricted)::boolean OR EXISTS (
+        SELECT 1 FROM issue scope_issue
+        WHERE scope_issue.id = i.issue_id AND scope_issue.workspace_id = i.workspace_id
+          AND scope_issue.project_id = ANY(sqlc.arg(project_ids)::uuid[])))
       AND (i.issue_id IS NULL OR NOT EXISTS (
           SELECT 1
           FROM inbox_item active
@@ -151,8 +159,12 @@ WHERE workspace_id = $1 AND issue_id = $2 AND type = $3 AND archived = false
 RETURNING recipient_type, recipient_id;
 
 -- name: CountUnreadInbox :one
-SELECT count(*) FROM inbox_item
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND read = false AND archived = false;
+SELECT count(*) FROM inbox_item i
+WHERE i.workspace_id = sqlc.arg(workspace_id) AND i.recipient_type = sqlc.arg(recipient_type) AND i.recipient_id = sqlc.arg(recipient_id) AND i.read = false AND i.archived = false
+  AND (NOT sqlc.arg(restricted)::boolean OR EXISTS (
+        SELECT 1 FROM issue scope_issue
+        WHERE scope_issue.id = i.issue_id AND scope_issue.workspace_id = i.workspace_id
+          AND scope_issue.project_id = ANY(sqlc.arg(project_ids)::uuid[])));
 
 -- name: CountUnreadInboxByWorkspace :many
 -- Per-workspace unread inbox counts for a recipient member, matching the
