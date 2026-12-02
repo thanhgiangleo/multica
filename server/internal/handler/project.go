@@ -164,6 +164,19 @@ func (h *Handler) ListProjects(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list projects")
 		return
 	}
+	listScope, scopeOK := h.scopedMemberOrDeny(w, r, workspaceID)
+	if !scopeOK {
+		return
+	}
+	if listScope.restricted {
+		visible := projects[:0]
+		for _, p := range projects {
+			if listScope.allowsProject(p.ID) {
+				visible = append(visible, p)
+			}
+		}
+		projects = visible
+	}
 
 	// Batch-fetch issue stats and resource counts for all projects
 	statsMap := make(map[string]db.GetProjectIssueStatsRow)
@@ -220,6 +233,9 @@ func (h *Handler) GetProject(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	if h.denyProjectOutOfScope(w, r, workspaceID, project.ID) {
 		return
 	}
 	resp := projectToResponse(project)
@@ -677,6 +693,19 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to delete project views")
 		return
 	}
+	// Sockets joined this project's room at connect time; whoever held a grant
+	// must reconnect so no stale subscription outlives the project.
+	grantees, _ := qtx.ListProjectMateUserIDs(r.Context(), db.ListProjectMateUserIDsParams{
+		WorkspaceID: project.WorkspaceID,
+		Column2:     []pgtype.UUID{project.ID},
+	})
+	if err := qtx.DeleteProjectMembersByProject(r.Context(), db.DeleteProjectMembersByProjectParams{
+		ProjectID:   project.ID,
+		WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete project grants")
+		return
+	}
 	if err := qtx.DeleteProject(r.Context(), db.DeleteProjectParams{
 		ID:          project.ID,
 		WorkspaceID: project.WorkspaceID,
@@ -689,6 +718,9 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.publish(protocol.EventProjectDeleted, workspaceID, "member", userID, map[string]any{"project_id": uuidToString(project.ID)})
+	for _, grantee := range grantees {
+		h.publishMemberAccessChanged(workspaceID, uuidToString(grantee), userID)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -700,7 +732,7 @@ type SearchProjectResponse struct {
 }
 
 // buildProjectSearchQuery builds a dynamic SQL query for project search.
-func buildProjectSearchQuery(phrase string, terms []string, includeClosed bool) (string, []any) {
+func buildProjectSearchQuery(phrase string, terms []string, includeClosed bool, scope *memberScope) (string, []any) {
 	phrase = strings.ToLower(phrase)
 	for i, t := range terms {
 		terms[i] = strings.ToLower(t)
@@ -816,6 +848,13 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed bool) 
 		)
 	}
 
+	// A confined member's grants are part of the WHERE, so paging stays exact.
+	// The placeholder is allocated before limit/offset because callers address
+	// those two as the last arguments.
+	if scope != nil && scope.restricted {
+		whereClause += fmt.Sprintf(" AND p.id = ANY(%s::uuid[])", nextArg(scope.projectScopeArg()))
+	}
+
 	limitParam := nextArg(nil)
 	offsetParam := nextArg(nil)
 
@@ -874,7 +913,11 @@ func (h *Handler) SearchProjects(w http.ResponseWriter, r *http.Request) {
 	}
 	terms := splitSearchTerms(q)
 
-	sqlQuery, args := buildProjectSearchQuery(q, terms, includeClosed)
+	searchScope, scopeOK := h.scopedMemberOrDeny(w, r, workspaceID)
+	if !scopeOK {
+		return
+	}
+	sqlQuery, args := buildProjectSearchQuery(q, terms, includeClosed, &searchScope)
 	args[1] = wsUUID
 	args[len(args)-2] = limit
 	args[len(args)-1] = offset
@@ -931,7 +974,6 @@ func (h *Handler) SearchProjects(w http.ResponseWriter, r *http.Request) {
 	if writeSearchCancellation(w, r, ctx.Err()) {
 		return
 	}
-
 	// Batch-fetch issue stats and resource counts
 	statsMap := make(map[string]db.GetProjectIssueStatsRow)
 	resourceCountMap := make(map[string]int64)

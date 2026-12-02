@@ -227,6 +227,15 @@ func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 	// the member ids already present in this authorised issue response; lookup
 	// failure is display-only and must not make the timeline unavailable.
 	h.hydrateTimelineMemberActors(ctx, entries)
+	if scope, ok := h.scopedMemberOrDeny(w, r, uuidToString(issue.WorkspaceID)); !ok {
+		return
+	} else if scope.restricted {
+		for i := range entries {
+			if entries[i].Type == "activity" {
+				entries[i].Details = RedactHandoffDetails(entries[i].Details)
+			}
+		}
+	}
 	if entries == nil {
 		entries = []TimelineEntry{}
 	}

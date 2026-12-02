@@ -34,7 +34,7 @@ type archivedInboxFacetsResponse struct {
 	UnreadCount int64            `json:"unread_count"`
 }
 
-func parseArchivedInboxFilters(w http.ResponseWriter, r *http.Request) (db.ArchivedInboxFacetsParams, bool) {
+func (h *Handler) parseArchivedInboxFilters(w http.ResponseWriter, r *http.Request) (db.ArchivedInboxFacetsParams, bool) {
 	var p db.ArchivedInboxFacetsParams
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -45,6 +45,12 @@ func parseArchivedInboxFilters(w http.ResponseWriter, r *http.Request) (db.Archi
 		return p, false
 	}
 	p.RecipientID = parseUUID(userID)
+	scope, ok := h.scopedMemberOrDeny(w, r, ctxWorkspaceID(r.Context()))
+	if !ok {
+		return p, false
+	}
+	p.Restricted = scope.restricted
+	p.ProjectIds = scope.projectScopeArg()
 	q := r.URL.Query()
 	for name, target := range map[string]*[]string{"statuses": &p.Statuses, "priorities": &p.Priorities, "actors": &p.Actors} {
 		*target = []string{}
@@ -89,12 +95,13 @@ func archivedInboxScope(p db.ArchivedInboxFacetsParams, groupID pgtype.UUID) str
 }
 
 func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) {
-	filters, ok := parseArchivedInboxFilters(w, r)
+	filters, ok := h.parseArchivedInboxFilters(w, r)
 	if !ok {
 		return
 	}
 	p := db.ListArchivedInboxPageParams{
 		WorkspaceID: filters.WorkspaceID, RecipientID: filters.RecipientID,
+		Restricted: filters.Restricted, ProjectIds: filters.ProjectIds,
 		Statuses: filters.Statuses, Priorities: filters.Priorities, Actors: filters.Actors, UnreadOnly: filters.UnreadOnly,
 	}
 	limit := 50
@@ -172,7 +179,7 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) GetArchivedInboxFacets(w http.ResponseWriter, r *http.Request) {
-	p, ok := parseArchivedInboxFilters(w, r)
+	p, ok := h.parseArchivedInboxFilters(w, r)
 	if !ok {
 		return
 	}

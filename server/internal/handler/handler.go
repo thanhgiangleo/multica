@@ -1064,6 +1064,23 @@ func (h *Handler) isWorkspaceEntity(ctx context.Context, userType, userID, works
 }
 
 func (h *Handler) loadIssueForUser(w http.ResponseWriter, r *http.Request, issueID string) (db.Issue, bool) {
+	issue, ok := h.loadIssueInWorkspace(w, r, issueID)
+	if !ok {
+		return db.Issue{}, false
+	}
+	scope, ok := h.scopedMemberOrDeny(w, r, uuidToString(issue.WorkspaceID))
+	if !ok {
+		return db.Issue{}, false
+	}
+	if !scope.allowsProject(issue.ProjectID) {
+		// Indistinguishable from a missing issue, so ids cannot be probed.
+		writeError(w, http.StatusNotFound, "issue not found")
+		return db.Issue{}, false
+	}
+	return issue, true
+}
+
+func (h *Handler) loadIssueInWorkspace(w http.ResponseWriter, r *http.Request, issueID string) (db.Issue, bool) {
 	if _, ok := requireUserID(w, r); !ok {
 		return db.Issue{}, false
 	}
@@ -1271,6 +1288,24 @@ func (h *Handler) loadInboxItemForUser(w http.ResponseWriter, r *http.Request, i
 	if item.RecipientType != "member" || uuidToString(item.RecipientID) != userID {
 		writeError(w, http.StatusNotFound, "inbox item not found")
 		return db.InboxItem{}, false
+	}
+	// A notification about an issue outside the member's projects is as
+	// invisible as the issue itself; one tied to no issue is not theirs either.
+	scope, ok := h.scopedMemberOrDeny(w, r, workspaceID)
+	if !ok {
+		return db.InboxItem{}, false
+	}
+	if scope.restricted {
+		inScope := false
+		if item.IssueID.Valid {
+			if projectID, err := h.Queries.GetIssueProjectID(r.Context(), db.GetIssueProjectIDParams{ID: item.IssueID, WorkspaceID: wsUUID}); err == nil {
+				inScope = scope.allowsProject(projectID)
+			}
+		}
+		if !inScope {
+			writeError(w, http.StatusNotFound, "inbox item not found")
+			return db.InboxItem{}, false
+		}
 	}
 	return item, true
 }

@@ -602,7 +602,9 @@ func main() {
 			channelLeaseRedis = newNamedRedisClient(opts, "channel-lease")
 		}
 	}
-	registerListeners(bus, broadcaster)
+	registerListeners(bus, broadcaster,
+		withIssueProjectResolver(newIssueProjectResolver(db.New(pool))),
+		withInboxVisibility(newInboxVisibility(db.New(pool))))
 
 	analyticsClient := analytics.NewFromEnv()
 	defer analyticsClient.Close()
