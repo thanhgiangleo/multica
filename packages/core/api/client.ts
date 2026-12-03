@@ -28,7 +28,7 @@ import type {
   UpdateDocRequest,
   CreateDocFolderRequest,
 } from "../types/doc";
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
 import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, PausedWakeup, SystemWakeup, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
 import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue-wakeup";
@@ -336,6 +336,7 @@ import type {
 } from "../runtimes/cloud-runtime";
 import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
+import { CHUNKED_UPLOAD_THRESHOLD } from "../constants/upload";
 import { getCurrentSlug } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
 import { getApiRequestObserver } from "./request-observer";
@@ -4485,13 +4486,20 @@ export class ApiClient {
   // File Upload & Attachments
   async uploadFile(
     file: File,
-    opts?: { issueId?: string; commentId?: string; chatSessionId?: string },
+    opts?: { issueId?: string; commentId?: string; chatSessionId?: string; chatDraft?: boolean },
     // Optional abort signal so a module-level upload coordinator (MUL-5181)
     // can cancel an in-flight upload on logout. When aborted, `fetch` rejects
     // with an AbortError, which the coordinator distinguishes from a real
     // failure via `signal.aborted` / `err.name === "AbortError"`.
     signal?: AbortSignal,
   ): Promise<Attachment> {
+    // A single request body may be capped by an edge proxy in front of the
+    // app (Cloudflare: 100 MB on standard plans), so larger CHAT files go
+    // through the chunked endpoints. See handler/chunked_upload.go.
+    if (opts?.chatDraft && file.size > CHUNKED_UPLOAD_THRESHOLD) {
+      return this.uploadChatDraftInChunks(file, signal);
+    }
+
     const formData = new FormData();
     formData.append("file", file);
     if (opts?.issueId) formData.append("issue_id", opts.issueId);
@@ -4525,6 +4533,52 @@ export class ApiClient {
     return parseWithFallback(raw, AttachmentResponseSchema, EMPTY_ATTACHMENT, {
       endpoint: "POST /api/upload-file",
     });
+  }
+
+  private async uploadChatDraftInChunks(file: File, signal?: AbortSignal): Promise<Attachment> {
+    const path = "/api/chat-uploads";
+    const credentialUsed = this.getToken();
+    // Keep every request on the workspace and credential that started the upload.
+    const headers = this.authHeaders();
+    const send = async (path: string, method: string, body?: BodyInit, type?: string) => {
+      const res = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers: type ? { ...headers, "Content-Type": type } : headers,
+        credentials: "include",
+        body,
+        signal,
+      });
+      if (!res.ok) {
+        if (res.status === 401) this.handleUnauthorized(credentialUsed);
+        throw new Error(await this.parseErrorMessage(res, `Upload failed: ${res.status}`));
+      }
+      return res;
+    };
+
+    const init = await send(path, "POST", JSON.stringify({ filename: file.name, size: file.size }), "application/json");
+    const meta = parseWithFallback<{ upload_id: string } | null>(await init.json(), z.object({ upload_id: z.string().uuid() }), null, {
+      endpoint: "POST /api/chat-uploads",
+    });
+    if (!meta) throw new Error("Upload failed: invalid upload session");
+    const target = `${path}/${meta.upload_id}`;
+    try {
+      const chunkSize = 8 * 1024 * 1024;
+      for (let offset = 0; offset < file.size; offset += chunkSize) {
+        const chunk = file.slice(offset, offset + chunkSize);
+        await send(`${target}/chunk?offset=${offset}`, "PUT", chunk, "application/octet-stream");
+      }
+      const res = await send(`${target}/complete`, "POST");
+      const attachment = parseWithFallback(await res.json(), AttachmentResponseSchema, EMPTY_ATTACHMENT, {
+        endpoint: "POST /api/chat-uploads/:id/complete",
+      });
+      if (!attachment.id) throw new Error("Upload failed: invalid attachment response");
+      return attachment;
+    } catch (err) {
+      if (!signal?.aborted && credentialUsed === this.getToken()) {
+        void fetch(`${this.baseUrl}${target}`, { method: "DELETE", headers, credentials: "include" }).catch(() => undefined);
+      }
+      throw err;
+    }
   }
 
   // Chat Sessions

@@ -55,7 +55,7 @@ import {
   type UploadContext,
   type UploadResult,
 } from "@multica/core/hooks/use-file-upload";
-import { MAX_FILE_SIZE } from "@multica/core/constants/upload";
+import { MAX_CHAT_FILE_SIZE, MAX_FILE_SIZE } from "@multica/core/constants/upload";
 import { useT } from "../i18n";
 import { storageLimitRefusal, type StorageLimitRefusal } from "../billing/storage-limit-notice";
 import type { UploadGate } from "./use-upload-gate";
@@ -269,6 +269,11 @@ export function useCoordinatedUploads(
      * draft, so composers with a pinnable editor register the LOADED key.
      */
     liveRegistryKey?: string;
+    /**
+     * Marks the chat composer. Chat drafts accept larger files and upload
+     * them in chunks so an edge proxy's per-request body cap does not apply.
+     */
+    chatDraft?: boolean;
   },
 ): CoordinatedUploads {
   const { t } = useT("editor");
@@ -372,6 +377,7 @@ export function useCoordinatedUploads(
   const issueId = ctx.issueId;
   const commentId = ctx.commentId;
   const chatSessionId = ctx.chatSessionId;
+  const chatDraft = opts?.chatDraft;
 
   const handleUpload = useCallback(
     (file: File, uploadId?: string): Promise<UploadResult | null> => {
@@ -401,10 +407,11 @@ export function useCoordinatedUploads(
 
       const pastedText = pastedTextSource(file);
 
-      if (file.size > MAX_FILE_SIZE) {
+      const limit = chatDraft ? MAX_CHAT_FILE_SIZE : MAX_FILE_SIZE;
+      if (file.size > limit) {
         // Never enters the coordinator, and never enters the draft either —
         // see the settle handler below for why a failure leaves no placeholder.
-        const reason = "File exceeds 100 MB limit";
+        const reason = `File exceeds ${limit / (1024 * 1024)} MB limit`;
         if (pastedText !== undefined) {
           // A paste has no on-disk copy to re-attach from, so the text goes
           // back into the composer instead of being lost with the upload.
@@ -425,7 +432,7 @@ export function useCoordinatedUploads(
           clientUploadId,
           file,
           api,
-          ctx: { issueId, commentId, chatSessionId },
+          ctx: { issueId, commentId, chatSessionId, chatDraft },
           onSettled: (outcome) => {
             if (outcome.status === "uploaded") {
               if (target) {
@@ -499,7 +506,7 @@ export function useCoordinatedUploads(
         });
       });
     },
-    [binding, editorRef, issueId, commentId, chatSessionId, t],
+    [binding, editorRef, issueId, commentId, chatSessionId, chatDraft, t],
   );
 
   const removeUpload = useCallback(
