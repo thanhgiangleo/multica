@@ -317,6 +317,7 @@ export function ChatInput({
   } = useCoordinatedUploads(uploadBinding, storeUploads, {}, uploadGate, editorRef, {
     resolveUploadTarget: () => makeUploadBinding(editorDraftKeyRef.current),
     liveRegistryKey: `chat:${loadedDraftKey}`,
+    chatDraft: true,
   });
 
   // Move the editor from the draft it holds to the draft that is selected.

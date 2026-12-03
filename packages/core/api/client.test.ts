@@ -2065,6 +2065,103 @@ describe("ApiClient", () => {
       expect(body.get("comment_id")).toBeNull();
     });
 
+    it("uploads a chat file above the chunk threshold through the chunked endpoints", async () => {
+      const uploadId = "01a231d4-63cb-7acd-8fab-ac96ee7769ff";
+      const fileSize = 80 * 1024 * 1024;
+      const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url.endsWith("/api/chat-uploads")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ upload_id: uploadId }), {
+              status: 201,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        if (url.includes("/chunk?offset=")) {
+          if (init?.body instanceof Blob && init.body.size > 8 * 1024 * 1024) {
+            return Promise.resolve(new Response("chunk too large", { status: 400 }));
+          }
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        if (url.endsWith(`/api/chat-uploads/${uploadId}/complete`)) {
+          return Promise.resolve(
+            new Response(JSON.stringify({
+              id: "att-2",
+              url: "https://cdn/big",
+              download_url: "https://cdn/big?download=1",
+              filename: "big.mov",
+            }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const client = new ApiClient("https://api.example.test");
+      const file = new File(["hi"], "big.mov", { type: "video/quicktime" });
+      // Only the declared size drives the chunk count; the blob payload stays
+      // tiny so the test does not allocate 80 MB.
+      Object.defineProperty(file, "size", { value: fileSize });
+      const attachment = await client.uploadFile(file, { chatDraft: true });
+
+      expect(attachment.id).toBe("att-2");
+
+      const chunkCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes("/chunk?offset="));
+      expect(chunkCalls).toHaveLength(Math.ceil(fileSize / (8 * 1024 * 1024)));
+      expect(chunkCalls[0]![0]).toBe(
+        `https://api.example.test/api/chat-uploads/${uploadId}/chunk?offset=0`,
+      );
+      expect(chunkCalls[0]![1]?.method).toBe("PUT");
+      expect(chunkCalls[0]![1]?.body).toBeInstanceOf(Blob);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1 + chunkCalls.length + 1);
+
+      const [initUrl, init] = fetchMock.mock.calls[0]!;
+      expect(initUrl).toBe("https://api.example.test/api/chat-uploads");
+      expect(init?.method).toBe("POST");
+      // Chunked drafts stay unbound until the message is sent, so the session
+      // is not part of the init request.
+      expect(JSON.parse(init?.body as string)).toEqual({ filename: "big.mov", size: fileSize });
+
+      const [completeUrl, completeInit] = fetchMock.mock.calls.at(-1)!;
+      expect(completeUrl).toBe(`https://api.example.test/api/chat-uploads/${uploadId}/complete`);
+      expect(completeInit?.method).toBe("POST");
+    });
+
+    it("abandons the chunked upload when a chunk is rejected", async () => {
+      const uploadId = "01a231d4-63cb-7acd-8fab-ac96ee7769ff";
+      const fetchMock = vi.fn().mockImplementation((url: string) => {
+        if (url.endsWith("/api/chat-uploads")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ upload_id: uploadId }), {
+              status: 201,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        if (url.includes("/chunk?offset=0")) {
+          return Promise.resolve(new Response("nope", { status: 500 }));
+        }
+        if (url.endsWith(`/api/chat-uploads/${uploadId}`)) {
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const client = new ApiClient("https://api.example.test");
+      const file = new File(["hi"], "big.mov", { type: "video/quicktime" });
+      Object.defineProperty(file, "size", { value: 80 * 1024 * 1024 });
+
+      await expect(client.uploadFile(file, { chatDraft: true })).rejects.toThrow();
+
+      const deleteCall = fetchMock.mock.calls.find(([url]) => url === `https://api.example.test/api/chat-uploads/${uploadId}`);
+      expect(deleteCall?.[1]?.method).toBe("DELETE");
+    });
+
     it("threads an AbortSignal into fetch so the coordinator can cancel it (MUL-5181)", async () => {
       const fetchMock = vi.fn().mockResolvedValue(
         new Response(JSON.stringify({ id: "att-1", url: "https://cdn/x" }), {
