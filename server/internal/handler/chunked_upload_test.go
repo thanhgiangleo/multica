@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -221,5 +223,114 @@ func TestChunkedChatUploadIsScopedToItsUser(t *testing.T) {
 	}
 	if w := completeChunkedUpload(t, uploadID, otherUser); w.Code != http.StatusNotFound {
 		t.Fatalf("foreign complete: expected 404, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestChunkedChatUploadAllowsManyConcurrentUploadsPerUser(t *testing.T) {
+	store := &mockStorage{}
+	origStorage := testHandler.Storage
+	testHandler.Storage = store
+	t.Cleanup(func() { testHandler.Storage = origStorage })
+
+	// The owner asked for 20 concurrent sessions per user; pin the number so
+	// the limit cannot silently drift back down.
+	const wantPerUser = 20
+	if maxChatUploadsPerUser != wantPerUser {
+		t.Fatalf("per-user limit is %d, want %d", maxChatUploadsPerUser, wantPerUser)
+	}
+	for range wantPerUser {
+		initChunkedUpload(t, 5)
+	}
+}
+
+func TestChunkedChatUploadLimitReportsWhenASlotFrees(t *testing.T) {
+	store := &mockStorage{}
+	origStorage := testHandler.Storage
+	testHandler.Storage = store
+	t.Cleanup(func() { testHandler.Storage = origStorage })
+
+	ids := make([]string, 0, maxChatUploadsPerUser)
+	for range maxChatUploadsPerUser {
+		ids = append(ids, initChunkedUpload(t, 5))
+	}
+
+	over := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/chat-uploads", strings.NewReader(`{"filename":"one-too-many.bin","size":5}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-User-ID", testUserID)
+		req.Header.Set("X-Workspace-ID", testWorkspaceID)
+		w := httptest.NewRecorder()
+		testHandler.InitChunkedUpload(w, req)
+		return w
+	}
+
+	w := over()
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("over the per-user limit: expected 429, got %d: %s", w.Code, w.Body.String())
+	}
+	// The oldest session is brand new, so the wait is just under the TTL.
+	if !strings.Contains(w.Body.String(), "in about 30 minute(s)") {
+		t.Fatalf("429 body should name the wait, got: %s", w.Body.String())
+	}
+	retry, err := strconv.Atoi(w.Header().Get("Retry-After"))
+	if err != nil || retry <= 0 || retry > int(chatUploadTTL.Seconds()) {
+		t.Fatalf("Retry-After should be within the TTL, got %q (%v)", w.Header().Get("Retry-After"), err)
+	}
+
+	// Cancelling one session frees a slot immediately.
+	req := httptest.NewRequest("DELETE", "/api/chat-uploads/"+ids[0], nil)
+	req.Header.Set("X-User-ID", testUserID)
+	req.Header.Set("X-Workspace-ID", testWorkspaceID)
+	rec := httptest.NewRecorder()
+	testHandler.AbortChunkedUpload(rec, withChunkID(req, ids[0]))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("abort: expected 204, got %d", rec.Code)
+	}
+	if w := over(); w.Code != http.StatusCreated {
+		t.Fatalf("after abort: expected 201, got %d: %s", w.Code, w.Body.String())
+	} else {
+		var resp map[string]string
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		t.Cleanup(func() {
+			req := httptest.NewRequest("DELETE", "/api/chat-uploads/"+resp["upload_id"], nil)
+			req.Header.Set("X-User-ID", testUserID)
+			req.Header.Set("X-Workspace-ID", testWorkspaceID)
+			testHandler.AbortChunkedUpload(httptest.NewRecorder(), withChunkID(req, resp["upload_id"]))
+		})
+	}
+}
+
+func TestChatUploadStoreSlotWaitUsesEarliestExpiry(t *testing.T) {
+	now := time.Now()
+	s := &chatUploadStore{uploads: map[string]*chatUpload{}}
+	add := func(id, user string, age time.Duration) {
+		s.uploads[id] = &chatUpload{user: user, createdAt: now.Add(-age)}
+	}
+	for i := range maxChatUploadsPerUser {
+		add(fmt.Sprintf("a%d", i), "alice", time.Duration(i)*time.Minute)
+	}
+	add("b0", "bob", 0)
+
+	// alice's oldest session is 19m old, so it frees in 30m-19m = 11m.
+	if wait, full := s.slotWait("alice", now); !full || wait != 11*time.Minute {
+		t.Fatalf("alice: expected full with 11m wait, got full=%v wait=%v", full, wait)
+	}
+	// bob is under his own cap and the server is not full.
+	if _, full := s.slotWait("bob", now); full {
+		t.Fatal("bob should not be limited by alice's sessions")
+	}
+	// An already-expired session reports the minimum wait, never <= 0.
+	s.uploads["a19"].createdAt = now.Add(-2 * chatUploadTTL)
+	if wait, full := s.slotWait("alice", now); !full || wait != time.Second {
+		t.Fatalf("expired: expected 1s floor, got full=%v wait=%v", full, wait)
+	}
+
+	// The server-wide cap applies to a user with no sessions of their own.
+	s = &chatUploadStore{uploads: map[string]*chatUpload{}}
+	for i := range maxChatUploadsTotal {
+		s.uploads[fmt.Sprintf("u%d", i)] = &chatUpload{user: fmt.Sprintf("user-%d", i), createdAt: now.Add(-time.Duration(i) * time.Second)}
+	}
+	if wait, full := s.slotWait("newcomer", now); !full || wait != chatUploadTTL-time.Duration(maxChatUploadsTotal-1)*time.Second {
+		t.Fatalf("total cap: unexpected full=%v wait=%v", full, wait)
 	}
 }

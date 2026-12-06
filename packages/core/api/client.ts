@@ -3772,6 +3772,26 @@ export class ApiClient {
     });
     if (!meta) throw new Error("Upload failed: invalid upload session");
     const target = `${path}/${meta.upload_id}`;
+    // The server keeps an open session (and a staging file) until it is
+    // completed, deleted or expires, and the per-user session count is capped.
+    // Release it on every exit path that will not complete the upload.
+    const release = (opts?: { keepalive?: boolean }) => {
+      if (credentialUsed !== this.getToken()) return;
+      void fetch(`${this.baseUrl}${target}`, {
+        method: "DELETE",
+        headers,
+        credentials: "include",
+        keepalive: opts?.keepalive,
+      }).catch(() => undefined);
+    };
+    // Closing or reloading the tab never reaches the catch below. `keepalive`
+    // lets the request outlive the page; a bfcache entry (`persisted`) may be
+    // restored with the upload still wanted, so leave it to the server TTL.
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (!event.persisted) release({ keepalive: true });
+    };
+    const canListen = typeof window !== "undefined";
+    if (canListen) window.addEventListener("pagehide", onPageHide);
     try {
       const chunkSize = 8 * 1024 * 1024;
       for (let offset = 0; offset < file.size; offset += chunkSize) {
@@ -3785,10 +3805,10 @@ export class ApiClient {
       if (!attachment.id) throw new Error("Upload failed: invalid attachment response");
       return attachment;
     } catch (err) {
-      if (!signal?.aborted && credentialUsed === this.getToken()) {
-        void fetch(`${this.baseUrl}${target}`, { method: "DELETE", headers, credentials: "include" }).catch(() => undefined);
-      }
+      release();
       throw err;
+    } finally {
+      if (canListen) window.removeEventListener("pagehide", onPageHide);
     }
   }
 

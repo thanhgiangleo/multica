@@ -3,8 +3,10 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path"
@@ -25,11 +27,16 @@ const (
 	maxChatAttachmentSize = 500 << 20
 	chatUploadChunkSize   = 8 << 20
 	chatUploadTTL         = 30 * time.Minute
+	// Open sessions each hold a staging file of up to maxChatAttachmentSize,
+	// so the server-wide cap bounds worst-case staging disk usage.
+	maxChatUploadsPerUser = 20
+	maxChatUploadsTotal   = 64
 )
 
 type chatUpload struct {
 	user, workspace, filename string
 	size, received            int64
+	createdAt                 time.Time // the TTL runs from here and is never extended
 	mu                        sync.Mutex
 	file                      *os.File // nil after completion, cancellation or expiry
 	timer                     *time.Timer
@@ -48,6 +55,35 @@ func (s *chatUploadStore) get(id, user, workspace string) *chatUpload {
 		return nil
 	}
 	return u
+}
+
+// slotWait reports whether user has no free upload slot at now and, if so, how
+// long until the earliest open session expires. Requires s.mu.
+func (s *chatUploadStore) slotWait(user string, now time.Time) (time.Duration, bool) {
+	userOpen := 0
+	var userFirst, anyFirst time.Time
+	for _, u := range s.uploads {
+		expires := u.createdAt.Add(chatUploadTTL)
+		if anyFirst.IsZero() || expires.Before(anyFirst) {
+			anyFirst = expires
+		}
+		if u.user == user {
+			userOpen++
+			if userFirst.IsZero() || expires.Before(userFirst) {
+				userFirst = expires
+			}
+		}
+	}
+	var first time.Time
+	switch {
+	case userOpen >= maxChatUploadsPerUser:
+		first = userFirst
+	case len(s.uploads) >= maxChatUploadsTotal:
+		first = anyFirst
+	default:
+		return 0, false
+	}
+	return max(first.Sub(now), time.Second), true
 }
 
 // finish requires u.mu. Close the staging file before releasing the slot.
@@ -107,14 +143,12 @@ func (h *Handler) InitChunkedUpload(w http.ResponseWriter, r *http.Request) {
 	s := h.chatUploads
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	active := 0
-	for _, u := range s.uploads {
-		if u.user == user {
-			active++
-		}
-	}
-	if active >= 2 || len(s.uploads) >= 8 {
-		writeError(w, http.StatusTooManyRequests, "too many chat uploads in progress")
+	if wait, full := s.slotWait(user, time.Now()); full {
+		// Abandoned sessions only release at their TTL, so say when.
+		minutes := int(math.Ceil(wait.Minutes()))
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		writeError(w, http.StatusTooManyRequests, fmt.Sprintf(
+			"too many chat uploads in progress; a slot frees up in about %d minute(s), or when an upload finishes or is cancelled", minutes))
 		return
 	}
 	file, err := os.CreateTemp("", "multica-chat-upload-*")
@@ -127,7 +161,7 @@ func (h *Handler) InitChunkedUpload(w http.ResponseWriter, r *http.Request) {
 	// On platforms that cannot unlink an open file, finish removes it instead.
 	_ = os.Remove(file.Name())
 	id := uuid.NewString()
-	u := &chatUpload{user: user, workspace: workspace, filename: req.Filename, size: req.Size, file: file}
+	u := &chatUpload{user: user, workspace: workspace, filename: req.Filename, size: req.Size, createdAt: time.Now(), file: file}
 	u.timer = time.AfterFunc(chatUploadTTL, func() {
 		u.mu.Lock()
 		defer u.mu.Unlock()
