@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAuthStore } from "../auth";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
 import { configStore } from "../config";
@@ -2345,6 +2345,118 @@ describe("ApiClient", () => {
 
       const deleteCall = fetchMock.mock.calls.find(([url]) => url === `https://api.example.test/api/chat-uploads/${uploadId}`);
       expect(deleteCall?.[1]?.method).toBe("DELETE");
+    });
+
+    describe("chunked chat upload session release", () => {
+      const uploadId = "01a231d4-63cb-7acd-8fab-ac96ee7769ff";
+      const deleteUrl = `https://api.example.test/api/chat-uploads/${uploadId}`;
+
+      // The core suite runs in node; a bare EventTarget is enough for the
+      // client's pagehide listener.
+      let fakeWindow: EventTarget;
+      const pagehide = (persisted: boolean) =>
+        fakeWindow.dispatchEvent(Object.assign(new Event("pagehide"), { persisted }));
+      beforeEach(() => {
+        fakeWindow = new EventTarget();
+        vi.stubGlobal("window", fakeWindow);
+      });
+
+      function bigFile() {
+        const file = new File(["hi"], "big.mov", { type: "video/quicktime" });
+        Object.defineProperty(file, "size", { value: 80 * 1024 * 1024 });
+        return file;
+      }
+
+      function stubServer(onChunk: () => Promise<Response> | Response) {
+        const fetchMock = vi.fn().mockImplementation((url: string) => {
+          if (url.endsWith("/api/chat-uploads")) {
+            return Promise.resolve(
+              new Response(JSON.stringify({ upload_id: uploadId }), {
+                status: 201,
+                headers: { "Content-Type": "application/json" },
+              }),
+            );
+          }
+          if (url.includes("/chunk?offset=")) return Promise.resolve(onChunk());
+          if (url === deleteUrl) return Promise.resolve(new Response(null, { status: 204 }));
+          throw new Error(`unexpected fetch: ${url}`);
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        return fetchMock;
+      }
+
+      const deleteCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
+        fetchMock.mock.calls.filter(([url]) => url === deleteUrl);
+
+      it("deletes the session when the upload is aborted mid-flight", async () => {
+        const controller = new AbortController();
+        const fetchMock = stubServer(() => {
+          controller.abort();
+          const err = new Error("The operation was aborted");
+          err.name = "AbortError";
+          return Promise.reject(err);
+        });
+
+        const client = new ApiClient("https://api.example.test");
+        await expect(client.uploadFile(bigFile(), { chatDraft: true }, controller.signal)).rejects.toThrow();
+
+        const calls = deleteCalls(fetchMock);
+        expect(calls).toHaveLength(1);
+        expect(calls[0]![1]?.method).toBe("DELETE");
+      });
+
+      it("deletes the session with keepalive when the page is closed mid-upload", async () => {
+        let finishChunk!: () => void;
+        const fetchMock = stubServer(
+          () => new Promise<Response>((resolve) => {
+            finishChunk = () => resolve(new Response("nope", { status: 500 }));
+          }),
+        );
+
+        const client = new ApiClient("https://api.example.test");
+        const pending = client.uploadFile(bigFile(), { chatDraft: true }).catch(() => undefined);
+        await vi.waitFor(() => expect(finishChunk).toBeTypeOf("function"));
+
+        pagehide(false);
+
+        const calls = deleteCalls(fetchMock);
+        expect(calls).toHaveLength(1);
+        expect(calls[0]![1]?.keepalive).toBe(true);
+
+        finishChunk();
+        await pending;
+      });
+
+      it("keeps the session when the page enters the back/forward cache", async () => {
+        let finishChunk!: () => void;
+        const fetchMock = stubServer(
+          () => new Promise<Response>((resolve) => {
+            finishChunk = () => resolve(new Response(null, { status: 204 }));
+          }),
+        );
+
+        const client = new ApiClient("https://api.example.test");
+        const pending = client.uploadFile(bigFile(), { chatDraft: true }).catch(() => undefined);
+        await vi.waitFor(() => expect(finishChunk).toBeTypeOf("function"));
+
+        pagehide(true);
+        expect(deleteCalls(fetchMock)).toHaveLength(0);
+
+        // Let the upload fail so the test does not leave a pending request.
+        fetchMock.mockImplementation(() => Promise.resolve(new Response("nope", { status: 500 })));
+        finishChunk();
+        await pending;
+      });
+
+      it("stops listening for pagehide once the upload has settled", async () => {
+        const fetchMock = stubServer(() => new Response("nope", { status: 500 }));
+        const client = new ApiClient("https://api.example.test");
+        await expect(client.uploadFile(bigFile(), { chatDraft: true })).rejects.toThrow();
+        expect(deleteCalls(fetchMock)).toHaveLength(1);
+
+        pagehide(false);
+        expect(deleteCalls(fetchMock)).toHaveLength(1);
+      });
     });
 
     it("threads an AbortSignal into fetch so the coordinator can cancel it (MUL-5181)", async () => {
