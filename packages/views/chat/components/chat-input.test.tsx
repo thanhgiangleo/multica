@@ -169,8 +169,8 @@ vi.mock("../../editor", async () => ({
       // the draft-switch flush that depends on it) is covered against the real
       // ContentEditor in chat-input-draft-isolation.test.tsx.
       flushPendingUpdate: () => null,
-      // Same file: the upload-pinned adopt path needs the real Guard 0, which
-      // this mock has no concept of. Kept so the ref honours the full contract.
+      // The mid-upload adopt path needs the real Guard 0, which this mock has
+      // no concept of. Kept so the ref honours the full contract.
       adoptContent: (markdown: string) => {
         editorState.adopted.push(markdown);
         valueRef.current = markdown;
@@ -1043,7 +1043,7 @@ describe("ChatInput attachment wiring", () => {
     expect(ids).toEqual(["att-slow"]);
   });
 
-  it("delivers a dead mount's settle into the editor still HOLDING that draft, not the selected one", async () => {
+  it("writes a dead mount's settle into its source draft body when the composer moved on", async () => {
     const state = useChatStore.getState() as unknown as {
       activeSessionId: string | null;
       inputDrafts: Record<string, string>;
@@ -1063,8 +1063,9 @@ describe("ChatInput attachment wiring", () => {
     });
     first.unmount();
 
-    // Mount #2 also loads session-a, then gets PINNED to it by its own upload
-    // while the user switches selection to session-b: loaded=A, selected=B.
+    // Mount #2 also loads session-a and starts its own upload, then the user
+    // switches selection to session-b. The switch adopts B immediately over
+    // the in-flight upload, so from here on mount #2's editor holds B.
     let resolveB!: (v: UploadResult) => void;
     mockApiUploadFile.mockImplementationOnce(
       () => new Promise<UploadResult>((r) => (resolveB = r)),
@@ -1076,11 +1077,13 @@ describe("ChatInput attachment wiring", () => {
     });
     state.activeSessionId = "session-b";
     second.rerender(element({}));
+    expect(editorState.adopted).toContain("");
 
-    // Mount #1's upload settles. Its target draft is session-a — which mount
-    // #2's editor is HOLDING (not showing as selected). The registry must be
-    // keyed by the LOADED draft, so the insert reaches that document; keying
-    // by selection would misroute or drop it.
+    // Mount #1's upload settles. Its target draft is session-a, but no live
+    // editor holds that draft any more — the registry is keyed by the LOADED
+    // draft, so the insert cannot reach mount #2's document. Delivery must
+    // fall back to session-a's persisted body; the selected-but-not-loaded
+    // draft must not receive the link.
     await act(async () => {
       resolveA(
         makeUpload({
@@ -1093,13 +1096,10 @@ describe("ChatInput attachment wiring", () => {
       await Promise.resolve();
     });
 
-    expect(insertMarkdownSpy).toHaveBeenCalledWith(
-      expect.stringContaining("/api/attachments/att-pinned/download"),
-    );
+    expect(insertMarkdownSpy).not.toHaveBeenCalled();
     expect(state.inputDrafts["session-a"] ?? "").toContain(
       "/api/attachments/att-pinned/download",
     );
-    // The selected-but-not-loaded draft must not receive the link.
     expect(state.inputDrafts["session-b"] ?? "").not.toContain("att-pinned");
 
     await act(async () => {
