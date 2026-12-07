@@ -65,8 +65,8 @@ vi.mock("../../editor/extensions", () => ({
 // Mirrors the real contract that matters here: `handler` is captured at CALL
 // time (content-editor passes `onUploadFileRef.current` when the upload
 // starts), and on completion the real implementation dispatches into the SAME
-// editor instance — which is what fires onUpdate. Tests drive that dispatch
-// explicitly via `finishUpload()`.
+// editor instance — which is what fires onUpdate. Tests drive the document
+// state explicitly via `beginUpload()`/`type()`.
 vi.mock("../../editor/extensions/file-upload", async () => ({
   // Only the insert flow is stubbed; the paste-as-file tagging helpers are
   // plain module state the upload hook reads on every settle.
@@ -251,16 +251,6 @@ function beginUpload(markdown: string) {
   emitTransaction();
 }
 
-/** What file-upload.ts does on completion: swap the blob for the CDN URL and
- *  clear the uploading flag, then dispatch into the SAME editor instance. That
- *  dispatch both fires onUpdate and, as a transaction, is how ContentEditor
- *  publishes the flip that un-gates the host. */
-function finishUpload(markdown: string) {
-  editorState.uploadingNodes = [];
-  type(markdown);
-  emitTransaction();
-}
-
 /** Simulate real typing: move the document, then fire the editor's own
  *  (debounced) onUpdate exactly as Tiptap would. */
 function type(markdown: string) {
@@ -281,6 +271,11 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
     onCreateFired.value = false;
     latestEditorOptions.current = undefined;
     mockSetContent.mockClear();
+    // Mirror Tiptap: setContent replaces the document, so `getMarkdown()`
+    // (and the adopt path the switch now drives) sees the new draft.
+    mockSetContent.mockImplementation((markdown: string) => {
+      editorState.markdown = markdown;
+    });
     const s = store();
     s.activeSessionId = null;
     s.selectedAgentId = "agent-1";
@@ -383,17 +378,22 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
     expect(store().inputDrafts).toEqual({ __new__: "half a thought" });
   });
 
-  // An in-flight upload PINS the editor to the source document: Guard 0 in
-  // ContentEditor refuses to setContent over an `uploading` node (doing so
-  // strands the upload's finalize and the file vanishes). So while the upload
-  // runs, the instance still holds A's document even though the user is on B —
-  // and the upload's own completion dispatch fires onUpdate on that instance.
-  // Every write it produces belongs to A, not to wherever the user navigated.
+  // An in-flight upload used to PIN the editor to the source document: Guard 0
+  // in ContentEditor refuses to setContent over an `uploading` node (doing so
+  // strands the upload's finalize and the file vanishes), so chat-input
+  // deferred the draft switch until the upload settled. For a chunked upload
+  // of a large file that is minutes of the source session's compose box — and
+  // its upload row — showing on an unrelated session. The upload does not
+  // actually need the document: its record lives in the source draft's store,
+  // and a settle that can no longer find its node writes the finished markdown
+  // back into that draft's body. So the switch now adopts the target
+  // immediately, over the uploading node, and every byte the instance
+  // produced before that belongs to the source key.
   //
-  // `useUploadGate` does NOT protect this: it gates submit, not session/agent
+  // `useUploadGate` does NOT cover this: it gates submit, not session/agent
   // navigation (use-chat-controller.ts handleSelectSession has no upload check).
   describe("with an upload in flight", () => {
-    it("keeps the completing upload's markdown in the source draft, never the one switched to", () => {
+    it("adopts the target draft immediately, filing the source document under the source", () => {
       store().activeSessionId = "session-a";
       store().inputDrafts["session-b"] = "B's own words";
       const { rerender } = render(element());
@@ -401,38 +401,34 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
       beginUpload("look at this ![](blob:local-preview)");
 
       // User clicks session B while the upload is still running.
+      mockSetContent.mockClear();
       store().activeSessionId = "session-b";
       rerender(element());
 
-      // Upload lands: blob → CDN URL, uploading flag cleared, dispatched into
-      // the same instance.
-      finishUpload("look at this ![](/api/attachments/att-1/download)");
-      act(() => {
-        vi.advanceTimersByTime(1000);
-      });
-
-      // B must never receive A's body or its attachment URL.
-      expect(store().inputDrafts["session-b"]).toBe("B's own words");
-      // The upload result belongs to the draft it was started in.
-      expect(store().inputDrafts["session-a"]).toBe(
-        "look at this ![](/api/attachments/att-1/download)",
+      // B is on screen right away — no pin until the transfer ends.
+      expect(mockSetContent).toHaveBeenCalledWith(
+        "B's own words",
+        expect.anything(),
       );
+      expect(editorState.markdown).toBe("B's own words");
+      // A's in-flight document was flushed into A's draft, never B's.
+      expect(store().inputDrafts["session-a"]).toBe(
+        "look at this ![](blob:local-preview)",
+      );
+      expect(store().inputDrafts["session-b"]).toBe("B's own words");
     });
 
-    it("binds an attachment dropped while the editor is still pinned to the source draft", async () => {
+    it("binds an attachment dropped after the switch to the draft now on screen", async () => {
       store().activeSessionId = "session-a";
       mockApiUploadFile.mockImplementation(async () => makeUpload("att-2", "second.png"));
       const { rerender } = render(element({ uploadEnabled: true }));
 
-      // An upload is already in flight, so Guard 0 pins the editor to A's
-      // document.
       beginUpload("first ![](blob:one)");
       store().activeSessionId = "session-b";
       rerender(element({ uploadEnabled: true }));
 
-      // The composer still shows A's document, so a file dropped now lands in
-      // A's body — its attachment row has to bind to A, or the body and the
-      // staged attachment end up in different drafts.
+      // The composer shows B's document after the switch, so a file dropped
+      // now lands in B — its placeholder and settle must bind to B.
       await act(async () => {
         fireEvent.drop(screen.getByTestId("editor-content"), {
           dataTransfer: { files: [new File(["x"], "second.png", { type: "image/png" })] },
@@ -440,27 +436,21 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
         await Promise.resolve();
       });
 
-      // The engine snapshots the LOADED draft as the upload target at pick
-      // time — the placeholder (and its settle) file under A, never B.
       const addUpload = (
         useChatStore.getState() as unknown as {
           addInputDraftUpload: ReturnType<typeof vi.fn>;
         }
       ).addInputDraftUpload;
       expect(addUpload).toHaveBeenCalledWith(
-        "session-a",
+        "session-b",
         expect.objectContaining({ status: "uploading", filename: "second.png" }),
       );
-      expect(addUpload).not.toHaveBeenCalledWith("session-b", expect.anything());
+      expect(addUpload).not.toHaveBeenCalledWith("session-a", expect.anything());
     });
 
-    it("refuses to send while the composer still holds the source draft's document", () => {
-      // The upload gate covers most of the pinned window, but not the sliver
-      // between the upload's final dispatch (uploading node gone, so
-      // `hasActiveUploads()` is already false) and the re-render that adopts —
-      // React flushes that update on a scheduler task, so a click can land
-      // first. Sending then would post A's text into B's session.
+    it("sends the draft the user switched to, never the source session's document", () => {
       store().activeSessionId = "session-a";
+      store().inputDrafts["session-b"] = "B's own words";
       const onSend = vi.fn();
       const { rerender } = render(element({ onSend }));
 
@@ -468,24 +458,40 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
       store().activeSessionId = "session-b";
       rerender(element({ onSend }));
 
-      // Upload's node is gone, but no transaction has re-rendered us yet, so
-      // the adopt has not run: the editor still holds A.
+      // The uploading node belonged to A's document and does not travel into
+      // B; the switch already adopted B, so nothing about A's transfer gates
+      // or redirects a submit from here.
       editorState.uploadingNodes = [];
       act(() => {
         latestEditorOptions.current?.onUpdate?.({ editor: editorInstance.current });
       });
-
-      // Mod+Enter, which skips the SubmitButton (and its disabled state)
-      // entirely — the only way to actually reach handleSend in this window.
       act(() => {
         capturedExtOptions.current?.onSubmitRef?.current?.();
       });
 
-      expect(onSend).not.toHaveBeenCalled();
+      expect(onSend).toHaveBeenCalledTimes(1);
+      expect(onSend.mock.calls[0]![0]).toBe("B's own words");
     });
 
-    it("loads the target draft once the upload guard clears", () => {
+    it("clears the source upload row even when both drafts hold the same text", () => {
+      // A placeholder renders to nothing, so A's serialized document (row
+      // included) can be identical to B's draft. The adopt must still replace
+      // the document, or the unrelated session keeps showing A's upload row.
       store().activeSessionId = "session-a";
+      store().inputDrafts["session-b"] = "same text";
+      const { rerender } = render(element());
+
+      beginUpload("same text");
+      mockSetContent.mockClear();
+      store().activeSessionId = "session-b";
+      rerender(element());
+
+      expect(mockSetContent).toHaveBeenCalledWith("same text", expect.anything());
+      expect(editorState.markdown).toBe("same text");
+      expect(store().inputDrafts["session-b"]).toBe("same text");
+    });
+
+    it("loads the target draft even though the value-sync guard skips it", () => {      store().activeSessionId = "session-a";
       store().inputDrafts["session-b"] = "B's own words";
       const { rerender } = render(element());
 
@@ -493,18 +499,14 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
       store().activeSessionId = "session-b";
       rerender(element());
 
-      // Guard 0 blocks the sync while the upload runs — and it CONSUMES the
-      // defaultValue change (lastDefaultValueRef advances before the guard), so
-      // nothing re-applies it later on its own.
-      mockSetContent.mockClear();
-
-      finishUpload("uploaded ![](/api/attachments/att-1/download)");
-      act(() => {
-        vi.advanceTimersByTime(1000);
-      });
-
-      // The composer must end up showing B's draft, not A's document.
-      expect(mockSetContent).toHaveBeenCalled();
+      // Guard 0 blocks the synchronized `value` while the upload runs — and it
+      // CONSUMES the change (lastSyncedValueRef advances before the guard), so
+      // nothing re-applies it later. The imperative adopt in the switch effect
+      // is what actually lands B.
+      expect(mockSetContent).toHaveBeenCalledWith(
+        "B's own words",
+        expect.anything(),
+      );
     });
   });
 

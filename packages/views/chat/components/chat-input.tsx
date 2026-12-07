@@ -292,13 +292,12 @@ export function ChatInput({
 
   // The draft whose document the editor instance is currently HOLDING.
   //
-  // Normally identical to `draftKey`. The two diverge only while an in-flight
-  // upload pins the instance to the source document: ContentEditor's Guard 0
-  // refuses to `setContent` over an `uploading` node, because wiping that node
-  // strands the upload's finalize and the file silently disappears. Until the
-  // upload settles the composer still shows — and still edits — the source
-  // draft, so every byte the instance produces belongs to THIS key, not to
-  // wherever the user has since navigated.
+  // Normally identical to `draftKey`. The two diverge only inside the commit
+  // that switches drafts while an upload is in flight: the effect below adopts
+  // the target over the uploading node, and until it runs every byte the
+  // instance produced belongs to the source key, not to wherever the user has
+  // navigated. The upload itself does not depend on the node — it is tracked
+  // in the source draft's store and settles into that draft's body.
   //
   // `draftKey` answers "what is selected"; this answers "what is loaded". Every
   // write the editor drives must use the latter.
@@ -379,42 +378,12 @@ export function ChatInput({
     chatDraft: true,
   });
 
-  // Move the editor from the draft it holds to the draft that is selected.
-  //
-  // Two hazards make this more than "let the value sync handle it":
-  //
-  // 1. Unflushed keystrokes. `onUpdate` is debounced, and by the time a
-  //    debounce armed under draft A fires, `onUpdate` resolves to the latest
-  //    render's closure — it would file A's document under B. Flushing takes
-  //    those bytes back and commits them to the key they were typed in.
-  // 2. An in-flight upload. Guard 0 pins the document (see editorDraftKeyRef),
-  //    so the switch cannot happen yet at all: we leave BOTH the document and
-  //    its writes on the source key and retry when the gate clears
-  //    (`uploadGate.uploading` is a dep). Blocking navigation instead would be
-  //    a worse trade — the user waits on a network round-trip to change tabs.
-  //
-  // Case 2 also has to force the adopt afterwards: ContentEditor's sync effect
-  // CONSUMED the value change while Guard 0 was up (lastSyncedValueRef
-  // advances before the guard), so it will never re-run for that value and the
-  // target draft would never load on its own.
-  //
-  // useLayoutEffect, not useEffect, for two ordering reasons: passive effects
-  // run child-first, so a passive flush here would land AFTER ContentEditor's
-  // sync effect had already skipped on a dirty editor; and a layout effect is
-  // part of the commit, so no pending debounce timer can fire ahead of it.
-  const deferredAdoptRef = useRef(false);
+  // Flush the source draft before changing keys so its pending debounce cannot
+  // write into the new draft. Adopt before paint, even if both drafts have the
+  // same persisted value: upload placeholders are not serialized into it.
   useLayoutEffect(() => {
     const loadedKey = editorDraftKeyRef.current;
     if (loadedKey === draftKey) return;
-    if (editorRef.current?.hasActiveUploads() === true) {
-      // Pinned. Stay bound to the source draft until the upload settles.
-      deferredAdoptRef.current = true;
-      logger.debug("input.draft switch deferred by in-flight upload", {
-        from: loadedKey,
-        to: draftKey,
-      });
-      return;
-    }
     const pending = editorRef.current?.flushPendingUpdate() ?? null;
     if (pending !== null) {
       logger.debug("input.draft flush on key change", { from: loadedKey, to: draftKey });
@@ -422,13 +391,19 @@ export function ChatInput({
     }
     editorDraftKeyRef.current = draftKey;
     setLoadedDraftKey(draftKey);
-    if (!deferredAdoptRef.current) return;
-    deferredAdoptRef.current = false;
+    // Without an uploading node the value-sync effect applies the incoming
+    // draft the usual way. Guard 0 CONSUMES that sync while a node is live, so
+    // adopt imperatively then — including when both drafts serialize the same
+    // (the node renders to nothing) and the row would otherwise stick.
+    if (editorRef.current?.hasActiveUploads() !== true) return;
     const incoming = useChatStore.getState().inputDrafts[draftKey] ?? "";
-    logger.debug("input.draft adopting after upload settled", { key: draftKey });
-    editorRef.current?.adoptContent(incoming);
+    logger.debug("input.draft adopting over an in-flight upload", {
+      from: loadedKey,
+      to: draftKey,
+    });
+    editorRef.current.adoptContent(incoming);
     setIsEmpty(!incoming.trim());
-  }, [draftKey, uploadGate.uploading, commitDraft]);
+  }, [draftKey, commitDraft]);
 
   // Grab keyboard focus when the owner bumps `focusRequest` (a new chat was
   // started) so the user can type immediately. The editor's `focus()` latches
@@ -536,14 +511,7 @@ export function ChatInput({
         });
         return false;
       }
-      // The editor is still holding a DIFFERENT draft's document than the one
-      // selected — an upload pinned it and the adopt below has not run yet. The
-      // upload gate (re-checked inside useComposerSubmit) covers most of that
-      // window, but not the sliver between the upload's final dispatch (node
-      // gone) and the re-render that adopts: React flushes that state update on a
-      // scheduler task, so a submit can land first. Sending here would post the
-      // source draft's text into the selected session and then clear the wrong
-      // draft.
+      // Never submit a document that belongs to another draft.
       if (editorDraftKeyRef.current !== draftKey) {
         logger.debug("input.send skipped: composer still holds another draft", {
           loaded: editorDraftKeyRef.current,
