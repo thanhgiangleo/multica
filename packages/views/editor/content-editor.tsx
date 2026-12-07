@@ -350,9 +350,8 @@ interface ContentEditorRef {
    * different document and must land it exactly once — chat's draft switch,
    * where an in-flight upload makes Guard 0 refuse the swap.
    *
-   * The caller owns the safety the guards normally provide: only call once the
-   * reason for the block is gone (upload settled) and any pending edits have
-   * been flushed, or this destroys them.
+   * Flush pending edits first. The caller must handle any uploads whose
+   * placeholders this replaces.
    */
   adoptContent: (markdown: string) => void;
 }
@@ -784,7 +783,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         // just emitted. Recognize that acknowledgment before preprocessing:
         // preprocessing a half-typed token can change its meaning (for
         // example `dev.de` used to become a link during a debounce pause).
-        if (normalizeMarkdown(markdown) === before) return;
+        const uploading = hasUploadingNode(editor);
+        if (!uploading && normalizeMarkdown(markdown) === before) return;
 
         const incoming = markdown
           ? preprocessMarkdown(markdown, {
@@ -794,7 +794,11 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         const incomingNormalized = normalizeMarkdown(incoming);
         // Normalized-equal short-circuit. Avoids a no-op transaction when the
         // preprocessed input serializes to the document already on screen.
-        if (incomingNormalized === before) return;
+        // An in-flight placeholder renders to nothing, though, so an equal
+        // serialization can still hide an `uploading` node the incoming
+        // document must not keep — e.g. chat adopting another session's draft
+        // over the source session's upload row.
+        if (!uploading && incomingNormalized === before) return;
 
         // `emitUpdate: false`. Tiptap v3's setContent defaults to
         // `emitUpdate: true`; without this we would re-trigger onUpdate →

@@ -106,6 +106,69 @@ describe("useCoordinatedUploads live-editor registry timing", () => {
 });
 
 /**
+ * Host whose editor is re-pointed at another draft via `liveRegistryKey`, the
+ * way chat's single composer moves between sessions.
+ */
+function RebuildHost({
+  binding,
+  uploads,
+  registryKey,
+  editorRef,
+}: {
+  binding: UploadDraftBinding;
+  uploads: DraftUpload[];
+  registryKey: string;
+  editorRef: { current: ContentEditorRef | null };
+}) {
+  useCoordinatedUploads(binding, uploads, {}, inertGate, editorRef, {
+    liveRegistryKey: registryKey,
+  });
+  return null;
+}
+
+describe("useCoordinatedUploads placeholder rebuild across drafts", () => {
+  it("redraws a still-running upload's placeholder after the editor switches away and back", () => {
+    const { binding } = makeRecordingBinding("chat:session-a");
+    const upload: DraftUpload = {
+      clientUploadId: "c-flight",
+      status: "uploading",
+      filename: "big.png",
+      size: 1,
+    };
+    const insertUploadPlaceholder = vi.fn(() => true);
+    const editorRef = {
+      current: { insertUploadPlaceholder } as unknown as ContentEditorRef,
+    };
+    const element = (registryKey: string, uploads: DraftUpload[]) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <RebuildHost
+          binding={binding}
+          uploads={uploads}
+          registryKey={registryKey}
+          editorRef={editorRef}
+        />
+      </I18nProvider>
+    );
+
+    const view = render(element("chat:session-a", [upload]));
+    expect(insertUploadPlaceholder).toHaveBeenCalledTimes(1);
+
+    // Another draft is selected: that document must not receive session-a's
+    // chip.
+    view.rerender(element("chat:session-b", []));
+    expect(insertUploadPlaceholder).toHaveBeenCalledTimes(1);
+
+    // Back on session-a while the upload still runs. The switch adopted a
+    // fresh document (placeholders are never serialised), so the chip has to
+    // be drawn again — otherwise the send gate blocks with nothing on screen.
+    view.rerender(element("chat:session-a", [upload]));
+    expect(insertUploadPlaceholder).toHaveBeenCalledTimes(2);
+
+    view.unmount();
+  });
+});
+
+/**
  * A store-backed binding, in memory. Real enough for the write-back paths,
  * which only ever go through these accessors — and, like the real ones, still
  * callable after the component that started the upload is gone.

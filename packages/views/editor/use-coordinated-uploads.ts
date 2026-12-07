@@ -248,8 +248,8 @@ export function useCoordinatedUploads(
     /**
      * Resolve the binding a NEW upload should target, snapshotted at pick
      * time. For composers whose single editor instance can hold a DIFFERENT
-     * draft than the selected one (chat pins the document while an upload is
-     * in flight): the file lands in the document the editor is HOLDING, so
+     * draft than the selected one (chat switches the document mid-upload):
+     * the file lands in the document the editor is HOLDING, so
      * its placeholder/settle/write-back must follow that draft, not whatever
      * is selected by the time the request finishes. Defaults to `binding`.
      */
@@ -291,6 +291,11 @@ export function useCoordinatedUploads(
   // Registration only exists for a persisted target; a liveRegistryKey with
   // no binding would register an editor nothing can ever look up.
   const registryKey = binding ? (opts?.liveRegistryKey ?? binding.registryKey) : undefined;
+  // Settle handlers run long after the render that started the upload; they
+  // need the key this mount's editor holds NOW, not the one it held at pick
+  // time, to know whether the finished node can still be swapped in place.
+  const registryKeyRef = useRef(registryKey);
+  registryKeyRef.current = registryKey;
   // Layout effect for the same reason as mountedRef: chat's adopt swaps the
   // editor's document (and its loaded key) synchronously during commit, and a
   // passive re-registration one task later leaves a settle window where the
@@ -330,13 +335,27 @@ export function useCoordinatedUploads(
   // the first commit while the Tiptap instance arrives a passive effect later
   // — the same window deliverFinishedUpload retries through.
   const rebuiltUploadIdsRef = useRef<Set<string>>(new Set());
-  // Chat pins its document to the draft an in-flight upload started while the
-  // user browses another session, so `uploads` (the SELECTED draft) can name a
-  // different target than the document holds. Drawing then would put one
-  // draft's placeholder into another draft's document. The registry key is
-  // already the signal for exactly this divergence.
+  // The registry key the ids above were drawn for. Chat re-points ONE editor
+  // instance at another draft (and back), and a re-adopted document holds no
+  // placeholder nodes at all — so switching back to a draft still uploading
+  // must draw its chip again instead of trusting a guard set from the old
+  // document.
+  const rebuiltRegistryKeyRef = useRef(registryKey);
+  // The editor's document and the selected draft can differ while a switch is
+  // adopting, so `uploads` (the SELECTED draft) can name a different target
+  // than the document holds. Drawing then would put one draft's placeholder
+  // into another draft's document. The registry key is already the signal for
+  // exactly this divergence.
   const editorHoldsThisTarget = !binding || registryKey === binding.registryKey;
   useEffect(() => {
+    // Reset whenever this mount's editor is pointed at another document, even
+    // one that is not the upload target: the "once per id" rule protects a
+    // placeholder the user deleted from the document it was drawn into, not
+    // from a fresh document the draft was later adopted over.
+    if (rebuiltRegistryKeyRef.current !== registryKey) {
+      rebuiltRegistryKeyRef.current = registryKey;
+      rebuiltUploadIdsRef.current = new Set();
+    }
     if (!editorHoldsThisTarget) return;
     const pending = uploads.filter(
       (u) => u.status === "uploading" && !rebuiltUploadIdsRef.current.has(u.clientUploadId),
@@ -363,7 +382,7 @@ export function useCoordinatedUploads(
     return () => {
       cancelled = true;
     };
-  }, [uploads, editorRef, editorHoldsThisTarget]);
+  }, [uploads, editorRef, editorHoldsThisTarget, registryKey]);
 
   const issueId = ctx.issueId;
   const commentId = ctx.commentId;
@@ -430,14 +449,15 @@ export function useCoordinatedUploads(
                 // Generation guard: only write if the draft still tracks it.
                 if (target.getUploads().some((u) => u.clientUploadId === clientUploadId)) {
                   target.settleUpload(clientUploadId, outcome.attachment);
-                  // Write-back (MUL-5181): the mount that started this upload
-                  // is gone, so no editor swap will put the finished link into
-                  // the document — deliver it into the BODY instead (that is
-                  // what submit binds, reference-filtered). Skipped while this
-                  // mount is alive: resolving the promise below drives the
-                  // normal inline blob→URL swap, and a placeholder the user
-                  // deleted mid-upload must stay deleted.
-                  if (!mountedRef.current) {
+                  // Write-back (MUL-5181): no editor swap will put the
+                  // finished link into the document when the mount is gone or
+                  // its editor has moved on to another draft, so deliver it
+                  // into the BODY instead (that is what submit binds,
+                  // reference-filtered). Skipped while this mount still holds
+                  // the target: resolving the promise below drives the normal
+                  // inline blob→URL swap, and a placeholder the user deleted
+                  // mid-upload must stay deleted.
+                  if (!mountedRef.current || registryKeyRef.current !== target.registryKey) {
                     deliverFinishedUpload(target, clientUploadId, outcome.attachment);
                   }
                 }
