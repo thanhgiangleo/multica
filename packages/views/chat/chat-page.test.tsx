@@ -135,11 +135,6 @@ vi.mock("./components/chat-usage-widget", () => ({
     <div>{compact ? "compact-usage" : "full-usage"}</div>
   ),
 }));
-vi.mock("./components/chat-usage-widget", () => ({
-  ChatUsageWidget: ({ compact }: { compact?: boolean }) => (
-    <div>{compact ? "compact-usage" : "full-usage"}</div>
-  ),
-}));
 vi.mock("./components/chat-empty-state", () => ({
   EmptyState: () => <div>chat-empty-state</div>,
 }));

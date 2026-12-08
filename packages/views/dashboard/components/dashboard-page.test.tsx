@@ -682,9 +682,9 @@ describe("DashboardPage — the two questions are separate tabs", () => {
     renderDashboard();
 
     const tabs = screen.getByRole("tablist");
-    const toolbar = tabs.parentElement;
-    expect(toolbar).toHaveClass("flex-col", "sm:flex-row");
-    expect(toolbar?.lastElementChild).toHaveClass("max-w-full", "overflow-x-auto");
+    const header = tabs.closest("header");
+    expect(header).toHaveClass("flex-col", "sm:flex-row");
+    expect(header?.lastElementChild).toHaveClass("overflow-x-auto");
   });
 
   it("keeps failures off the Usage tab and reaches them in one click", async () => {

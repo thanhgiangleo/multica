@@ -130,8 +130,6 @@ export interface StickToBottom {
   isFollowing(): boolean;
   /** Wire to Virtuoso's `totalListHeightChanged`: the content resized. */
   onContentHeightChanged(): void;
-  /** Release the follow before scrolling to an older row on the reader's behalf. */
-  disengage(): void;
   /**
    * Release the follow before scrolling to an older row on the reader's
    * behalf. While the follow is engaged, every scroll event of that jump is

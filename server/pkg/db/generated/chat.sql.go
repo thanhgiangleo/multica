@@ -974,58 +974,6 @@ func (q *Queries) FlagChatMessage(ctx context.Context, arg FlagChatMessageParams
 	return i, err
 }
 
-const flagChatMessage = `-- name: FlagChatMessage :one
-
-INSERT INTO chat_message_user_state AS state (
-    chat_message_id, user_id, workspace_id, chat_session_id, flagged_at, handled_at
-)
-VALUES ($1, $2, $3, $4, now(), NULL)
-ON CONFLICT (chat_message_id, user_id) DO UPDATE
-SET flagged_at = COALESCE(state.flagged_at, now()),
-    handled_at = NULL,
-    revision = state.revision + 1,
-    updated_at = now()
-RETURNING chat_message_id, user_id, workspace_id, chat_session_id, flagged_at, handled_at, revision, updated_at
-`
-
-type FlagChatMessageParams struct {
-	ChatMessageID pgtype.UUID `json:"chat_message_id"`
-	UserID        pgtype.UUID `json:"user_id"`
-	WorkspaceID   pgtype.UUID `json:"workspace_id"`
-	ChatSessionID pgtype.UUID `json:"chat_session_id"`
-}
-
-// ─── Per-message triage state (flag = needs action, handled = dealt with) ───
-//
-// Rows are created lazily on the first decision and never touched by any other
-// path, so a reader who never marks anything pays nothing. Every writer clears
-// the opposite timestamp in the SAME statement: the table's CHECK constraint
-// rejects a row that is both outstanding and discharged, and letting the table
-// enforce that means the flag/handle handlers can never drift apart.
-// Marks one reply as needing the reader's attention. Idempotent: re-flagging an
-// already-flagged reply keeps the original flag time and just bumps revision,
-// so a double-tap does not restart the "how long has this been waiting" clock.
-func (q *Queries) FlagChatMessage(ctx context.Context, arg FlagChatMessageParams) (ChatMessageUserState, error) {
-	row := q.db.QueryRow(ctx, flagChatMessage,
-		arg.ChatMessageID,
-		arg.UserID,
-		arg.WorkspaceID,
-		arg.ChatSessionID,
-	)
-	var i ChatMessageUserState
-	err := row.Scan(
-		&i.ChatMessageID,
-		&i.UserID,
-		&i.WorkspaceID,
-		&i.ChatSessionID,
-		&i.FlaggedAt,
-		&i.HandledAt,
-		&i.Revision,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const getChannelMediaPendingUntil = `-- name: GetChannelMediaPendingUntil :one
 SELECT channel_media_pending_until
 FROM chat_message
@@ -2324,49 +2272,6 @@ func (q *Queries) ListChatInputMessages(ctx context.Context, taskID pgtype.UUID)
 			&i.SenderUserID,
 			&i.SenderExternalID,
 			&i.SenderDisplayName,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listChatMessageStatesBySession = `-- name: ListChatMessageStatesBySession :many
-SELECT chat_message_id, user_id, workspace_id, chat_session_id, flagged_at, handled_at, revision, updated_at FROM chat_message_user_state
-WHERE user_id = $1 AND chat_session_id = $2
-`
-
-type ListChatMessageStatesBySessionParams struct {
-	UserID        pgtype.UUID `json:"user_id"`
-	ChatSessionID pgtype.UUID `json:"chat_session_id"`
-}
-
-// Hydrates a fetched transcript with the caller's own decisions. Scoped to the
-// session (not to a message-id list) because the page cursor may hand the
-// client rows it did not ask about, and a stray extra state row is cheaper
-// than a second round trip per page.
-func (q *Queries) ListChatMessageStatesBySession(ctx context.Context, arg ListChatMessageStatesBySessionParams) ([]ChatMessageUserState, error) {
-	rows, err := q.db.Query(ctx, listChatMessageStatesBySession, arg.UserID, arg.ChatSessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ChatMessageUserState{}
-	for rows.Next() {
-		var i ChatMessageUserState
-		if err := rows.Scan(
-			&i.ChatMessageID,
-			&i.UserID,
-			&i.WorkspaceID,
-			&i.ChatSessionID,
-			&i.FlaggedAt,
-			&i.HandledAt,
-			&i.Revision,
-			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
