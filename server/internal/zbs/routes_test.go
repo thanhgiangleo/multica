@@ -77,7 +77,7 @@ func TestRegisterGuardsGuestRoutesWithHumanActor(t *testing.T) {
 				req.Header.Set("X-Workspace-ID", testWorkspaceID)
 				rec := httptest.NewRecorder()
 				r.ServeHTTP(rec, req)
-				if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "human actors") {
+				if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "person signed in to Multica") {
 					t.Fatalf("status=%d body=%s, want 403 human-actor rejection", rec.Code, rec.Body.String())
 				}
 			})

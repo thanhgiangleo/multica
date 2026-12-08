@@ -42,7 +42,9 @@ func isMachineCredentialActor(r *http.Request) bool {
 	// client-supplied value before stamping its own, so a recognized value here
 	// is authoritative.
 	switch r.Header.Get("X-Actor-Source") {
-	case "task_token":
+	// zbs: cloud node PATs are machine credentials too; ZBS guest/chat
+	// endpoints must keep rejecting them at the handler backstop.
+	case "task_token", "cloud_pat":
 		return true
 	default:
 		return false

@@ -32,16 +32,19 @@ func TestGuestManagementRejectsMachineCredentials(t *testing.T) {
 	for name, handle := range endpoints {
 		for _, source := range []string{"task_token", "cloud_pat"} {
 			t.Run(name+"/"+source, func(t *testing.T) {
-				for label, serve := range map[string]http.Handler{
-					"handler backstop": handle,
-					"router guard":     handler.RequireHumanActor(handle),
+				for label, check := range map[string]struct {
+					serve   http.Handler
+					message string
+				}{
+					"handler backstop": {handle, "human actors"},
+					"router guard":     {handler.RequireHumanActor(handle), "only a person signed in to Multica"},
 				} {
 					req := httptest.NewRequest(http.MethodGet, "/", nil)
 					req.Header.Set("X-Actor-Source", source)
 					req.Header.Set("X-User-ID", "00000000-0000-0000-0000-000000000001")
 					rec := httptest.NewRecorder()
-					serve.ServeHTTP(rec, req)
-					if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "human actors") {
+					check.serve.ServeHTTP(rec, req)
+					if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), check.message) {
 						t.Fatalf("%s: status=%d body=%s, want 403 human-actor rejection", label, rec.Code, rec.Body.String())
 					}
 				}

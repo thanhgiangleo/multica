@@ -41,6 +41,22 @@ func (*patLookupErrorCache) Get(context.Context, string) *redis.StringCmd {
 	return redis.NewStringResult("", redis.Nil)
 }
 
+// PATCache.Get now issues two pipelined GETs; the fake reports a clean miss for
+// both so the middleware falls through to the database error under test.
+type patLookupErrorPipeline struct{ redis.Pipeliner }
+
+func (*patLookupErrorPipeline) Get(context.Context, string) *redis.StringCmd {
+	return redis.NewStringResult("", redis.Nil)
+}
+
+func (*patLookupErrorPipeline) Exec(context.Context) ([]redis.Cmder, error) {
+	return nil, redis.Nil
+}
+
+func (*patLookupErrorCache) Pipeline() redis.Pipeliner {
+	return &patLookupErrorPipeline{}
+}
+
 func (*patLookupErrorCache) Set(context.Context, string, any, time.Duration) *redis.StatusCmd {
 	panic("unexpected cache write after failed PAT lookup")
 }
