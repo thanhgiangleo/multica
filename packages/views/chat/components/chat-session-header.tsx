@@ -1,7 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Trash2, UserRound } from "@multica/ui/icons";
+import {
+  Archive,
+  ArchiveRestore,
+  Download,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+  UserRound,
+} from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -35,6 +43,7 @@ import { useT } from "../../i18n";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ChatUsageWidget } from "./chat-usage-widget";
 import { ChatTriageHeaderChip } from "./message-triage";
+import { useExportChatSession } from "./use-export-chat-session";
 
 /**
  * Per-session header for the conversation pane: agent avatar + editable chat
@@ -61,6 +70,7 @@ export function ChatSessionHeader({
   const deleteSession = useDeleteChatSession();
   const setArchived = useSetChatSessionArchived();
   const setActiveSession = useChatStore((s) => s.setActiveSession);
+  const { exportSession, isExporting } = useExportChatSession();
 
   const isArchived = session.status === "archived";
 
@@ -241,6 +251,13 @@ export function ChatSessionHeader({
               {t(($) => $.header.view_profile)}
             </DropdownMenuItem>
           )}
+          <DropdownMenuItem
+            disabled={isExporting}
+            onClick={() => void exportSession(session, agent)}
+          >
+            <Download className="h-4 w-4" />
+            {t(($) => $.header.export)}
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           {isArchived ? (
             <>
