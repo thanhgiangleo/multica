@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 )
@@ -22,11 +23,13 @@ import (
 // consumer) maps 1:1 onto the Supervisor's WS-lease guarantee of at most one
 // active loop per installation across replicas.
 type telegramChannel struct {
-	botID       int64
-	botUsername string
-	api         *botAPI
-	handler     channel.InboundHandler
-	logger      *slog.Logger
+	installationID pgtype.UUID
+	guest          guestPairService
+	botID          int64
+	botUsername    string
+	api            *botAPI
+	handler        channel.InboundHandler
+	logger         *slog.Logger
 	// recent buffers the group messages this loop has seen so an @-mention can
 	// carry the surrounding conversation (see recent_context.go). Nil disables.
 	recent *recentContextBuffer
@@ -131,6 +134,11 @@ func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
 		// turn: the reply is the whole outcome.
 		return nil
 	}
+	if u.Message != nil && c.interceptGuestPair(ctx, u.Message) {
+		// A consumed pairing attempt is never redelivered, whatever happened
+		// to its reply: see interceptGuestPair.
+		return nil
+	}
 	msg, ok := inboundFromUpdateWithContext(u, c.botID, c.botUsername, c.recent)
 	if !ok {
 		return nil
@@ -148,7 +156,9 @@ func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
 			return nil
 		}
 	}
-	if msg.Text == "" {
+	// Bare control commands (/new, /clear) strip their directive into
+	// CommandText and leave Text empty for Router to handle.
+	if msg.Text == "" && msg.CommandText == "" {
 		return nil
 	}
 	if err := c.handler(ctx, msg); err != nil {
@@ -171,7 +181,9 @@ func (c *telegramChannel) recordRecent(m *Message, msg channel.InboundMessage) {
 	if m.IsTopicMessage {
 		threadID = m.MessageThreadID
 	}
-	c.recent.Record(m.Chat.ID, threadID, recentEntryFromMessage(m))
+	entry := recentEntryFromMessage(m)
+	entry.Text = redactGuestPairSecrets(entry.Text)
+	c.recent.Record(m.Chat.ID, threadID, entry)
 }
 
 const (
@@ -264,6 +276,7 @@ type ChannelDeps struct {
 	// sets it from the same condition, so the loop never accepts a photo the
 	// pipeline cannot keep.
 	AcceptsMedia bool
+	Guest        *GuestService
 	// Pool backs the operator-only /get_multica_otp command. Nil disables it.
 	Pool *pgxpool.Pool
 }
@@ -297,15 +310,22 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 		if err != nil {
 			return nil, fmt.Errorf("telegram: installation app_id is not a bot id: %w", err)
 		}
-		return &telegramChannel{
-			botID:        botID,
-			botUsername:  ic.BotUsername,
-			api:          newBotAPI(deps.APIBase, token, deps.HTTPClient),
-			handler:      cfg.Handler,
-			logger:       logger,
-			recent:       newRecentContextBuffer(deps.RecentContextSize),
-			acceptsMedia: deps.AcceptsMedia,
-			pool:         deps.Pool,
-		}, nil
+		ch := &telegramChannel{
+			installationID: cfg.ID,
+			botID:          botID,
+			botUsername:    ic.BotUsername,
+			api:            newBotAPI(deps.APIBase, token, deps.HTTPClient),
+			handler:        cfg.Handler,
+			logger:         logger,
+			recent:         newRecentContextBuffer(deps.RecentContextSize),
+			acceptsMedia:   deps.AcceptsMedia,
+			pool:           deps.Pool,
+		}
+		// Assign only a non-nil service: a typed nil inside the interface
+		// would pass the nil check and panic on the first attempt.
+		if deps.Guest != nil {
+			ch.guest = deps.Guest
+		}
+		return ch, nil
 	}
 }

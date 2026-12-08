@@ -33,6 +33,10 @@ type fakeTelegramInstallQueries struct {
 	getErr       error
 	statusParams db.SetChannelInstallationStatusParams
 	statusErr    error
+	inviteParams db.RevokeOpenTelegramGuestInvitesForInstallationParams
+	grantParams  db.RevokeTelegramGuestGrantsForInstallationParams
+	inviteErr    error
+	grantErr     error
 }
 
 func (f *fakeTelegramInstallQueries) WithTx(pgx.Tx) installQueries { return f }
@@ -60,6 +64,15 @@ func (f *fakeTelegramInstallQueries) GetChannelInstallationInWorkspace(_ context
 func (f *fakeTelegramInstallQueries) SetChannelInstallationStatus(_ context.Context, p db.SetChannelInstallationStatusParams) error {
 	f.statusParams = p
 	return f.statusErr
+}
+
+func (f *fakeTelegramInstallQueries) RevokeOpenTelegramGuestInvitesForInstallation(_ context.Context, p db.RevokeOpenTelegramGuestInvitesForInstallationParams) error {
+	f.inviteParams = p
+	return f.inviteErr
+}
+func (f *fakeTelegramInstallQueries) RevokeTelegramGuestGrantsForInstallation(_ context.Context, p db.RevokeTelegramGuestGrantsForInstallationParams) error {
+	f.grantParams = p
+	return f.grantErr
 }
 
 type fakeTelegramTx struct {
@@ -189,11 +202,42 @@ func TestInstallationManagementStaysWorkspaceAndChannelScoped(t *testing.T) {
 		t.Fatalf("get params = %+v", q.getParams)
 	}
 
-	if err := svc.Revoke(context.Background(), installationID); err != nil {
+	if err := svc.Revoke(context.Background(), installationID, telegramTestUUID(7)); err != nil {
 		t.Fatal(err)
+	}
+	if q.inviteParams.InstallationID != installationID || q.inviteParams.RevokedByUserID != telegramTestUUID(7) ||
+		q.grantParams.InstallationID != installationID || q.grantParams.RevokedByUserID != telegramTestUUID(7) {
+		t.Fatalf("guest cleanup params: invite=%+v grant=%+v", q.inviteParams, q.grantParams)
 	}
 	if q.statusParams.ID != installationID || q.statusParams.Status != "revoked" {
 		t.Fatalf("status params = %+v", q.statusParams)
+	}
+}
+
+func TestRevokeGuestCleanupFailureDoesNotCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		configure func(*fakeTelegramInstallQueries)
+	}{
+		{"status", func(q *fakeTelegramInstallQueries) { q.statusErr = errors.New("status failed") }},
+		{"invites", func(q *fakeTelegramInstallQueries) { q.inviteErr = errors.New("invites failed") }},
+		{"grants", func(q *fakeTelegramInstallQueries) { q.grantErr = errors.New("grants failed") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &fakeTelegramInstallQueries{}
+			tc.configure(q)
+			tx := &fakeTelegramTx{}
+			svc, err := newInstallService(q, fakeTelegramTxStarter{tx: tx}, telegramInstallTestBox(t), testLogger())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Revoke(context.Background(), telegramTestUUID(2), telegramTestUUID(7)); err == nil {
+				t.Fatal("revoke succeeded after cleanup failure")
+			}
+			if tx.committed {
+				t.Fatal("partial revoke committed")
+			}
+		})
 	}
 }
 

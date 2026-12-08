@@ -20,14 +20,37 @@ const AuthCacheTTL = 10 * time.Minute
 
 // patCachePrefix namespaces auth-cache keys away from the realtime relay
 // (ws:*) and local-skill (mul:local_skill:*) keys.
-const patCachePrefix = "mul:auth:pat:"
+//
+// v2 entries can hold a revoked marker. The v1 reader returns any present
+// value as the token's user id, so v2 must never write under v1 keys;
+// Invalidate still deletes the v1 key that pre-upgrade servers may have
+// filled.
+const (
+	patCachePrefix       = "mul:auth:pat:v2:"
+	legacyPATCachePrefix = "mul:auth:pat:"
+)
+
+// patNonShadowPrefix keys the companion marker that records the token's owner
+// was verified as a real (non-shadow) user when the entry was written. It is a
+// separate key, not a value encoding, so replicas that only know the plain
+// user_id value keep reading patCachePrefix entries unchanged. user.zbs_is_shadow
+// is fixed at INSERT and never updated, so the verdict cannot go stale while
+// the entry lives.
+const patNonShadowPrefix = "mul:auth:patns:"
 
 // PATCache caches resolved PAT lookups in Redis. A nil *PATCache is safe
 // to use — every method becomes a no-op or reports a cache miss, and the
 // auth middleware degrades to direct DB lookups.
+//
+// Invalidate overwrites the entry with a revoked marker for a full
+// AuthCacheTTL and Set only fills an absent key (SETNX), so a lookup that
+// read the token before its revocation committed cannot re-cache it.
 type PATCache struct {
 	rdb redis.UniversalClient
 }
+
+// patRevokedValue can never be a user id.
+const patRevokedValue = "revoked"
 
 // NewPATCache returns a cache backed by rdb. Pass nil to disable caching;
 // the returned *PATCache is safe to call but never hits Redis.
@@ -40,23 +63,52 @@ func NewPATCache(rdb redis.UniversalClient) *PATCache {
 
 func patCacheKey(hash string) string { return patCachePrefix + hash }
 
-// Get returns the cached user_id for a token hash. ok=false on cache miss
-// or any Redis error — a dead Redis must not take down auth.
+func patNonShadowKey(hash string) string { return patNonShadowPrefix + hash }
+
+func legacyPATCacheKey(hash string) string { return legacyPATCachePrefix + hash }
+
+// Get returns the cached user_id for a token hash. A hit means the PAT was
+// valid AND its owner was verified as a non-shadow user, so callers may skip
+// the per-request user lookup. An entry without a matching non-shadow marker
+// (written by a replica that predates the marker) is reported as a miss so
+// the caller re-verifies and rewrites both keys. An entry carrying the revoked
+// marker is a miss. ok=false on cache miss or any Redis error — a dead Redis
+// must not take down auth.
 func (c *PATCache) Get(ctx context.Context, hash string) (userID string, ok bool) {
 	if c == nil {
 		return "", false
 	}
-	v, err := c.rdb.Get(ctx, patCacheKey(hash)).Result()
-	if err != nil {
-		if !errors.Is(err, redis.Nil) {
-			slog.Warn("pat_cache: get failed; falling back to DB", "error", err)
-		}
+	// Two pipelined GETs, not MGET/MULTI: the keys hash to different cluster
+	// slots, and a UniversalClient may be a cluster client.
+	pipe := c.rdb.Pipeline()
+	entry := pipe.Get(ctx, patCacheKey(hash))
+	marker := pipe.Get(ctx, patNonShadowKey(hash))
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		slog.Warn("pat_cache: get failed; falling back to DB", "error", err)
 		return "", false
 	}
-	return v, true
+	return patCacheHit(entry, marker)
 }
 
-// Set populates the cache with the given TTL. Callers MUST pass a TTL no
+// patCacheHit is a hit only when the entry exists, is not the revoked marker,
+// and the non-shadow marker names the same user.
+func patCacheHit(entry, marker *redis.StringCmd) (string, bool) {
+	userID, err := entry.Result()
+	if err != nil || userID == "" || userID == patRevokedValue {
+		return "", false
+	}
+	verified, err := marker.Result()
+	if err != nil || verified != userID {
+		return "", false
+	}
+	return userID, true
+}
+
+// Set populates an absent entry with the given TTL. Callers MUST call it only
+// after verifying the owner is not a shadow user: it also writes the non-shadow
+// marker that lets cache hits skip that check. SETNX keeps a revoked marker in
+// place, so a lookup that read the token before its revocation committed cannot
+// re-cache it. Callers MUST pass a TTL no
 // longer than the token's remaining lifetime — otherwise an entry could
 // outlive the PAT's expires_at and let an expired token pass auth on
 // cache hit. Use TTLForExpiry to compute it from a token's expires_at.
@@ -67,7 +119,14 @@ func (c *PATCache) Set(ctx context.Context, hash, userID string, ttl time.Durati
 	if c == nil || ttl <= 0 {
 		return
 	}
-	if err := c.rdb.Set(ctx, patCacheKey(hash), userID, ttl).Err(); err != nil {
+	// SETNX on the entry: a revoked marker must not be overwritten. The marker
+	// is a separate key so replicas that predate it still read the entry.
+	_, err := c.rdb.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.SetNX(ctx, patCacheKey(hash), userID, ttl)
+		pipe.Set(ctx, patNonShadowKey(hash), userID, ttl)
+		return nil
+	})
+	if err != nil {
 		slog.Warn("pat_cache: set failed", "error", err)
 	}
 }
@@ -96,13 +155,26 @@ func TTLForExpiry(now, expiresAt time.Time) time.Duration {
 	return AuthCacheTTL
 }
 
-// Invalidate removes the entry for hash. Called on PAT revocation so the
+// Invalidate marks hash revoked. Called after PAT revocation commits so the
 // revoke takes effect immediately rather than waiting for the TTL.
 func (c *PATCache) Invalidate(ctx context.Context, hash string) {
 	if c == nil {
 		return
 	}
-	if err := c.rdb.Del(ctx, patCacheKey(hash)).Err(); err != nil {
-		slog.Warn("pat_cache: invalidate failed; entry will expire on TTL", "error", err)
+	key := patCacheKey(hash)
+	if err := c.rdb.Set(ctx, key, patRevokedValue, AuthCacheTTL).Err(); err != nil {
+		slog.Warn("pat_cache: invalidate failed; deleting", "error", err)
+		// One key per DEL: the keys can hash to different cluster slots.
+		for _, k := range []string{key, patNonShadowKey(hash), legacyPATCacheKey(hash)} {
+			if err := c.rdb.Del(ctx, k).Err(); err != nil {
+				slog.Warn("pat_cache: delete failed; entry will expire on TTL", "error", err)
+			}
+		}
+		return
+	}
+	for _, k := range []string{patNonShadowKey(hash), legacyPATCacheKey(hash)} {
+		if err := c.rdb.Del(ctx, k).Err(); err != nil {
+			slog.Warn("pat_cache: delete failed; entry will expire on TTL", "error", err)
+		}
 	}
 }

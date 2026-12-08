@@ -2,18 +2,40 @@
 
 import { StrictMode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useAppearanceStore } from "@multica/core/appearance";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../locales/en/common.json";
 import enChat from "../locales/en/chat.json";
+import enZbs from "../locales/en/zbs.json";
 import {
   NavigationProvider,
   type NavigationAdapter,
 } from "../navigation";
 
-const TEST_RESOURCES = { en: { common: enCommon, chat: enChat } };
+const TEST_RESOURCES = { en: { common: enCommon, chat: enChat, zbs: enZbs } };
+
+const lastMessageListProps = vi.hoisted(() => ({
+  current: null as null | { revealKey?: string | null; enterTransition?: string | null },
+}));
+const mockArchiveOutcome = vi.hoisted(() => ({
+  current: { moved: false } as
+    | { moved: false }
+    | { moved: true; targetSessionId: string; direction: "next" | "prev" }
+    | { moved: true; targetSessionId: null; direction: null },
+}));
+const mockHasMessages = vi.hoisted(() => ({ current: false }));
+const mockAdvanceSelectionAfterArchive = vi.hoisted(() =>
+  vi.fn(() => {
+    const outcome = mockArchiveOutcome.current;
+    if (outcome.moved) mockSetActiveSession(outcome.targetSessionId);
+    return outcome;
+  }),
+);
+const mockArchiveSession = vi.hoisted(() => vi.fn());
+const mockSelectSession = vi.hoisted(() => vi.fn());
 
 // These tests target the page-level URL wiring (`?agent=` / `?session=`), so
 // the conversation internals are stubbed and the controller is replaced with
@@ -21,7 +43,24 @@ const TEST_RESOURCES = { en: { common: enCommon, chat: enChat } };
 // interactive: selecting a thread is the user action that must supersede a
 // pending `?agent=` intent.
 vi.mock("./components/chat-message-list", () => ({
-  ChatMessageList: () => <div>chat-message-list</div>,
+  ChatMessageList: ({
+    revealKey,
+    enterTransition,
+  }: {
+    revealKey?: string | null;
+    enterTransition?: string | null;
+  }) => {
+    lastMessageListProps.current = { revealKey, enterTransition };
+    return (
+      <div
+        data-testid="chat-message-list"
+        data-reveal-key={revealKey ?? ""}
+        data-enter-transition={enterTransition ?? ""}
+      >
+        chat-message-list
+      </div>
+    );
+  },
   ChatMessageSkeleton: () => <div>chat-message-skeleton</div>,
 }));
 vi.mock("./components/chat-input", () => ({
@@ -31,11 +70,15 @@ vi.mock("./components/chat-thread-list", () => ({
   ChatThreadList: ({
     sessions,
     emptyMessage,
+    activeSessionId,
     onSelectSession,
+    onArchive,
   }: {
     sessions: ChatSession[];
     emptyMessage?: string;
+    activeSessionId: string | null;
     onSelectSession: (s: { id: string; agent_id: string }) => void;
+    onArchive: (s: { id: string; agent_id: string }) => void;
   }) => (
     <div>
       <button
@@ -50,11 +93,42 @@ vi.mock("./components/chat-thread-list", () => ({
         ))}
       </ul>
       {emptyMessage ? <p>{emptyMessage}</p> : null}
+      <button
+        type="button"
+        onClick={() =>
+          onArchive({ id: activeSessionId ?? "session-1", agent_id: "agent-1" })
+        }
+      >
+        archive-active-thread
+      </button>
     </div>
   ),
 }));
+const mockCurrentSession = vi.hoisted(() => ({
+  current: null as { id: string; agent_id: string } | null,
+}));
+
 vi.mock("./components/chat-session-header", () => ({
-  ChatSessionHeader: () => <div>chat-session-header</div>,
+  ChatSessionHeader: ({
+    session,
+    onArchive,
+  }: {
+    session: { id: string; agent_id: string };
+    onArchive?: (s: { id: string; agent_id: string }) => void;
+  }) => (
+    <div>
+      <span>chat-session-header</span>
+      {onArchive && (
+        <button type="button" onClick={() => onArchive(session)}>
+          archive-from-header
+        </button>
+      )}
+    </div>
+  ),
+}));
+vi.mock("./components/chat-wakeups", () => ({
+  ChatWakeupStrip: () => null,
+  useChatWakeups: () => [],
 }));
 vi.mock("./components/chat-usage-widget", () => ({
   ChatUsageWidget: ({ compact }: { compact?: boolean }) => (
@@ -73,20 +147,14 @@ vi.mock("./components/offline-banner", () => ({
 vi.mock("./components/no-agent-banner", () => ({
   NoAgentBanner: () => null,
 }));
+vi.mock("../common/app-requests", () => ({
+  ChatAppRequests: () => null,
+}));
+vi.mock("../common/app-requests", () => ({
+  ChatAppRequests: () => null,
+}));
 vi.mock("./components/archived-agent-banner", () => ({
   ArchivedAgentBanner: () => null,
-}));
-vi.mock("react-resizable-panels", () => ({
-  useDefaultLayout: () => ({ defaultLayout: undefined, onLayoutChanged: vi.fn() }),
-}));
-vi.mock("@multica/ui/components/ui/resizable", () => ({
-  ResizablePanelGroup: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  ResizablePanel: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  ResizableHandle: () => null,
 }));
 // Same width-driven layout mock the inbox page tests use: the deep-link tests
 // all want the desktop two-pane layout, the breakpoint tests at the bottom set
@@ -129,6 +197,8 @@ vi.mock("@multica/core/api", () => ({
 const storeListeners = vi.hoisted(() => new Set<() => void>());
 const availableAgentsRef = vi.hoisted(() => ({ current: [] as Agent[] }));
 const agentsSettledRef = vi.hoisted(() => ({ current: true }));
+const readOnlyRef = vi.hoisted(() => ({ current: false }));
+const sourceChannelRef = vi.hoisted(() => ({ current: "telegram" as "telegram" | "zalo" }));
 const mockStartNewChat = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockSetActiveSession = vi.hoisted(() =>
@@ -161,17 +231,22 @@ vi.mock("./components/use-chat-controller", async () => {
       wsId: "ws-1",
       user: { id: "user-1" },
       agents: availableAgentsRef.current,
+      members: [],
       availableAgents: availableAgentsRef.current,
       agentsSettled: agentsSettledRef.current,
-      sessions: sessionsRef.current,
+      sessions: readOnlyRef.current
+        ? [{ id: storeRef.current.activeSessionId, source_channel_type: sourceChannelRef.current }]
+        : sessionsRef.current,
       activeSessionId: useSyncExternalStore(
         subscribeToStore,
         () => storeRef.current,
       ).activeSessionId,
       selectedAgentId: null,
-      currentSession: null,
+      currentSession: readOnlyRef.current ? { source_channel_type: sourceChannelRef.current } : mockCurrentSession.current,
       isSessionArchived: false,
+      isReadOnly: readOnlyRef.current,
       isAgentArchived: false,
+      isAgentAccessRevoked: false,
       isAgentRuntimeBound: true,
       activeAgent: availableAgentsRef.current[0] ?? null,
       noAgent: false,
@@ -180,7 +255,7 @@ vi.mock("./components/use-chat-controller", async () => {
       pendingTask: null,
       pendingTaskId: null,
       showSkeleton: false,
-      hasMessages: false,
+      hasMessages: mockHasMessages.current,
       firstItemIndex: 0,
       hasOlderMessages: false,
       isFetchingOlderMessages: false,
@@ -193,9 +268,9 @@ vi.mock("./components/use-chat-controller", async () => {
       handleUploadFile: vi.fn(),
       handleNewChat: vi.fn(),
       handleStartNewChat: mockStartNewChat,
-      handleSelectSession: vi.fn(),
-      advanceSelectionAfterArchive: vi.fn(),
-      archiveSession: vi.fn(),
+      handleSelectSession: mockSelectSession,
+      advanceSelectionAfterArchive: mockAdvanceSelectionAfterArchive,
+      archiveSession: mockArchiveSession,
       setActiveSession: mockSetActiveSession,
       setSelectedAgentId: vi.fn(),
     }),
@@ -285,7 +360,13 @@ beforeEach(() => {
   availableAgentsRef.current = [agent];
   agentsSettledRef.current = true;
   platformWorkspace.slug = "acme";
+  readOnlyRef.current = false;
+  sourceChannelRef.current = "telegram";
   layout.width = DESKTOP;
+  lastMessageListProps.current = null;
+  mockArchiveOutcome.current = { moved: false };
+  mockHasMessages.current = false;
+  mockCurrentSession.current = null;
 });
 
 describe("ChatPage URL synchronization", () => {
@@ -391,6 +472,29 @@ describe("ChatPage URL synchronization", () => {
       expect(replace).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("ChatPage Telegram owner view", () => {
+  it("shows the disclosure and removes the composer for a read-only session", () => {
+    readOnlyRef.current = true;
+    storeRef.current = { activeSessionId: "telegram-session" };
+    renderPage("session=telegram-session");
+
+    expect(screen.getByText(enZbs.chat.telegram_read_only.banner)).toBeInTheDocument();
+    expect(screen.queryByText("chat-input")).not.toBeInTheDocument();
+  });
+});
+
+describe("ChatPage Zalo owner view", () => {
+  it("shows Zalo disclosure and removes composer", () => {
+    readOnlyRef.current = true;
+    sourceChannelRef.current = "zalo";
+    storeRef.current = { activeSessionId: "zalo-session" };
+    renderPage("session=zalo-session");
+    expect(screen.getByText(enZbs.chat.zalo_read_only.banner)).toBeInTheDocument();
+    expect(screen.queryByText(enZbs.chat.telegram_read_only.banner)).not.toBeInTheDocument();
+    expect(screen.queryByText("chat-input")).not.toBeInTheDocument();
+  });
 });
 
 describe("ChatPage ?agent= deep link", () => {
@@ -626,5 +730,128 @@ describe("ChatPage chat search", () => {
 
     expect(input).toHaveValue("");
     expect(screen.getByText("s-other")).toBeInTheDocument();
+  });
+});
+
+describe("ChatPage archive and session transitions", () => {
+  it("opens an initial deep-linked session with revealKey and no directional transition", () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId: "session-1" };
+    renderPage("session=session-1");
+
+    const list = screen.getByTestId("chat-message-list");
+    expect(list).toHaveAttribute("data-reveal-key", "session-1");
+    expect(list).toHaveAttribute("data-enter-transition", "");
+  });
+
+  it("applies the 'next' transition when archiving advances to the following thread", () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId: "session-1" };
+    mockArchiveOutcome.current = {
+      moved: true,
+      targetSessionId: "session-2",
+      direction: "next",
+    };
+    renderPage("session=session-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" }));
+
+    expect(mockAdvanceSelectionAfterArchive).toHaveBeenCalledTimes(1);
+    expect(mockArchiveSession).toHaveBeenCalledWith("session-1");
+    const list = screen.getByTestId("chat-message-list");
+    expect(list).toHaveAttribute("data-reveal-key", "session-2");
+    expect(list).toHaveAttribute("data-enter-transition", "next");
+  });
+
+  it("applies the 'prev' transition when archiving the last thread falls back upward", () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId: "session-3" };
+    mockArchiveOutcome.current = {
+      moved: true,
+      targetSessionId: "session-2",
+      direction: "prev",
+    };
+    renderPage("session=session-3");
+
+    fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" }));
+
+    const list = screen.getByTestId("chat-message-list");
+    expect(list).toHaveAttribute("data-reveal-key", "session-2");
+    expect(list).toHaveAttribute("data-enter-transition", "prev");
+  });
+
+  it("fades in the neutral select prompt when archiving the only thread on desktop", () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId: "session-only" };
+    mockArchiveOutcome.current = {
+      moved: true,
+      targetSessionId: null,
+      direction: null,
+    };
+    renderPage("session=session-only");
+
+    fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" }));
+
+    const prompt = screen.getByText("Pick a conversation, or start a new one with +");
+    expect(prompt.parentElement?.className).toContain("animate-chat-enter-fade");
+  });
+
+  describe("under reduced motion", () => {
+    function archiveOnlyThread() {
+      mockHasMessages.current = true;
+      storeRef.current = { activeSessionId: "session-only" };
+      mockArchiveOutcome.current = { moved: true, targetSessionId: null, direction: null };
+      renderPage("session=session-only");
+      fireEvent.click(screen.getByRole("button", { name: "archive-active-thread" }));
+      return screen.getByText("Pick a conversation, or start a new one with +").parentElement!;
+    }
+    afterEach(() => {
+      useAppearanceStore.getState().reset();
+      vi.unstubAllGlobals();
+    });
+
+    it("shows the select prompt at once with the Appearance Reduce motion switch", () => {
+      useAppearanceStore.getState().set({ reduceMotion: true });
+      expect(archiveOnlyThread().className).not.toMatch(/animate-chat-enter/);
+    });
+
+    it("shows the select prompt at once with the system reduced-motion setting", () => {
+      vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })));
+      expect(archiveOnlyThread().className).not.toMatch(/animate-chat-enter/);
+    });
+  });
+
+  it("applies a gentle fade when selecting another thread directly", () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId: "session-1" };
+    mockSelectSession.mockImplementationOnce((s: { id: string }) => {
+      mockSetActiveSession(s.id);
+    });
+    renderPage("session=session-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "select-thread" }));
+
+    const list = screen.getByTestId("chat-message-list");
+    expect(list).toHaveAttribute("data-reveal-key", "session-9");
+    expect(list).toHaveAttribute("data-enter-transition", "fade");
+  });
+
+  it("returns to the thread list without advancing when archiving in compact layout", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    mockHasMessages.current = true;
+    mockCurrentSession.current = { id: "session-1", agent_id: "agent-1" };
+    storeRef.current = { activeSessionId: "session-1" };
+    renderPage("session=session-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "archive-from-header" }));
+
+    expect(mockSetActiveSession).toHaveBeenCalledWith(null);
+    expect(mockArchiveSession).toHaveBeenCalledWith("session-1");
+    expect(mockAdvanceSelectionAfterArchive).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "select-thread" })).toBeInTheDocument();
   });
 });

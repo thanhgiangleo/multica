@@ -37,6 +37,7 @@ var (
 	// ErrBindingNotWorkspaceMember: the redeemer is not a member of the token's
 	// workspace.
 	ErrBindingNotWorkspaceMember = errors.New("telegram: redeemer is not a workspace member")
+	ErrBindingNotAllowed         = errors.New("telegram: user may not invoke this agent")
 )
 
 // BindingToken is a freshly minted token; the raw value is returned exactly
@@ -124,6 +125,9 @@ func (s *BindingTokenService) RedeemAndBind(ctx context.Context, raw string, mul
 			return RedeemedBindingToken{}, ErrBindingNotWorkspaceMember
 		}
 		return RedeemedBindingToken{}, fmt.Errorf("check membership: %w", err)
+	}
+	if err := authorizeBindingInvoker(ctx, qtx, row, multicaUserID); err != nil {
+		return RedeemedBindingToken{}, err
 	}
 
 	if _, err := qtx.CreateChannelUserBinding(ctx, db.CreateChannelUserBindingParams{

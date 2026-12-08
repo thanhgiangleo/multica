@@ -9,11 +9,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -43,6 +46,9 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspaceID := ctxWorkspaceID(r.Context())
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
 
 	var req CreateChatSessionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -88,6 +94,9 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID) {
 		writeError(w, http.StatusForbidden, "you do not have access to this agent")
+		return
+	}
+	if !h.requireChatProjectVisible(w, r, workspaceID, projectID, agent.ID) {
 		return
 	}
 
@@ -158,6 +167,9 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspaceID := ctxWorkspaceID(r.Context())
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
 
 	// Compute the accessible-agents set once and use it to drop sessions
 	// whose target agent the caller no longer has access to — without this,
@@ -176,16 +188,30 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	reader, err := h.chatReaderFromRequest(r, userID)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "chat sessions are not available to this actor")
+		return
+	}
+
 	status := r.URL.Query().Get("status")
 
 	// Two call sites → two row types with identical shape. Collect into a
 	// common response slice via small per-branch loops.
 	var resp []ChatSessionResponse
 	if status == "all" {
-		rows, err := h.Queries.ListAllChatSessionsByCreator(r.Context(), db.ListAllChatSessionsByCreatorParams{
-			WorkspaceID: parseUUID(workspaceID),
-			CreatorID:   parseUUID(userID),
-		})
+		// The full list (active and archived) is what clients load and refetch
+		// after every chat event, so it reads the replica when one is
+		// configured; the access checks above still read primary. A refetch
+		// that reaches the replica before it replays the write that prompted
+		// it shows the previous list or unread count until the next chat event.
+		rows, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessChatSessionList, dbreader.EventualConsistency,
+			func(ctx context.Context, q *db.Queries) ([]db.ListAllChatSessionsByCreatorRow, error) {
+				return q.ListAllChatSessionsByCreator(ctx, db.ListAllChatSessionsByCreatorParams{
+					WorkspaceID: parseUUID(workspaceID),
+					CreatorID:   parseUUID(userID),
+				})
+			})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to list chat sessions")
 			return
@@ -195,20 +221,27 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 			if _, ok := allowed[uuidToString(s.AgentID)]; !ok {
 				continue
 			}
+			if !reader.ListVisible(s.ID, s.CreatorID, s.HasGuestHistory) {
+				continue
+			}
 			resp = append(resp, ChatSessionResponse{
-				ID:          uuidToString(s.ID),
-				WorkspaceID: uuidToString(s.WorkspaceID),
-				AgentID:     uuidToString(s.AgentID),
-				CreatorID:   uuidToString(s.CreatorID),
-				ProjectID:   uuidToPtr(s.ProjectID),
-				Title:       s.Title,
-				Status:      s.Status,
-				HasUnread:   s.UnreadCount > 0,
-				UnreadCount: int(s.UnreadCount),
-				LastMessage: buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
-				Pinned:      s.PinnedAt.Valid,
-				CreatedAt:   timestampToString(s.CreatedAt),
-				UpdatedAt:   timestampToString(s.UpdatedAt),
+				ID:                    uuidToString(s.ID),
+				WorkspaceID:           uuidToString(s.WorkspaceID),
+				AgentID:               uuidToString(s.AgentID),
+				CreatorID:             uuidToString(s.CreatorID),
+				ProjectID:             uuidToPtr(s.ProjectID),
+				Title:                 s.Title,
+				Status:                s.Status,
+				AccessMode:            chatAccessMode(s.ReadOnly),
+				ReadOnly:              s.ReadOnly,
+				SourceChannelType:     textToString(s.SourceChannelType),
+				SourceChannelChatType: textToString(s.SourceChannelChatType),
+				HasUnread:             s.UnreadCount > 0,
+				UnreadCount:           int(s.UnreadCount),
+				LastMessage:           buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
+				Pinned:                s.PinnedAt.Valid,
+				CreatedAt:             timestampToString(s.CreatedAt),
+				UpdatedAt:             timestampToString(s.UpdatedAt),
 			})
 		}
 	} else {
@@ -225,20 +258,27 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 			if _, ok := allowed[uuidToString(s.AgentID)]; !ok {
 				continue
 			}
+			if !reader.ListVisible(s.ID, s.CreatorID, s.HasGuestHistory) {
+				continue
+			}
 			resp = append(resp, ChatSessionResponse{
-				ID:          uuidToString(s.ID),
-				WorkspaceID: uuidToString(s.WorkspaceID),
-				AgentID:     uuidToString(s.AgentID),
-				CreatorID:   uuidToString(s.CreatorID),
-				ProjectID:   uuidToPtr(s.ProjectID),
-				Title:       s.Title,
-				Status:      s.Status,
-				HasUnread:   s.UnreadCount > 0,
-				UnreadCount: int(s.UnreadCount),
-				LastMessage: buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
-				Pinned:      s.PinnedAt.Valid,
-				CreatedAt:   timestampToString(s.CreatedAt),
-				UpdatedAt:   timestampToString(s.UpdatedAt),
+				ID:                    uuidToString(s.ID),
+				WorkspaceID:           uuidToString(s.WorkspaceID),
+				AgentID:               uuidToString(s.AgentID),
+				CreatorID:             uuidToString(s.CreatorID),
+				ProjectID:             uuidToPtr(s.ProjectID),
+				Title:                 s.Title,
+				Status:                s.Status,
+				AccessMode:            chatAccessMode(s.ReadOnly),
+				ReadOnly:              s.ReadOnly,
+				SourceChannelType:     textToString(s.SourceChannelType),
+				SourceChannelChatType: textToString(s.SourceChannelChatType),
+				HasUnread:             s.UnreadCount > 0,
+				UnreadCount:           int(s.UnreadCount),
+				LastMessage:           buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
+				Pinned:                s.PinnedAt.Valid,
+				CreatedAt:             timestampToString(s.CreatedAt),
+				UpdatedAt:             timestampToString(s.UpdatedAt),
 			})
 		}
 	}
@@ -273,6 +313,29 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// requireChatOwnerAccess gates every Chat route that acts as the caller's own
+// conversations. A task token's user id is its runtime owner whoever started
+// the run, so only a live task the owner started may list, read or write the
+// owner's chats; agents read their own session through /api/chat/history.
+// Returns false having already written the error response.
+func (h *Handler) requireChatOwnerAccess(w http.ResponseWriter, r *http.Request, userID, workspaceID string) bool {
+	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return false
+	}
+	ok, err := h.requestRepresentsUser(r, userID, workspaceUUID)
+	if err != nil {
+		slog.Warn("resolve chat access failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
+		return false
+	}
+	if !ok {
+		writeError(w, http.StatusForbidden, "chat access requires the session owner's verified human trigger")
+		return false
+	}
+	return true
+}
+
 func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request, userID, workspaceID, sessionID string) (db.ChatSession, bool) {
 	sessionUUID, ok := parseUUIDOrBadRequest(w, sessionID, "chat session id")
 	if !ok {
@@ -280,6 +343,9 @@ func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request,
 	}
 	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
 	if !ok {
+		return db.ChatSession{}, false
+	}
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
 		return db.ChatSession{}, false
 	}
 	session, err := h.Queries.GetChatSessionInWorkspace(r.Context(), db.GetChatSessionInWorkspaceParams{
@@ -291,6 +357,10 @@ func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request,
 		return db.ChatSession{}, false
 	}
 	if uuidToString(session.CreatorID) != userID {
+		writeError(w, http.StatusForbidden, "not your chat session")
+		return db.ChatSession{}, false
+	}
+	if !h.creatorKeepsChatAccess(r, userID, session) {
 		writeError(w, http.StatusForbidden, "not your chat session")
 		return db.ChatSession{}, false
 	}
@@ -350,12 +420,14 @@ func (h *Handler) GetChatSession(w http.ResponseWriter, r *http.Request) {
 	workspaceID := ctxWorkspaceID(r.Context())
 	sessionID := chi.URLParam(r, "sessionId")
 
-	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	session, ok := h.gatePublicChatSessionForReader(w, r, userID, workspaceID, sessionID)
 	if !ok {
 		return
 	}
 
 	resp := chatSessionToResponse(session)
+	resp.ReadOnly = uuidToString(session.CreatorID) != userID
+	resp.AccessMode = chatAccessMode(resp.ReadOnly)
 	// hydrateChatSessionChannelMetadata mutates the slice element, so retain a
 	// concrete slice here rather than passing a temporary value to writeJSON.
 	responses := []ChatSessionResponse{resp}
@@ -435,6 +507,9 @@ func (h *Handler) UpdateChatSession(w http.ResponseWriter, r *http.Request) {
 			}
 			projectID, ok = parseUUIDOrBadRequest(w, rawProjectID, "project_id")
 			if !ok {
+				return
+			}
+			if !h.requireChatProjectVisible(w, r, workspaceID, projectID, session.AgentID) {
 				return
 			}
 		}
@@ -686,6 +761,11 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 	// refresh, and wakes the runtime so a queued successor is claimed now
 	// rather than at the daemon's next poll.
 	h.TaskService.BroadcastCancelledTasks(r.Context(), workspaceID, cancelled, reactionTargets)
+	// After commit: a firing wakeup locks its row before the session, so
+	// ending wakeups inside the archive tx could deadlock with it.
+	if req.Archived {
+		h.chatWakeups().EndForArchivedSession(r.Context(), updated.ID)
+	}
 
 	resolvedSessionID := uuidToString(updated.ID)
 	status := updated.Status
@@ -716,6 +796,9 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !chatSessionDeletable(w, session) {
+		return
+	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
@@ -723,101 +806,23 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	qtx := h.Queries.WithTx(tx)
 
-	// FOR UPDATE on the chat_session row blocks any concurrent INSERT into
-	// agent_task_queue that references it (the FK validation needs a
-	// KEY SHARE lock). After we commit the delete, the blocked INSERT
-	// fails its FK check, so it can't land an orphaned task.
-	if _, err := qtx.LockChatSessionForDelete(r.Context(), session.ID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			// Already gone — treat as idempotent success.
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed to lock chat session")
+	deleted, err := deleteChatSessionRows(r.Context(), h.Queries.WithTx(tx), session)
+	if errors.Is(err, errChatSessionGone) {
+		// Already gone — treat as idempotent success.
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-
-	// Claim, clear, prioritize, and direct send all lock the agent before task
-	// rows. Keep delete on the same agent -> task suffix after its session lock,
-	// otherwise a builder-agent delete can deadlock with a concurrent claim.
-	if _, err := qtx.GetAgentForClaimUpdate(r.Context(), session.AgentID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to lock chat agent")
+	var stepErr chatDeleteStepError
+	if errors.As(err, &stepErr) {
+		writeError(w, http.StatusInternalServerError, stepErr.msg)
 		return
 	}
-
-	cancelled, err := qtx.CancelAgentTasksByChatSession(r.Context(), session.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to cancel chat session tasks")
-		return
-	}
-	if err := service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to settle terminal task state")
-		return
-	}
-
-	reactionTargets, err := service.CaptureChannelReactionTargets(r.Context(), qtx, cancelled)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to capture channel reaction targets")
-		return
-	}
-
-	// channel_chat_session_binding used to carry a chat_session FK with
-	// ON DELETE CASCADE; MUL-3515 §4 dropped every channel_* foreign key, so
-	// prune the binding here in the same tx that deletes its chat_session.
-	if err := qtx.DeleteChannelChatSessionBindingBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat session binding")
-		return
-	}
-	// channel_outbound_card_message is also keyed by chat_session_id with no FK
-	// and no reaper, so prune it in the same tx or a deleted chat session leaves
-	// permanent orphan card rows (#4810 follow-up).
-	if err := qtx.DeleteChannelOutboundCardMessagesBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat session outbound cards")
-		return
-	}
-	// chat_draft_restore is keyed by chat_session_id with no FK either, so its
-	// pending restores are pruned here rather than by a DB cascade (#5219). The
-	// LockChatSessionForDelete above doubles as the deleter half of the
-	// draft-restore protocol: FinalizeDeferredCancelledChat takes the same
-	// chat_session lock before inserting a restore, so it cannot slip one past
-	// this sweep (see LockChatSessionForTask in chat.sql).
-	if err := qtx.DeleteChatDraftRestoresBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat session draft restores")
-		return
-	}
-
-	// Same no-FK chore for per-message triage decisions: they are keyed by
-	// chat_session_id, and a deleted conversation's flags are unreachable —
-	// no read path would ever clear them.
-	if err := qtx.DeleteChatMessageUserStatesBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat session message states")
-		return
-	}
-
-	// Same no-FK chore, for the agent configuration a builder conversation was
-	// editing. A no-op for ordinary chats, which never have one.
-	if err := qtx.DeleteAgentBuilderDraft(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete agent builder draft")
-		return
-	}
-
-	if err := qtx.DeleteChatSession(r.Context(), db.DeleteChatSessionParams{
-		ID:          session.ID,
-		WorkspaceID: session.WorkspaceID,
-	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete chat session")
 		return
 	}
-	if err := qtx.DeleteAgentLabelAssignmentsByAgent(r.Context(), session.AgentID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to remove chat session agent label assignments")
-		return
-	}
-	if err := qtx.DeleteSystemAgentByID(r.Context(), session.AgentID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to clean up chat session agent")
-		return
-	}
+	cancelled, reactionTargets := deleted.Cancelled, deleted.ReactionTargets
 
 	if err := tx.Commit(r.Context()); err != nil {
 		slog.Warn("commit chat session delete failed", "session_id", sessionID, "error", err)
@@ -831,9 +836,10 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	// The workspace has to come from the session we just deleted: the tasks were
 	// cancelled and returned before the delete, so they still carry its id, but
 	// the row they would be resolved through is gone by now.
+	resolvedSessionID := uuidToString(session.ID)
+	defer pinDeletedChatAudience(session)()
 	h.TaskService.BroadcastCancelledTasks(r.Context(), workspaceID, cancelled, reactionTargets)
 
-	resolvedSessionID := uuidToString(session.ID)
 	h.publishChat(protocol.EventChatSessionDeleted, workspaceID, "member", userID, resolvedSessionID, protocol.ChatSessionDeletedPayload{
 		ChatSessionID: resolvedSessionID,
 	})
@@ -841,35 +847,153 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// errChatSessionGone reports that the session was already deleted.
+var errChatSessionGone = errors.New("chat session already deleted")
+
+// chatDeleteStepError names the step of deleteChatSessionRows that failed,
+// as the message DeleteChatSession answers with.
+type chatDeleteStepError struct {
+	msg string
+	err error
+}
+
+func (e chatDeleteStepError) Error() string { return e.msg + ": " + e.err.Error() }
+func (e chatDeleteStepError) Unwrap() error { return e.err }
+
+// chatSessionDeletion is what deleteChatSessionRows cancelled, for the
+// broadcasts that follow the commit.
+type chatSessionDeletion struct {
+	Cancelled       []db.AgentTaskQueue
+	ReactionTargets map[string]*events.ChannelReactionTarget
+}
+
+// deleteChatSessionRows deletes a chat session and everything keyed by it in
+// the caller's transaction. It is shared by DeleteChatSession and account
+// deletion (MUL-10578), which removes the departed account's own chats.
+func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.ChatSession) (chatSessionDeletion, error) {
+	var out chatSessionDeletion
+	// FOR UPDATE on the chat_session row blocks any concurrent INSERT into
+	// agent_task_queue that references it (the FK validation needs a
+	// KEY SHARE lock). After we commit the delete, the blocked INSERT
+	// fails its FK check, so it can't land an orphaned task.
+	if _, err := qtx.LockChatSessionForDelete(ctx, session.ID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, errChatSessionGone
+		}
+		return out, chatDeleteStepError{"failed to lock chat session", err}
+	}
+
+	// Claim, clear, prioritize, and direct send all lock the agent before task
+	// rows. Keep delete on the same agent -> task suffix after its session lock,
+	// otherwise a builder-agent delete can deadlock with a concurrent claim.
+	if _, err := qtx.GetAgentForClaimUpdate(ctx, session.AgentID); err != nil {
+		return out, chatDeleteStepError{"failed to lock chat agent", err}
+	}
+
+	if err := qtx.DeleteChatTaskSupplementsBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat supplements", err}
+	}
+	if err := qtx.DeleteChatSupplementCapabilitiesBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat supplement capabilities", err}
+	}
+	cancelled, err := qtx.CancelAgentTasksByChatSession(ctx, session.ID)
+	out.Cancelled = cancelled
+	if err != nil {
+		return out, chatDeleteStepError{"failed to cancel chat session tasks", err}
+	}
+	if err := service.SettleTerminalTaskState(ctx, qtx, cancelled...); err != nil {
+		return out, chatDeleteStepError{"failed to settle terminal task state", err}
+	}
+
+	out.ReactionTargets, err = service.CaptureChannelReactionTargets(ctx, qtx, cancelled)
+	if err != nil {
+		return out, chatDeleteStepError{"failed to capture channel reaction targets", err}
+	}
+
+	// The session's runs outlive it with chat_session_id cleared, and that
+	// column is what keeps a private chat's result and error out of everyone
+	// else's task lists. Clear their content and logs while it still links;
+	// the logs in a second statement, after the run rows are locked.
+	purgedRuns, err := qtx.PurgeChatSessionTaskContent(ctx, db.PurgeChatSessionTaskContentParams{
+		ChatSessionID: session.ID,
+		PurgedBy:      session.CreatorID,
+	})
+	if err != nil {
+		return out, chatDeleteStepError{"failed to clear chat run content", err}
+	}
+	if len(purgedRuns) > 0 {
+		if err := qtx.DeleteTaskMessagesByTasks(ctx, purgedRuns); err != nil {
+			return out, chatDeleteStepError{"failed to clear chat run content", err}
+		}
+	}
+
+	// channel_chat_session_binding used to carry a chat_session FK with
+	// ON DELETE CASCADE; MUL-3515 §4 dropped every channel_* foreign key, so
+	// prune the binding here in the same tx that deletes its chat_session.
+	if err := qtx.DeleteChannelChatSessionBindingBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat session binding", err}
+	}
+	// channel_outbound_card_message is also keyed by chat_session_id with no FK
+	// and no reaper, so prune it in the same tx or a deleted chat session leaves
+	// permanent orphan card rows (#4810 follow-up).
+	if err := qtx.DeleteChannelOutboundCardMessagesBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat session outbound cards", err}
+	}
+	// chat_draft_restore is keyed by chat_session_id with no FK either, so its
+	// pending restores are pruned here rather than by a DB cascade (#5219). The
+	// LockChatSessionForDelete above doubles as the deleter half of the
+	// draft-restore protocol: FinalizeDeferredCancelledChat takes the same
+	// chat_session lock before inserting a restore, so it cannot slip one past
+	// this sweep (see LockChatSessionForTask in chat.sql).
+	if err := qtx.DeleteChatSubmissionReceiptsBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat submission receipts", err}
+	}
+	if err := qtx.DeleteChatDraftRestoresBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat session draft restores", err}
+	}
+	if err := qtx.DeleteChatWakeupsBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat session wakeups", err}
+	}
+
+	// zbs: per-message read/reaction state is keyed by session with no FK.
+	if err := qtx.DeleteChatMessageUserStatesBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat message user states", err}
+	}
+
+	// Same no-FK chore, for the agent configuration a builder conversation was
+	// editing. A no-op for ordinary chats, which never have one.
+	if err := qtx.DeleteAgentBuilderDraft(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete agent builder draft", err}
+	}
+
+	if err := qtx.DeleteChatSession(ctx, db.DeleteChatSessionParams{
+		ID:          session.ID,
+		WorkspaceID: session.WorkspaceID,
+	}); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat session", err}
+	}
+	// Only a builder session's own carrier agent goes with the session; a
+	// shared agent keeps its labels.
+	if err := qtx.DeleteBuilderAgentLabelAssignments(ctx, session.AgentID); err != nil {
+		return out, chatDeleteStepError{"failed to remove chat session agent label assignments", err}
+	}
+	if err := qtx.DeleteSystemAgentByID(ctx, session.AgentID); err != nil {
+		return out, chatDeleteStepError{"failed to clean up chat session agent", err}
+	}
+
+	return out, nil
+}
+
 // Chat Messages
 
 type SendChatMessageRequest struct {
+	Steer         bool     `json:"steer"`
+	SubmissionID  *string  `json:"submission_id"`
 	Content       string   `json:"content"`
 	AttachmentIDs []string `json:"attachment_ids"`
 }
 
-type SendChatMessageResponse struct {
-	MessageID     string `json:"message_id"`
-	TaskID        string `json:"task_id"`
-	SupportsQueue bool   `json:"supports_queue"`
-	Queued        bool   `json:"queued"`
-	// AttachmentIDs are the attachment rows actually bound to this message by
-	// the server. The client diffs these against the ids it requested so it
-	// can warn the user when an attachment silently failed to bind — no extra
-	// round-trip needed. No `omitempty`: a send that requested attachments but
-	// bound none must serialize `[]` (not be omitted), otherwise the client
-	// can't tell "all binds failed" from "older server without this field" and
-	// would silently skip the very warning this exists for. When no
-	// attachments were requested the value is nil → `null`, which the client's
-	// guard short-circuits on the requested-ids check.
-	AttachmentIDs []string `json:"attachment_ids"`
-	// CreatedAt anchors the chat StatusPill timer the instant the user
-	// hits send. Without it the front-end falls back to its local clock
-	// and the timer "snaps backwards" later when WS events deliver the
-	// real created_at. Returning it here means the pill renders 0s from
-	// the start with a stable anchor.
-	CreatedAt string `json:"created_at"`
-}
+type SendChatMessageResponse = service.ChatSubmissionResponse
 
 func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
@@ -884,7 +1008,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Content == "" {
+	if req.Content == "" && req.SubmissionID == nil {
 		writeError(w, http.StatusBadRequest, "content is required")
 		return
 	}
@@ -897,6 +1021,14 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var submissionID pgtype.UUID
+	if req.SubmissionID != nil {
+		submissionID, ok = parseUUIDOrBadRequest(w, *req.SubmissionID, "submission_id")
+		if !ok {
+			return
+		}
+	}
+
 	// Load chat session and re-check the private-agent gate on every send.
 	// The session's creator passed the gate at create time, but their
 	// workspace role (or the agent's owner) may have changed since — keep
@@ -906,6 +1038,33 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if submissionID.Valid {
+		agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load chat agent")
+			return
+		}
+		actorType, actorID := h.resolveActor(r, userID, workspaceID)
+		if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID) {
+			h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
+			return
+		}
+		response, err := h.TaskService.LookupDirectChatSubmission(r.Context(), session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer)
+		if err != nil {
+			h.writeChatSubmissionError(w, err)
+			return
+		}
+		if response != nil {
+			writeJSON(w, http.StatusCreated, response)
+			return
+		}
+	}
+
+	if req.Content == "" {
+		writeError(w, http.StatusBadRequest, "content is required")
+		return
+	}
+
 	// Archived sessions are read-only: refuse to enqueue new agent work for
 	// them (see SetChatSessionArchived). The frontend disables the composer
 	// for status='archived' and only offers unarchive/delete there. Legacy
@@ -984,9 +1143,18 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// creator-only), so they are the task initiator and the run's originator —
 	// surfaced to the agent under `## On Behalf Of`. actorType/actorID were
 	// resolved above for the invoke gate.
-	sent, err := h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID))
+	var sent *service.DirectChatSendResult
+	if submissionID.Valid {
+		sent, err = h.TaskService.SendDirectChatMessageWithSubmission(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer)
+	} else {
+		sent, err = h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), req.Steer)
+	}
 	if err != nil {
 		switch {
+		case errors.Is(err, service.ErrChatSubmissionConflict):
+			h.writeChatSubmissionError(w, err)
+		case submissionID.Valid && errors.Is(err, service.ErrChatSessionNotFound):
+			writeError(w, http.StatusNotFound, "chat session not found")
 		case errors.Is(err, service.ErrChatSessionArchived):
 			writeError(w, http.StatusConflict, "chat session is archived")
 		case errors.Is(err, service.ErrChatTaskAgentArchived):
@@ -999,8 +1167,15 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if sent.Replayed {
+		writeJSON(w, http.StatusCreated, sent.Acceptance)
+		return
+	}
 	msg := sent.Message
 	task := sent.Task
+	if sent.Steered {
+		h.notifyTaskSupplementAvailable(task)
+	}
 	currentTitle := session.Title
 	if sent.InitialTitle != "" {
 		currentTitle = sent.InitialTitle
@@ -1037,7 +1212,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		MessageID:     uuidToString(msg.ID),
 		Role:          "user",
 		Content:       req.Content,
-		TaskID:        uuidToString(task.ID),
+		TaskID:        uuidToString(msg.TaskID),
 		CreatedAt:     timestampToString(msg.CreatedAt),
 	})
 
@@ -1053,12 +1228,15 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, SendChatMessageResponse{
-		MessageID:     uuidToString(msg.ID),
-		TaskID:        uuidToString(task.ID),
-		SupportsQueue: true,
-		Queued:        sent.Queued,
-		CreatedAt:     timestampToString(task.CreatedAt),
-		AttachmentIDs: boundAttachmentIDs,
+		MessageID:        uuidToString(msg.ID),
+		TaskID:           uuidToString(task.ID),
+		SupportsQueue:    true,
+		Queued:           sent.Queued,
+		Steered:          sent.Steered,
+		MessageTaskID:    uuidToString(msg.TaskID),
+		MessageCreatedAt: timestampToString(msg.CreatedAt),
+		CreatedAt:        timestampToString(task.CreatedAt),
+		AttachmentIDs:    boundAttachmentIDs,
 	})
 }
 
@@ -1222,7 +1400,7 @@ func (h *Handler) ListChatMessages(w http.ResponseWriter, r *http.Request) {
 	workspaceID := ctxWorkspaceID(r.Context())
 	sessionID := chi.URLParam(r, "sessionId")
 
-	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	session, ok := h.gatePublicChatSessionForReader(w, r, userID, workspaceID, sessionID)
 	if !ok {
 		return
 	}
@@ -1255,7 +1433,7 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 	workspaceID := ctxWorkspaceID(r.Context())
 	sessionID := chi.URLParam(r, "sessionId")
 
-	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	session, ok := h.gatePublicChatSessionForReader(w, r, userID, workspaceID, sessionID)
 	if !ok {
 		return
 	}
@@ -1335,6 +1513,7 @@ type PendingChatTaskResponse struct {
 	// as today's bare "Waiting for local directory".
 	WaitReason    string                   `json:"wait_reason,omitempty"`
 	SupportsQueue bool                     `json:"supports_queue"`
+	CanSupplement bool                     `json:"can_supplement"`
 	QueuedTasks   []QueuedChatTaskResponse `json:"queued_tasks,omitempty"`
 }
 
@@ -1355,6 +1534,9 @@ type QueuedChatTaskResponse struct {
 	CreatedAt string `json:"created_at"`
 	MessageID string `json:"message_id,omitempty"`
 	Content   string `json:"content,omitempty"`
+	// WakeupID marks a turn a chat wakeup started. Its input is for the
+	// runtime, so Content is empty and clients show the wakeup's title.
+	WakeupID string `json:"wakeup_id,omitempty"`
 }
 
 type PrioritizeQueuedChatTaskResponse struct {
@@ -1538,6 +1720,9 @@ func (h *Handler) ListPendingChatTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspaceID := ctxWorkspaceID(r.Context())
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
 
 	member, ok := h.workspaceMember(w, r, workspaceID)
 	if !ok {
@@ -1557,6 +1742,11 @@ func (h *Handler) ListPendingChatTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	reader, err := h.chatReaderFromRequest(r, userID)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "chat tasks are not available to this actor")
+		return
+	}
 	rows, err := h.Queries.ListPendingChatTasksByCreator(r.Context(), db.ListPendingChatTasksByCreatorParams{
 		WorkspaceID: parseUUID(workspaceID),
 		CreatorID:   parseUUID(userID),
@@ -1574,6 +1764,14 @@ func (h *Handler) ListPendingChatTasks(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		agentID := uuidToString(row.AgentID)
 		if _, ok := allowed[agentID]; !ok {
+			continue
+		}
+		visible, err := h.pendingChatTaskVisible(r.Context(), reader, workspaceID, userID, row.ChatSessionID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check chat task access")
+			return
+		}
+		if !visible {
 			continue
 		}
 		items = append(items, PendingChatTaskItem{
@@ -1608,6 +1806,9 @@ func (h *Handler) HasPendingChatTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspaceID := ctxWorkspaceID(r.Context())
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
 
 	member, ok := h.workspaceMember(w, r, workspaceID)
 	if !ok {
@@ -1627,22 +1828,34 @@ func (h *Handler) HasPendingChatTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	agentIDs := make([]pgtype.UUID, 0, len(allowed))
-	for id := range allowed {
-		agentIDs = append(agentIDs, parseUUID(id))
+	reader, err := h.chatReaderFromRequest(r, userID)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "chat tasks are not available to this actor")
+		return
 	}
-
-	hasPending, err := h.Queries.HasPendingChatTasksByCreator(r.Context(), db.HasPendingChatTasksByCreatorParams{
-		WorkspaceID: parseUUID(workspaceID),
-		CreatorID:   parseUUID(userID),
-		AgentIds:    agentIDs,
+	rows, err := h.Queries.ListPendingChatTasksByCreator(r.Context(), db.ListPendingChatTasksByCreatorParams{
+		WorkspaceID: parseUUID(workspaceID), CreatorID: parseUUID(userID),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check pending chat tasks")
 		return
 	}
-
-	writeJSON(w, http.StatusOK, HasPendingChatTasksResponse{HasPending: hasPending})
+	for _, row := range rows {
+		if _, ok := allowed[uuidToString(row.AgentID)]; !ok {
+			continue
+		}
+		visible, err := h.pendingChatTaskVisible(r.Context(), reader, workspaceID, userID, row.ChatSessionID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check chat task access")
+			return
+		}
+		if !visible {
+			continue
+		}
+		writeJSON(w, http.StatusOK, HasPendingChatTasksResponse{HasPending: true})
+		return
+	}
+	writeJSON(w, http.StatusOK, HasPendingChatTasksResponse{HasPending: false})
 }
 
 // GetPendingChatTask returns the current task plus its ordered follow-ups. The
@@ -1677,13 +1890,17 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 		if task.Status != "queued" {
 			continue
 		}
-		queued = append(queued, QueuedChatTaskResponse{
+		item := QueuedChatTaskResponse{
 			TaskID:    uuidToString(task.ID),
 			Status:    task.Status,
 			CreatedAt: timestampToString(task.CreatedAt),
 			MessageID: uuidToString(task.MessageID),
 			Content:   task.Content,
-		})
+		}
+		if task.MessageKind == protocol.ChatMessageKindWakeup {
+			item.Content, item.WakeupID = "", uuidToString(task.WakeupID)
+		}
+		queued = append(queued, item)
 	}
 
 	writeJSON(w, http.StatusOK, PendingChatTaskResponse{
@@ -1692,8 +1909,29 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:     timestampToString(head.CreatedAt),
 		WaitReason:    waitReasonForStatus(head.Status, head.WaitReason),
 		SupportsQueue: true,
+		CanSupplement: h.canSupplementChatTask(r, session, head.ID, head.Status),
 		QueuedTasks:   queued,
 	})
+}
+
+func (h *Handler) canSupplementChatTask(r *http.Request, session db.ChatSession, taskID pgtype.UUID, status string) bool {
+	if status != "running" {
+		return false
+	}
+	if _, err := h.Queries.GetChannelChatSessionBindingBySessionAny(r.Context(), session.ID); !errors.Is(err, pgx.ErrNoRows) {
+		return false
+	}
+	capability, err := h.Queries.GetTaskSupplementCapability(r.Context(), taskID)
+	if err != nil || capability.Capability != protocol.DaemonCapabilityTaskSupplementV1 {
+		return false
+	}
+	userID := requestUserID(r)
+	actorType, actorID := h.resolveActor(r, userID, uuidToString(session.WorkspaceID))
+	if actorType != "member" {
+		return false
+	}
+	agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
+	return err == nil && h.canInvokeAgent(r.Context(), agent, actorType, actorID, userID, uuidToString(session.WorkspaceID))
 }
 
 // PrioritizeQueuedChatTask moves one queued follow-up ahead of its FIFO peers.
@@ -1871,8 +2109,12 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if task.ChatSessionID.Valid {
-		// Chat privacy: only the member who opened the conversation may
-		// cancel its task, even though the workspace is shared.
+		// Chat privacy: only a reader allowed by the chat read rule may cancel
+		// its task, even though the workspace is shared.
+		// Upstream: a task token must still represent the verified human trigger.
+		if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+			return
+		}
 		cs, err := h.Queries.GetChatSessionInWorkspace(r.Context(), db.GetChatSessionInWorkspaceParams{
 			ID:          task.ChatSessionID,
 			WorkspaceID: wsUUID,
@@ -1881,11 +2123,17 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "task not found")
 			return
 		}
-		if uuidToString(cs.CreatorID) != userID {
+		if !h.mayCancelChatTask(r, userID, cs, queuedOnly) {
 			writeError(w, http.StatusForbidden, "not your task")
 			return
 		}
 	} else {
+		// A run on a private project is listed as restricted to members
+		// outside the project (MUL-8472); its id alone must not let them
+		// stop it.
+		if !h.requireTaskVisible(w, r, workspaceID, task, http.StatusNotFound, "task not found") {
+			return
+		}
 		// Issue / autopilot / quick_create tasks are all visible on the
 		// agent Activity tab + workspace snapshot, which gate private
 		// agents. Mirror that gate here.
@@ -1945,22 +2193,26 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 // Response types & helpers
 
 type ChatSessionResponse struct {
-	ID          string  `json:"id"`
-	WorkspaceID string  `json:"workspace_id"`
-	AgentID     string  `json:"agent_id"`
-	CreatorID   string  `json:"creator_id"`
-	ProjectID   *string `json:"project_id"`
-	Title       string  `json:"title"`
-	Status      string  `json:"status"`
+	ID                    string  `json:"id"`
+	WorkspaceID           string  `json:"workspace_id"`
+	AgentID               string  `json:"agent_id"`
+	CreatorID             string  `json:"creator_id"`
+	ProjectID             *string `json:"project_id"`
+	Title                 string  `json:"title"`
+	Status                string  `json:"status"`
+	AccessMode            string  `json:"access_mode"`
+	ReadOnly              bool    `json:"read_only"`
+	SourceChannelType     string  `json:"source_channel_type,omitempty"`
+	SourceChannelChatType string  `json:"source_channel_chat_type,omitempty"`
 	// Only populated by list endpoints — single-session fetches return 0/false/nil.
 	// HasUnread is kept as a convenience (== UnreadCount > 0) for existing consumers.
-	HasUnread   bool             `json:"has_unread"`
-	UnreadCount int              `json:"unread_count"`
+	HasUnread   bool `json:"has_unread"`
+	UnreadCount int  `json:"unread_count"`
 	// OpenCount is how many replies in this session the caller flagged and has
 	// not yet handled — the reader's own work queue, distinct from unread
 	// (which is derived from the read cursor and clears on open). List
 	// endpoints only.
-	OpenCount int `json:"open_count"`
+	OpenCount   int              `json:"open_count"`
 	LastMessage *ChatLastMessage `json:"last_message"`
 	// Pinned marks a chat the user has stuck to the top of the list. Populated
 	// by list endpoints and by the pin/unpin + single-session responses.
@@ -2023,14 +2275,66 @@ type ChatLastMessage struct {
 	MessageKind string `json:"message_kind"`
 }
 
+// chatLastMessagePreviewMaxRunes caps ChatLastMessage.Content. The list only
+// renders a one-line snippet, but shipping each session's full last reply made
+// the list payload grow with every long agent answer (#9954).
+const chatLastMessagePreviewMaxRunes = 256
+
+// chatLastMessagePreview mirrors the list client's cleanup before applying the
+// cap. Complete fences become whitespace, and Markdown markers are dropped before
+// counting runes so they cannot crowd out visible text.
+func chatLastMessagePreview(content string) string {
+	const fence = "```"
+	var preview strings.Builder
+	preview.Grow(min(len(content), chatLastMessagePreviewMaxRunes))
+	remaining := chatLastMessagePreviewMaxRunes
+	pendingSpace := false
+
+	for len(content) > 0 && remaining > 0 {
+		if strings.HasPrefix(content, fence) {
+			if end := strings.Index(content[len(fence):], fence); end >= 0 {
+				content = content[end+2*len(fence):]
+				pendingSpace = preview.Len() > 0
+				continue
+			}
+		}
+
+		r, width := utf8.DecodeRuneInString(content)
+		content = content[width:]
+		switch r {
+		case '#', '*', '`', '>', '~':
+			continue
+		}
+		// JavaScript's whitespace includes BOM and excludes NEXT LINE.
+		if r == '\uFEFF' || (r != '\u0085' && unicode.IsSpace(r)) {
+			pendingSpace = preview.Len() > 0
+			continue
+		}
+		if pendingSpace {
+			if remaining == 1 {
+				break
+			}
+			preview.WriteByte(' ')
+			remaining--
+			pendingSpace = false
+		}
+		preview.WriteRune(r)
+		remaining--
+	}
+	return preview.String()
+}
+
 // buildChatLastMessage assembles the preview from list-row columns; returns nil
 // when there is no last message (the LEFT JOIN produced a NULL timestamp).
 func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure pgtype.Text, kind string) *ChatLastMessage {
 	if !at.Valid || kind == protocol.ChatMessageKindOnboardingKickoff {
 		return nil
 	}
+	if kind == protocol.ChatMessageKindWakeup {
+		content = ""
+	}
 	return &ChatLastMessage{
-		Content:       content,
+		Content:       chatLastMessagePreview(content),
 		Role:          role,
 		CreatedAt:     timestampToString(at),
 		FailureReason: textToPtr(failure),
@@ -2039,12 +2343,15 @@ func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure p
 }
 
 type ChatMessageResponse struct {
-	ID            string  `json:"id"`
-	ChatSessionID string  `json:"chat_session_id"`
-	Role          string  `json:"role"`
-	Content       string  `json:"content"`
-	TaskID        *string `json:"task_id"`
-	CreatedAt     string  `json:"created_at"`
+	ID                string  `json:"id"`
+	ChatSessionID     string  `json:"chat_session_id"`
+	Role              string  `json:"role"`
+	Content           string  `json:"content"`
+	TaskID            *string `json:"task_id"`
+	CreatedAt         string  `json:"created_at"`
+	SenderUserID      *string `json:"sender_user_id,omitempty"`
+	SenderExternalID  *string `json:"sender_external_id,omitempty"`
+	SenderDisplayName *string `json:"sender_display_name,omitempty"`
 	// FailureReason flags an assistant row synthesized by FailTask's chat
 	// fallback. Front-end uses it to switch to the destructive bubble.
 	FailureReason *string `json:"failure_reason"`
@@ -2057,6 +2364,10 @@ type ChatMessageResponse struct {
 	// QuickActions are sanitized follow-ups generated with this assistant turn.
 	// Always an empty array for legacy rows and user messages.
 	QuickActions []protocol.ChatQuickAction `json:"quick_actions"`
+	// WakeupID is set on a wakeup turn's input row (message_kind "wakeup"),
+	// whose content is withheld: it is the runtime's input, not something
+	// the person wrote.
+	WakeupID *string `json:"wakeup_id,omitempty"`
 	// Attachments linked to this message via chat_message_id. The chat
 	// bubble renders file cards from these, and the daemon claim path
 	// (daemon.go) pulls structured metadata from the same source so the
@@ -2067,32 +2378,43 @@ type ChatMessageResponse struct {
 
 func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 	return ChatSessionResponse{
-		ID:          uuidToString(s.ID),
-		WorkspaceID: uuidToString(s.WorkspaceID),
-		AgentID:     uuidToString(s.AgentID),
-		CreatorID:   uuidToString(s.CreatorID),
-		ProjectID:   uuidToPtr(s.ProjectID),
-		Title:       s.Title,
-		Status:      s.Status,
-		Pinned:      s.PinnedAt.Valid,
-		CreatedAt:   timestampToString(s.CreatedAt),
-		UpdatedAt:   timestampToString(s.UpdatedAt),
+		ID:                    uuidToString(s.ID),
+		WorkspaceID:           uuidToString(s.WorkspaceID),
+		AgentID:               uuidToString(s.AgentID),
+		CreatorID:             uuidToString(s.CreatorID),
+		ProjectID:             uuidToPtr(s.ProjectID),
+		Title:                 s.Title,
+		Status:                s.Status,
+		AccessMode:            "owner",
+		ReadOnly:              false,
+		SourceChannelType:     textToString(s.SourceChannelType),
+		SourceChannelChatType: textToString(s.SourceChannelChatType),
+		Pinned:                s.PinnedAt.Valid,
+		CreatedAt:             timestampToString(s.CreatedAt),
+		UpdatedAt:             timestampToString(s.UpdatedAt),
 	}
 }
 
 func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) ChatMessageResponse {
+	if m.MessageKind == protocol.ChatMessageKindWakeup {
+		m.Content = ""
+	}
 	return ChatMessageResponse{
-		ID:            uuidToString(m.ID),
-		ChatSessionID: uuidToString(m.ChatSessionID),
-		Role:          m.Role,
-		Content:       m.Content,
-		TaskID:        uuidToPtr(m.TaskID),
-		CreatedAt:     timestampToString(m.CreatedAt),
-		FailureReason: textToPtr(m.FailureReason),
-		ElapsedMs:     int8ToPtr(m.ElapsedMs),
-		MessageKind:   normalizeMessageKind(m.MessageKind),
-		QuickActions:  decodeChatQuickActions(m.QuickActions),
-		Attachments:   attachments,
+		ID:                uuidToString(m.ID),
+		ChatSessionID:     uuidToString(m.ChatSessionID),
+		Role:              m.Role,
+		Content:           m.Content,
+		TaskID:            uuidToPtr(m.TaskID),
+		CreatedAt:         timestampToString(m.CreatedAt),
+		SenderUserID:      uuidToPtr(m.SenderUserID),
+		SenderExternalID:  textToPtr(m.SenderExternalID),
+		SenderDisplayName: textToPtr(m.SenderDisplayName),
+		FailureReason:     textToPtr(m.FailureReason),
+		ElapsedMs:         int8ToPtr(m.ElapsedMs),
+		MessageKind:       normalizeMessageKind(m.MessageKind),
+		QuickActions:      decodeChatQuickActions(m.QuickActions),
+		Attachments:       attachments,
+		WakeupID:          uuidToPtr(m.WakeupID),
 	}
 }
 
@@ -2141,6 +2463,8 @@ func normalizeMessageKind(kind string) string {
 		return protocol.ChatMessageKindOnboardingKickoff
 	case protocol.ChatMessageKindOnboardingOpening:
 		return protocol.ChatMessageKindOnboardingOpening
+	case protocol.ChatMessageKindWakeup:
+		return protocol.ChatMessageKindWakeup
 	default:
 		return protocol.ChatMessageKindMessage
 	}

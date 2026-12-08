@@ -49,6 +49,7 @@ type mediaResolver struct {
 	apiBase string
 	client  *http.Client
 	logger  *slog.Logger
+	guest   guestActivity
 }
 
 var _ engine.MediaResolver = (*mediaResolver)(nil)
@@ -57,14 +58,18 @@ var _ engine.MediaResolver = (*mediaResolver)(nil)
 // override the Bot API host and HTTP client (tests); empty / nil use
 // production. The Router's media deadline bounds each resolution; the client
 // timeout only guards a single stalled transfer.
-func NewMediaResolver(decrypt Decrypter, storage objectStore, ledger engine.MediaIntentLedger, apiBase string, client *http.Client, logger *slog.Logger) engine.MediaResolver {
+func NewMediaResolver(decrypt Decrypter, storage objectStore, ledger engine.MediaIntentLedger, apiBase string, client *http.Client, logger *slog.Logger, guests ...*GuestService) engine.MediaResolver {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	return &mediaResolver{decrypt: decrypt, storage: storage, ledger: ledger, apiBase: apiBase, client: client, logger: logger}
+	r := &mediaResolver{decrypt: decrypt, storage: storage, ledger: ledger, apiBase: apiBase, client: client, logger: logger}
+	if len(guests) > 0 {
+		r.guest = guests[0]
+	}
+	return r
 }
 
 func (r *mediaResolver) HasMedia(msg channel.InboundMessage) bool {
@@ -72,7 +77,7 @@ func (r *mediaResolver) HasMedia(msg channel.InboundMessage) bool {
 	return err == nil && len(raw.Media) > 0
 }
 
-func (r *mediaResolver) ResolveMedia(ctx context.Context, inst engine.ResolvedInstallation, _ engine.ResolvedIdentity, _ pgtype.UUID, chatMessageID pgtype.UUID, msg channel.InboundMessage) channel.InboundMessage {
+func (r *mediaResolver) ResolveMedia(ctx context.Context, inst engine.ResolvedInstallation, identity engine.ResolvedIdentity, _ pgtype.UUID, chatMessageID pgtype.UUID, msg channel.InboundMessage) channel.InboundMessage {
 	raw, err := decodeTelegramRaw(msg)
 	if err != nil || len(raw.Media) == 0 {
 		return msg
@@ -92,7 +97,7 @@ func (r *mediaResolver) ResolveMedia(ctx context.Context, inst engine.ResolvedIn
 	// body, and the sender hears about it once.
 	failed := false
 	for i, m := range raw.Media {
-		ref, err := r.ingest(ctx, inst, chatMessageID, i, m, api)
+		ref, err := r.ingest(ctx, inst, identity, chatMessageID, i, m, api)
 		if err != nil {
 			r.logWarn(msg, err)
 			failed = true
@@ -101,7 +106,7 @@ func (r *mediaResolver) ResolveMedia(ctx context.Context, inst engine.ResolvedIn
 		msg.MediaRefs = append(msg.MediaRefs, ref)
 	}
 	if failed {
-		r.notifyUnavailable(ctx, api, msg)
+		r.notifyUnavailable(ctx, api, inst, identity, msg)
 	}
 	return msg
 }
@@ -111,7 +116,7 @@ func (r *mediaResolver) ResolveMedia(ctx context.Context, inst engine.ResolvedIn
 // fetch — so the placeholder the agent is left with is not mistaken for a
 // file it saw. Best effort, on its own short budget: the failure may be the
 // fetch context running out.
-func (r *mediaResolver) notifyUnavailable(ctx context.Context, api *botAPI, msg channel.InboundMessage) {
+func (r *mediaResolver) notifyUnavailable(ctx context.Context, api *botAPI, inst engine.ResolvedInstallation, identity engine.ResolvedIdentity, msg channel.InboundMessage) {
 	chatID, err := strconv.ParseInt(msg.Source.ChatID, 10, 64)
 	if err != nil {
 		return
@@ -122,6 +127,9 @@ func (r *mediaResolver) notifyUnavailable(ctx context.Context, api *botAPI, msg 
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	if !r.guestMayBeNotified(ctx, inst, identity) {
+		return
+	}
 	if _, err := api.SendMessage(ctx, sendMessageParams{
 		ChatID:          chatID,
 		Text:            msgMediaUnavailable,
@@ -135,7 +143,12 @@ func (r *mediaResolver) notifyUnavailable(ctx context.Context, api *botAPI, msg 
 // ingest carries one file from Telegram to object storage. The intent row goes
 // first: from that point on every failure leaves a row the reconciler settles,
 // and nothing here deletes anything.
-func (r *mediaResolver) ingest(ctx context.Context, inst engine.ResolvedInstallation, chatMessageID pgtype.UUID, index int, m inboundMedia, api *botAPI) (channel.MediaRef, error) {
+func (r *mediaResolver) ingest(ctx context.Context, inst engine.ResolvedInstallation, identity engine.ResolvedIdentity, chatMessageID pgtype.UUID, index int, m inboundMedia, api *botAPI) (channel.MediaRef, error) {
+	// A guest revoked while media resolves must not cost a provider fetch or
+	// leave a new stored object behind.
+	if !r.guestActive(ctx, inst, identity) {
+		return channel.MediaRef{}, errGuestMediaInactive
+	}
 	if m.FileSize > maxBotDownloadBytes {
 		return channel.MediaRef{}, fmt.Errorf("file size %d exceeds the %d MiB bot download limit", m.FileSize, maxBotDownloadBytes>>20)
 	}
@@ -170,6 +183,9 @@ func (r *mediaResolver) ingest(ctx context.Context, inst engine.ResolvedInstalla
 	}
 	contentType := mediaContentType(m.MimeType, responseType, data)
 	filename := mediaFilename(m, file.FilePath, contentType)
+	if !r.guestActive(ctx, inst, identity) {
+		return channel.MediaRef{}, errGuestMediaInactive
+	}
 	if _, err := r.storage.Upload(ctx, key, data, contentType, filename); err != nil {
 		return channel.MediaRef{}, fmt.Errorf("upload file: %w", err)
 	}

@@ -45,6 +45,9 @@ type serverHealth struct {
 	// launch time to prove the answer came from the process it just started.
 	startedAt time.Time
 	pid       int
+
+	// zbs: fork migration versions, checked in schema_migrations_zbs.
+	requiredZBSMigrations []string
 }
 
 type cachedReadiness struct {
@@ -72,6 +75,10 @@ type readinessChecks struct {
 
 func newServerHealth(pool *pgxpool.Pool) *serverHealth {
 	requiredMigrations, err := migrations.AllVersions()
+	requiredZBSMigrations, zbsErr := migrations.ZBSAllVersions() // zbs
+	if err == nil {
+		err = zbsErr
+	}
 	return &serverHealth{
 		db:                 pool,
 		requiredMigrations: requiredMigrations,
@@ -79,6 +86,8 @@ func newServerHealth(pool *pgxpool.Pool) *serverHealth {
 		cacheTTL:           readinessCacheTTL,
 		startedAt:          time.Now().UTC(),
 		pid:                os.Getpid(),
+
+		requiredZBSMigrations: requiredZBSMigrations,
 	}
 }
 
@@ -175,6 +184,12 @@ func (h *serverHealth) computeReadiness(parent context.Context) (readinessRespon
 	if appliedCount < len(h.requiredMigrations) {
 		resp.Status = "not_ready"
 		resp.Checks.Migrations = "out_of_date"
+		return resp, http.StatusServiceUnavailable
+	}
+
+	if check := h.zbsMigrationsCheck(ctx); check != "" { // zbs
+		resp.Status = "not_ready"
+		resp.Checks.Migrations = check
 		return resp, http.StatusServiceUnavailable
 	}
 

@@ -19,12 +19,6 @@ WHERE id = $1;
 SELECT * FROM chat_session
 WHERE id = $1 AND workspace_id = $2;
 
--- name: ListChatSessionCreators :many
--- Owners of a page of chat tasks, so task lists can hide the content of chat
--- tasks the viewer did not start.
-SELECT id, creator_id FROM chat_session
-WHERE id = ANY(@ids::uuid[]);
-
 -- name: GetPublicChatSessionInWorkspace :one
 -- A channel command is a durable control-plane record, not a public chat turn.
 -- Channel-created sessions therefore become public only after they contain a
@@ -49,16 +43,19 @@ WHERE cs.id = $1
 -- messages after the read cursor), a preview of the latest message, and
 -- ordered by most-recent activity so a new reply bumps a session to the top.
 SELECT cs.*,
+       (cs.creator_id <> $2)::boolean AS read_only,
        (SELECT count(*) FROM chat_message m
           WHERE m.chat_session_id = cs.id
             AND m.role = 'assistant'
-            AND m.created_at > cs.last_read_at)::int AS unread_count,
+            AND m.created_at > cs.last_read_at
+            AND cs.creator_id = $2)::int AS unread_count,
        COALESCE(lm.content, '') AS last_message_content,
        COALESCE(lm.role, '') AS last_message_role,
        lm.created_at AS last_message_at,
        lm.failure_reason AS last_message_failure_reason,
        COALESCE(lm.message_kind, '') AS last_message_kind
 FROM chat_session cs
+JOIN agent owner_agent ON owner_agent.id = cs.agent_id
 LEFT JOIN LATERAL (
   SELECT content, role, created_at, failure_reason, message_kind
     FROM chat_message m
@@ -67,7 +64,12 @@ LEFT JOIN LATERAL (
    ORDER BY m.created_at DESC
    LIMIT 1
 ) lm ON true
-WHERE cs.workspace_id = $1 AND cs.creator_id = $2 AND cs.status = 'active'
+WHERE cs.workspace_id = $1
+  AND ((cs.creator_id = $2 AND (NOT cs.zbs_has_guest_history OR owner_agent.owner_id = $2)) OR (
+    cs.zbs_source_channel_type IN ('telegram', 'zalo')
+    AND owner_agent.owner_id = $2
+  ))
+  AND cs.status = 'active'
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -84,7 +86,9 @@ ORDER BY (cs.pinned_at IS NOT NULL) DESC, cs.pinned_at DESC, COALESCE(lm.created
 -- on status here is the single source of truth for all unread surfaces (FAB,
 -- sidebar Chat tab, chat-window header) — see MUL-4360.
 SELECT cs.*,
+       (cs.creator_id <> $2)::boolean AS read_only,
        CASE WHEN cs.status = 'archived' THEN 0
+            WHEN cs.creator_id <> $2 THEN 0
             ELSE (SELECT count(*) FROM chat_message m
                     WHERE m.chat_session_id = cs.id
                       AND m.role = 'assistant'
@@ -96,6 +100,7 @@ SELECT cs.*,
        lm.failure_reason AS last_message_failure_reason,
        COALESCE(lm.message_kind, '') AS last_message_kind
 FROM chat_session cs
+JOIN agent owner_agent ON owner_agent.id = cs.agent_id
 LEFT JOIN LATERAL (
   SELECT content, role, created_at, failure_reason, message_kind
     FROM chat_message m
@@ -104,7 +109,11 @@ LEFT JOIN LATERAL (
    ORDER BY m.created_at DESC
    LIMIT 1
 ) lm ON true
-WHERE cs.workspace_id = $1 AND cs.creator_id = $2
+WHERE cs.workspace_id = $1
+  AND ((cs.creator_id = $2 AND (NOT cs.zbs_has_guest_history OR owner_agent.owner_id = $2)) OR (
+    cs.zbs_source_channel_type IN ('telegram', 'zalo')
+    AND owner_agent.owner_id = $2
+  ))
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -164,6 +173,9 @@ LEFT JOIN LATERAL (
 ) lm ON true
 WHERE cs.workspace_id = $1
   AND cs.creator_id = $2
+  -- Guest-history fence: a creator stops reading once a guest has written,
+  -- unless they are the current agent owner.
+  AND (NOT cs.zbs_has_guest_history OR a.owner_id = $2)
   AND cs.status = 'active'
   AND a.kind = 'system'
   AND a.system_key LIKE 'agent_builder:%'
@@ -480,6 +492,15 @@ FOR UPDATE;
 -- DeleteIssue.
 DELETE FROM chat_session WHERE id = $1 AND workspace_id = $2;
 
+-- name: SetChatSessionChannelSource :one
+-- Snapshot the channel discriminator on the session itself. Route bindings may
+-- later be reclaimed, but owner-visible channel access and retention must remain.
+UPDATE chat_session
+SET zbs_source_channel_type = sqlc.arg(source_channel_type),
+    zbs_source_channel_chat_type = sqlc.arg(source_channel_chat_type)
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
 -- name: TouchChatSession :exec
 UPDATE chat_session SET updated_at = now()
 WHERE id = $1;
@@ -491,7 +512,8 @@ WHERE id = $1;
 INSERT INTO chat_message (
     chat_session_id, role, content, task_id, failure_reason, elapsed_ms,
     message_kind, quick_actions, channel_media_pending_until, channel_ingested,
-    channel_context_revision, id
+    channel_context_revision, zbs_sender_user_id, zbs_sender_external_id,
+    zbs_sender_display_name, id, wakeup_id
 )
 VALUES (
     $1, $2, $3, sqlc.narg(task_id), sqlc.narg(failure_reason), sqlc.narg(elapsed_ms),
@@ -507,7 +529,11 @@ VALUES (
          ELSE now() + make_interval(secs => sqlc.narg(channel_media_pending_secs)::float8) END,
     COALESCE(sqlc.narg(channel_ingested)::boolean, FALSE),
     sqlc.narg(channel_context_revision),
-    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+    sqlc.narg(sender_user_id),
+    sqlc.narg(sender_external_id),
+    sqlc.narg(sender_display_name),
+    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
+    sqlc.narg(wakeup_id)::uuid
 )
 RETURNING *;
 
@@ -741,7 +767,8 @@ WITH pending AS (
       AND task_id IS NULL
       AND message_kind != 'channel_command'
 )
-SELECT pending.context_revision, generation.initiator_user_id
+SELECT pending.context_revision, generation.initiator_user_id,
+       generation.zbs_guest_shadow_user_id, generation.zbs_guest_grant_generation
 FROM pending
 LEFT JOIN channel_chat_context_generation AS generation
   ON generation.chat_session_id = $1
@@ -781,11 +808,19 @@ RETURNING task.*;
 -- member the product's internal prompt as their restored draft, and silently
 -- drop what they actually typed. Callers release the kickoff separately
 -- (ReleaseOnboardingKickoffFromTask) so the next send re-adopts it.
-DELETE FROM chat_message
-WHERE task_id = $1
-  AND role = 'user'
-  AND message_kind <> 'onboarding_kickoff'
-RETURNING *;
+DELETE FROM chat_message AS message
+WHERE message.task_id = $1
+  AND message.role = 'user'
+  AND message.message_kind <> 'onboarding_kickoff'
+  -- A wakeup turn's input is the platform's, never a draft to restore.
+  AND message.message_kind <> 'wakeup'
+  -- Guidance already accepted into a run is conversation history, not the
+  -- original draft restored by Stop. A requeued message is editable normally.
+  AND NOT EXISTS (
+      SELECT 1 FROM chat_task_supplement s
+      WHERE s.message_id = message.id AND s.status <> 'requeued'
+  )
+RETURNING message.*;
 
 -- name: ReleaseOnboardingKickoffFromTask :exec
 -- Hands an adopted kickoff on to the session's next un-started turn when its
@@ -1138,16 +1173,23 @@ WHERE id = $1;
 -- The chat sender (initiator) is a direct_human originator and accountable;
 -- attribution provenance is stamped so this path is not a NULL-source enqueue
 -- bypass (MUL-4302 §2).
+WITH enqueue_agent AS MATERIALIZED (
+    SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
+    FROM agent a
+    WHERE a.id = sqlc.arg(agent_id)
+      AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+    FOR KEY SHARE OF a
+)
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, chat_session_id,
     initiator_user_id, originator_user_id, accountable_user_id, force_fresh_session, runtime_mcp_overlay,
     runtime_connected_apps, originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
-    fire_at, channel_context_revision, id
+    fire_at, channel_context_revision, id, context
 )
 SELECT
-    $1, $2, NULL,
+    sqlc.arg(agent_id), enqueue_agent.runtime_id, NULL,
     CASE WHEN sqlc.narg('fire_at')::timestamptz IS NULL THEN 'queued' ELSE 'deferred' END,
-    $3, $4, $5,
+    sqlc.arg(priority), sqlc.narg(chat_session_id), sqlc.narg(initiator_user_id),
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
     COALESCE(sqlc.narg('force_fresh_session')::boolean, FALSE),
@@ -1158,8 +1200,9 @@ SELECT
     sqlc.narg(trigger_evidence_ref_id),
     sqlc.narg('fire_at')::timestamptz,
     sqlc.narg('channel_context_revision')::bigint,
-    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
-WHERE lock_task_owner_rows($1, NULL, $2)
+    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
+    sqlc.narg('context')::jsonb
+FROM enqueue_agent
 RETURNING *;
 
 -- name: PromoteChannelChatTasksIfMediaReady :many
@@ -1267,7 +1310,10 @@ WITH retired_sessions AS (
       )
 ), latest_per_session AS (
     SELECT DISTINCT ON (t.session_id)
-        t.session_id, t.work_dir, t.runtime_id, t.status, t.failure_reason, t.error, t.completed_at
+        t.session_id, t.work_dir, t.runtime_id, t.status, t.failure_reason,
+        -- Match the issue resume query and taskfailure.WithoutCodebuddyProtocolSummary.
+        regexp_replace(COALESCE(t.error, ''), '^\[codebuddy protocol: exit_code=-?[0-9]+ stdout_bytes=[0-9]+ stderr_bytes=[0-9]+ event_count=[0-9]+ invalid_event_count=[0-9]+ assistant_event_count=[0-9]+ tool_use_count=[0-9]+ saw_result=(true|false) result_is_error=(true|false) result_bytes=[0-9]+ last_assistant_bytes=[0-9]+ scanner_error=(true|false)\]$', '', 'gn') AS error,
+        t.completed_at
     FROM agent_task_queue t
     WHERE t.chat_session_id = sqlc.arg('chat_session_id')
       AND (
@@ -1284,8 +1330,15 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
     status IN ('completed', 'cancelled')
     OR (
       status = 'failed'
-      AND COALESCE(failure_reason, '') NOT IN ('iteration_limit', 'agent_fallback_message', 'api_invalid_request', 'codex_semantic_inactivity', 'agent_error.context_overflow', 'codex_resume_oversized', 'opencode_clock_skew')
-      AND NOT (COALESCE(error, '') ILIKE '%400%' AND COALESCE(error, '') ILIKE '%invalid_request_error%')
+      AND COALESCE(failure_reason, '') NOT IN ('iteration_limit', 'agent_fallback_message', 'codex_semantic_inactivity', 'agent_error.context_overflow', 'codex_resume_oversized', 'opencode_clock_skew')
+      -- Older daemons also labeled an explicit provider filter api_invalid_request.
+      -- Only override the generic 400 guard; independent history failures still apply.
+      AND CASE WHEN error ILIKE '%400%' AND error ILIKE '%invalid_request_error%'
+               THEN error ~* $filter$(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))$filter$
+                    AND NOT starts_with(lower(error), 'claude ended the turn with stop_reason=refusal')
+               ELSE COALESCE(failure_reason, '') <> 'api_invalid_request'
+          END
+      AND NOT (error ILIKE '%image dimensions exceed max allowed size%' AND error ILIKE '%image.source.base64.data%')
       -- Mirrors the GetLastTaskSession auth-resolution guard: a provider that
       -- cannot resolve its auth method fails deterministically on resume, and
       -- the classification is agent_error.unknown (resume-safe), so only this
@@ -1386,10 +1439,12 @@ SELECT
     -- renderer reads it only for the waiting one.
     task.wait_reason,
     message.id AS message_id,
-    COALESCE(message.content, '')::text AS content
+    COALESCE(message.content, '')::text AS content,
+    COALESCE(message.message_kind, 'message')::text AS message_kind,
+    message.wakeup_id
 FROM agent_task_queue AS task
 LEFT JOIN LATERAL (
-    SELECT input.id, input.content
+    SELECT input.id, input.content, input.message_kind, input.wakeup_id
     FROM chat_message AS input
     WHERE input.task_id = COALESCE(task.chat_input_task_id, task.id)
       AND input.role = 'user'
@@ -1733,8 +1788,21 @@ WHERE workspace_id = $1
   AND creator_id = $2
   AND agent_id = $3
   AND status = 'active'
+  -- A session a guest has written into is no longer the creator's private
+  -- conversation; never hand it back as one.
+  AND NOT zbs_has_guest_history
 ORDER BY created_at ASC
 LIMIT 1;
+
+-- name: MarkChatSessionGuestHistory :exec
+-- Sticky guest-provenance fence. Set in the same transaction that persists a
+-- guest-authored message; never cleared by archive, grant revocation, route
+-- rotation, or later member messages. Group sessions are shared by design and
+-- keep their existing readers (the installer plus the agent owner), so the
+-- fence applies to every other chat type.
+UPDATE chat_session SET zbs_has_guest_history = true
+WHERE id = $1
+  AND zbs_source_channel_chat_type IS DISTINCT FROM 'group';
 
 -- ─── Per-message triage state (flag = needs action, handled = dealt with) ───
 --

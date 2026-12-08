@@ -80,6 +80,63 @@ func TestPATCache_SetGetInvalidate(t *testing.T) {
 	}
 }
 
+// A lookup that read the token before its revocation committed must not
+// re-cache it after Invalidate, whichever write lands first.
+func TestPATCache_StaleFillCannotOutliveInvalidate(t *testing.T) {
+	rdb := newRedisTestClient(t)
+	c := NewPATCache(rdb)
+	ctx := context.Background()
+
+	// The stale fill lands after the revocation.
+	c.Invalidate(ctx, "hash-A")
+	c.Set(ctx, "hash-A", "user-A", AuthCacheTTL)
+	if v, ok := c.Get(ctx, "hash-A"); ok {
+		t.Fatalf("a fill after Invalidate must not re-cache the token, got %q", v)
+	}
+
+	// The stale fill lands before the revocation.
+	c.Set(ctx, "hash-B", "user-B", AuthCacheTTL)
+	c.Invalidate(ctx, "hash-B")
+	if v, ok := c.Get(ctx, "hash-B"); ok {
+		t.Fatalf("Invalidate must replace an earlier fill, got %q", v)
+	}
+
+	ttl, err := rdb.TTL(ctx, patCacheKey("hash-A")).Result()
+	if err != nil {
+		t.Fatalf("TTL: %v", err)
+	}
+	if ttl <= 0 || ttl > AuthCacheTTL+time.Second {
+		t.Fatalf("revoked marker TTL = %v, want ~%v", ttl, AuthCacheTTL)
+	}
+}
+
+// Servers still on v1 return any present v1 value as the token's user id, so
+// the revoked marker must stay out of v1 keys, and Invalidate must clear the
+// v1 entry those servers filled.
+func TestPATCache_InvalidateClearsLegacyKeyWithoutWritingIt(t *testing.T) {
+	rdb := newRedisTestClient(t)
+	c := NewPATCache(rdb)
+	ctx := context.Background()
+
+	legacy := legacyPATCacheKey("hash-A")
+	if err := rdb.Set(ctx, legacy, "user-A", AuthCacheTTL).Err(); err != nil {
+		t.Fatalf("seed legacy key: %v", err)
+	}
+	c.Invalidate(ctx, "hash-A")
+	if n, err := rdb.Exists(ctx, legacy).Result(); err != nil || n != 0 {
+		t.Fatalf("legacy key exists = %d (err %v), want deleted", n, err)
+	}
+
+	c.Invalidate(ctx, "hash-B")
+	if n, err := rdb.Exists(ctx, legacyPATCacheKey("hash-B")).Result(); err != nil || n != 0 {
+		t.Fatalf("Invalidate wrote a legacy key (exists = %d, err %v)", n, err)
+	}
+	c.Set(ctx, "hash-C", "user-C", AuthCacheTTL)
+	if n, err := rdb.Exists(ctx, legacyPATCacheKey("hash-C")).Result(); err != nil || n != 0 {
+		t.Fatalf("Set wrote a legacy key (exists = %d, err %v)", n, err)
+	}
+}
+
 // TestPATCache_TTL pins the contract that entries expire on AuthCacheTTL so
 // the auth middleware refreshes last_used_at at most once per window.
 //
@@ -166,5 +223,51 @@ func TestPATCache_Set_RespectsClampedTTL(t *testing.T) {
 	c.Set(ctx, "hash-neg", "user-neg", -time.Second)
 	if _, ok := c.Get(ctx, "hash-neg"); ok {
 		t.Fatal("negative-TTL Set must not cache")
+	}
+}
+
+// A plain entry written without the non-shadow marker (an older replica) must
+// read as a miss so the middleware re-verifies the owner.
+func TestPATCacheHit_RequiresMatchingNonShadowMarker(t *testing.T) {
+	str := func(v string) *redis.StringCmd { return redis.NewStringResult(v, nil) }
+	missing := redis.NewStringResult("", redis.Nil)
+	cases := []struct {
+		name          string
+		entry, marker *redis.StringCmd
+		wantOK        bool
+	}{
+		{"entry and marker", str("u1"), str("u1"), true},
+		{"entry without marker", str("u1"), missing, false},
+		{"marker for another user", str("u1"), str("u2"), false},
+		{"no entry", missing, str("u1"), false},
+		{"empty entry", str(""), str(""), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := patCacheHit(tc.entry, tc.marker)
+			if ok != tc.wantOK || (ok && got != "u1") {
+				t.Fatalf("got (%q, %v), want ok=%v", got, ok, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestPATCache_PlainEntryWithoutMarkerMisses(t *testing.T) {
+	rdb := newRedisTestClient(t)
+	c := NewPATCache(rdb)
+	ctx := context.Background()
+	if err := rdb.Set(ctx, patCacheKey("hash-old"), "user-old", AuthCacheTTL).Err(); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, ok := c.Get(ctx, "hash-old"); ok {
+		t.Fatal("entry without non-shadow marker must miss")
+	}
+	c.Set(ctx, "hash-old", "user-old", AuthCacheTTL)
+	if v, ok := c.Get(ctx, "hash-old"); !ok || v != "user-old" {
+		t.Fatalf("expected hit after Set, got (%q, %v)", v, ok)
+	}
+	c.Invalidate(ctx, "hash-old")
+	if n, _ := rdb.Exists(ctx, patCacheKey("hash-old"), patNonShadowKey("hash-old")).Result(); n != 0 {
+		t.Fatalf("invalidate left %d keys", n)
 	}
 }

@@ -193,10 +193,15 @@ func (h *Handler) RevokeTelegramInstallation(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "failed to load installation")
 		return
 	}
-	if err := h.TelegramInstall.Revoke(r.Context(), instUUID); err != nil {
+	revokerUUID, ok := parseUUIDOrBadRequest(w, userID, "user id")
+	if !ok {
+		return
+	}
+	if err := h.TelegramInstall.Revoke(r.Context(), instUUID, revokerUUID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to revoke installation")
 		return
 	}
+	h.CancelUninstalledGuestTasks(r, wsUUID, instUUID)
 	h.publish(protocol.EventTelegramInstallationRevoked, uuidToString(wsUUID), "user", userID, map[string]any{
 		"id": uuidToString(instUUID),
 	})
@@ -252,6 +257,8 @@ func (h *Handler) RedeemTelegramBindingToken(w http.ResponseWriter, r *http.Requ
 			writeError(w, http.StatusConflict, "this Telegram account is already bound to a different Multica user")
 		case errors.Is(err, telegram.ErrBindingNotWorkspaceMember):
 			writeError(w, http.StatusForbidden, "binding refused (are you a workspace member?)")
+		case errors.Is(err, telegram.ErrBindingNotAllowed):
+			writeError(w, http.StatusForbidden, "you do not have permission to use this agent")
 		default:
 			writeError(w, http.StatusInternalServerError, "failed to redeem token")
 		}

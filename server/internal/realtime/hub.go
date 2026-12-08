@@ -18,6 +18,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/zbs/credential"
 )
 
 // MembershipChecker verifies a user belongs to a workspace.
@@ -37,6 +38,7 @@ type SlugResolver func(ctx context.Context, slug string) (workspaceID string, er
 // PATResolver resolves a Personal Access Token to a user ID.
 type PATResolver interface {
 	ResolveToken(ctx context.Context, token string) (userID string, ok bool)
+	IsShadowUser(ctx context.Context, userID string) (bool, error)
 }
 
 // ScopeAuthorizer decides whether a connection (identified by userID +
@@ -56,11 +58,12 @@ func init() {
 	trustedProxies.Store(loadTrustedProxies())
 }
 
+// loadAllowedOrigins mirrors the router's CORS allowlist (CORS_ALLOWED_ORIGINS,
+// then FRONTEND_ORIGIN). The router overrides it at startup via
+// SetAllowedOrigins so HTTP CORS and the WebSocket origin check share one list;
+// this only seeds a value so checkOrigin never loads an empty atomic.Value.
 func loadAllowedOrigins() []string {
-	raw := strings.TrimSpace(os.Getenv("ALLOWED_ORIGINS"))
-	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
-	}
+	raw := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
 	if raw == "" {
 		raw = strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN"))
 	}
@@ -599,6 +602,16 @@ func (h *Hub) SendToUser(userID string, message []byte, excludeWorkspace ...stri
 	h.fanoutUser(userID, message, exclude, "")
 }
 
+// SendToUserInWorkspace delivers message only to userID's connections bound to
+// workspaceID. Use it for workspace-scoped private data (chat transcripts) so
+// it never lands on a socket the user opened for a different workspace.
+func SendToUserInWorkspace(b Broadcaster, userID, workspaceID string, message []byte) {
+	if b == nil || userID == "" || workspaceID == "" {
+		return
+	}
+	b.BroadcastToScope(ScopeWorkspaceMember, WorkspaceMemberScopeID(workspaceID, userID), message)
+}
+
 // Broadcast sends a message to every connected client (daemon events).
 func (h *Hub) Broadcast(message []byte) {
 	h.broadcast <- message
@@ -607,6 +620,10 @@ func (h *Hub) Broadcast(message []byte) {
 // fanoutUser delivers a message to all clients in the user scope, optionally
 // excluding clients in excludeWorkspace and deduping against eventID.
 func (h *Hub) fanoutUser(userID string, message []byte, excludeWorkspace, eventID string) {
+	if isAccountDeletedFrame(userID, message) {
+		h.DisconnectUser(userID, message)
+		return
+	}
 	key := sk(ScopeUser, userID)
 	h.mu.RLock()
 	clients := h.rooms[key]
@@ -708,8 +725,17 @@ func authenticateToken(tokenStr string, pr PATResolver, ctx context.Context) (st
 		if !ok {
 			return "", `{"error":"invalid token"}`
 		}
+		if shadowCredential(pr, ctx, uid) {
+			return "", `{"error":"invalid token"}`
+		}
+		if msg := accountDeletedMessage(ctx, uid); msg != "" {
+			return "", msg
+		}
 		if auth.IsTemporarilyDisabledUserID(uid) {
-			return "", `{"error":"account disabled"}`
+			return "", wsAccountDisabledMessage
+		}
+		if msg := accessDeniedMessage(ctx, uid, ""); msg != "" {
+			return "", msg
 		}
 		return uid, ""
 	}
@@ -734,10 +760,69 @@ func authenticateToken(tokenStr string, pr PATResolver, ctx context.Context) (st
 		return "", `{"error":"invalid claims"}`
 	}
 	email, _ := claims["email"].(string)
+	if shadowCredential(pr, ctx, uid) {
+		return "", `{"error":"invalid token"}`
+	}
+	if credential.ReservedEmail(email) {
+		return "", `{"error":"invalid token"}`
+	}
+	if msg := accountDeletedMessage(ctx, uid); msg != "" {
+		return "", msg
+	}
 	if auth.IsTemporarilyDisabledUser(uid, email) {
-		return "", `{"error":"account disabled"}`
+		return "", wsAccountDisabledMessage
+	}
+	if msg := accessDeniedMessage(ctx, uid, email); msg != "" {
+		return "", msg
 	}
 	return uid, ""
+}
+
+const (
+	wsAccountDisabledMessage   = `{"error":"account disabled"}`
+	wsAccessCheckFailedMessage = `{"error":"failed to verify account access"}`
+)
+
+// accountDeletedMessage refuses a WebSocket caller whose account has been
+// deleted (MUL-10578).
+func accountDeletedMessage(ctx context.Context, userID string) string {
+	err := auth.CheckAccountNotDeleted(ctx, userID)
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, auth.ErrAccountDeleted):
+		return auth.AccountDeletedBody
+	default:
+		slog.Error("realtime: account state check failed", "user_id", userID, "error", err)
+		return wsAccessCheckFailedMessage
+	}
+}
+
+// accessDeniedMessage applies ACCESS_ALLOWED_EMAILS to a WebSocket caller.
+func accessDeniedMessage(ctx context.Context, userID, email string) string {
+	err := auth.CheckUserAccess(ctx, userID, email)
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, auth.ErrAccessNotAllowed):
+		return auth.AccessNotAllowedBody
+	default:
+		slog.Error("realtime: access allowlist check failed", "user_id", userID, "error", err)
+		return wsAccessCheckFailedMessage
+	}
+}
+
+// handshakeAuthStatus maps an authenticateToken error to the HTTP status of
+// a cookie-authenticated handshake: a valid credential the instance refuses
+// is 403, a failed access check is retryable 503, anything else is 401.
+func handshakeAuthStatus(errMsg string) int {
+	switch errMsg {
+	case wsAccountDisabledMessage, auth.AccessNotAllowedBody:
+		return http.StatusForbidden
+	case wsAccessCheckFailedMessage:
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusUnauthorized
 }
 
 // firstMessageAuth reads the first WebSocket message expecting an auth payload.
@@ -816,11 +901,7 @@ func HandleWebSocket(hub *Hub, mc MembershipChecker, pr PATResolver, resolveSlug
 	if cookie, err := r.Cookie(auth.AuthCookieName); err == nil && cookie.Value != "" {
 		uid, errMsg := authenticateToken(cookie.Value, pr, r.Context())
 		if errMsg != "" {
-			status := http.StatusUnauthorized
-			if errMsg == `{"error":"account disabled"}` {
-				status = http.StatusForbidden
-			}
-			http.Error(w, errMsg, status)
+			http.Error(w, errMsg, handshakeAuthStatus(errMsg))
 			return
 		}
 		member, lookupErr := checkMembership(mc, uid, workspaceID)

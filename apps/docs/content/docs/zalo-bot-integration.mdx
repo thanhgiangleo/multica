@@ -1,0 +1,117 @@
+---
+title: Zalo Bot
+description: Connect a Multica agent to a Zalo Bot for private chats, group mentions, and issues.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+One Zalo Bot connects to one Multica agent. Create a separate Bot for each agent that needs its own identity.
+
+## Before you start
+
+- A workspace owner or admin must connect the Bot.
+- The API server must reach `https://bot-api.zaloplatforms.com` over HTTPS (or a trusted HTTPS endpoint set with `MULTICA_ZALO_API_BASE_URL`).
+- Create a Bot on [Zalo Bot Platform](https://bot.zaloplatforms.com) and copy its token. Treat it as a password. Remove any existing webhook for this Bot: Multica uses `getUpdates` long polling instead.
+
+<Callout type="warning">
+Never paste a Bot token into a chat, issue, log, or repository. If exposed, rotate it on Zalo Bot Platform and reconnect the Bot in Multica.
+</Callout>
+
+## Connect the Bot
+
+1. In Multica, open **Agents**, select an agent, then open **Integrations**.
+2. Select **Connect Zalo**, paste the Bot token, and select **Connect**.
+3. Multica verifies the token with Zalo, rejects a webhook conflict, encrypts the token, and starts a supervised polling connection. A Bot already connected to another agent or workspace must be disconnected there first.
+
+View connected Bots in **Settings → Messaging → Zalo**. Owners and admins can disconnect them; disconnecting revokes all guest access, and existing Multica conversations remain available.
+
+## First message and account binding
+
+Message the Bot privately to get a single-use account-binding link. Open it, sign in as a member of the same Multica workspace, then send your message again. Links expire after 15 minutes; send a new private message for another link. In a group, the Bot asks you to switch to a private chat instead of posting the binding link publicly. Membership and permission to invoke the agent are checked for every message; people without a Multica account can use the Bot only as [guests](#guest-access). The agent owner can view Zalo conversations in Multica without sending to them.
+
+## Messages and limits
+
+- Private text messages reach the agent without a mention. In a group, explicitly @-mention the Bot by its displayed name on **each** message. Unaddressed group messages do not start a run, but up to 10 recent group lines (text, or `[Image]` plus caption; never photo URLs) may be included as context with the next mention that is not a command. Each private chat or group has its own Multica Chat; no forum-topic isolation or native reply quoting is supported.
+- `/new` starts a new Chat; `/clear` starts fresh agent-visible context in the current Chat. Add text after either command to send a first turn. `/issue <title>` creates an issue; subsequent lines become its description. Commands are not normal Chat turns.
+- Inbound images with captions can reach the agent **when attachment storage is configured**. Other inbound files, video, and audio are not supported. Without attachment storage, a bound member allowed to use the agent gets an unsupported notice; other senders get no reply. If storage is configured but the image download or upload fails, the agent still receives an `[Image]` placeholder and any caption.
+- The Bot sends one typing indication when a message is accepted; Zalo does not document how long it lasts, so it may disappear before a long run finishes. Final text is sent as plain messages, split when long; Zalo messages are **not edited** to stream text. Final replies are text only. Zalo's Bot API `sendPhoto` takes a public photo URL, but Multica does not send photos or other files to Zalo today; agent attachments remain available in Multica.
+- Fetched inbound messages are saved in a local database inbox before processing. This permits retry after persistence, including after a process restart; it does not recover an update lost before it was saved and does not promise exactly-once delivery.
+
+## Guest access
+
+Guest access lets the agent's owner give someone without a Multica account, such as a client or partner, permission to talk to this agent through the Bot.
+
+<Callout type="warning">
+A guest's messages run the agent with its normal tools, skills, and runtime, exactly as a member's would. Granting guest access means letting that person use this agent. Invite only people you trust with it.
+</Callout>
+
+### Invite a guest
+
+Only the agent's owner can invite or revoke guests. Workspace owners and admins who do not own the agent cannot, and neither can the member who connected the Bot. Guests can be invited only when the whole workspace may run the agent (**Who can run this agent** set to **Workspace**). For an agent limited to its owner or to specific people, Multica refuses to create an invite. In that case the **Guest access** panel shows "Guests follow this agent's permission. Share the agent with the whole workspace to invite guests." and disables the guest name field and **Create invite**; existing guests and invites can still be revoked.
+
+1. Open **Agents**, select the agent, and open **Integrations**. The **Guest access** panel appears under the connected Zalo Bot.
+2. Enter a guest name (required, up to 80 characters). It labels the guest in Multica and is visible to the owner.
+3. Select **Create invite**. The invite code is shown once: copy the `/pair` command or the code before closing the dialog. It cannot be displayed again.
+4. Send it to the guest privately.
+
+An invite works once and expires after 24 hours. Until it is used, you can revoke it from the **Invites** list. An invite also stops working if the agent is archived or gets a different owner.
+
+### Pair as a guest
+
+Pairing happens only in a private chat with the Bot. The guest sends the command as a plain text message (not as an image caption):
+
+```text
+/pair <invite-code>
+```
+
+The Bot confirms the pairing, or answers that the invitation is invalid or expired. Messages that carry a pairing command never reach the agent or the conversation history. An invite code pasted on its own, without a command, never pairs anyone: anywhere it appears, in a private chat or a group, in message text or an image caption, it is replaced with `[redacted]` before it is stored or shown to the agent. This also applies when the code is glued to other text, such as `invite-<code>`. Only `/pair` pairs.
+
+Never post an invite code in a group. Pairing in a group is refused: the Bot discards the message silently, but everyone in the group may already have seen the code. If that happens, revoke the invite and create a new one.
+
+Pairing attempts are rate limited, mistyped codes included: about five per sender every 15 minutes. When that limit is reached, or pairing cannot be checked right now, the Bot replies that pairing is temporarily unavailable; try again in a few minutes. Until the window passes, even a correct code is not accepted.
+
+### What guests can do
+
+- Chat with the agent in a private chat with the Bot, and in groups the Bot belongs to. In groups the same rules apply as for members: @-mention the Bot by its displayed name on each message.
+- Use `/new` and `/clear`.
+
+Group conversation context is shared with everyone in the group, guests included: the group's continued Multica chat, recent group messages, and the Bot's replies. Keep this in mind before adding a guest to a group, or before adding the Bot to a group that has guests.
+
+Guests cannot use `/issue`; it is ignored. Their turns run without any member's personal MCP connections. Guests follow the agent's run permission as ordinary members do: a guest can use the agent only while it is shared with the whole workspace. If the agent is later limited to its owner or to specific people, guests are blocked from their next message, which is ignored silently, as for a member without permission. Their grants are kept, and sharing the agent with the workspace again lets them back in.
+
+A member account link always takes precedence over a guest grant. A Zalo account that is already linked to a member cannot pair as a guest, and once it is linked, it acts as that member.
+
+### Visibility
+
+A private chat between a guest and the Bot is visible only to the agent's current owner, read-only. Other members, including workspace admins and the member who connected the Bot, cannot open it. A group chat stays visible to the member who connected the Bot and to the agent's owner even after a guest posts in it.
+
+### Revoke access
+
+In **Guests**, select **Revoke** next to a guest. The Bot stops accepting the guest's new messages and does not deliver replies still pending for them. Multica also stops the guest's queued and running agent runs, on a best-effort basis. Chat history and attachments are kept. Revoking cannot be undone; to restore access, create a new invite.
+
+If the agent's owner leaves or is removed from the workspace, every guest of that agent is revoked, every open invite for it stops working, and the guests' queued and running runs are stopped, on a best-effort basis. Chat history, attachments, and the guest records are kept. A new owner has to invite guests again.
+
+Disconnecting the Bot revokes every guest and every open invite of that connection and stops runs its guests started; connecting again does not restore them. In the app, switching to a different Bot means disconnecting first, so guests must be invited again. If a different Bot token is connected to the agent without disconnecting first (through the API), guest grants and open invites are kept, but member account links to the previous Bot are cleared and members link again. Guest grants are matched by the sender ID that Zalo reports to the Bot. Multica does not assume that Zalo reports the same ID to every Bot: if the new Bot sees a different ID, the guest's earlier pairing no longer matches, and the guest must pair again with a new invite.
+
+## Self-hosting
+
+Configure a stable encryption key before starting the API server:
+
+```dotenv
+MULTICA_ZALO_SECRET_KEY=<base64-encoded 32-byte key>
+# Optional: trusted HTTPS Bot API endpoint; leave empty for Zalo's default.
+MULTICA_ZALO_API_BASE_URL=
+```
+
+Generate the key with `openssl rand -base64 32`. Losing or replacing it makes previously stored Bot tokens unreadable; reconnect those Bots. `MULTICA_APP_URL` (or `FRONTEND_ORIGIN`) must be reachable by members for account-binding links. For inbound images, configure [attachment storage](/environment-variables#attachment-storage). Keep credentials out of logs and repository files.
+
+## Troubleshooting
+
+- **Verification cannot reach Zalo**: check server network and proxy configuration before replacing the token. A rejected token, a network failure, and an existing webhook are different errors.
+- **Bot already connected**: disconnect it from the previous agent or workspace, then try again.
+- **No group reply**: explicitly @-mention the Bot using its displayed name; binding is completed in a private chat.
+- **Inbound image ignored**: check that attachment storage is configured; without it, only bound members allowed to use the agent get an unsupported notice. If the agent sees only `[Image]`, check server logs and storage connectivity.
+- **Agent file missing in Zalo**: expected. Zalo receives text only; open the conversation in Multica for attachments.
+- **Agent does not run**: check workspace membership, agent permissions, archive status, and [runtime](/daemon-runtimes) availability.
+
+See [Chat integrations](/channels) for platform differences and [Chat](/chat) for conversations and runs.

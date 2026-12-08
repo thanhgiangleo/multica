@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -92,6 +93,7 @@ type fakeSessionQueries struct {
 	lastReplyTarget       db.UpdateChannelChatSessionBindingReplyTargetParams
 	contextReplyTargets   int
 	lastContextReply      db.SetChannelChatContextReplyTargetParams
+	guestHistoryMarked    []pgtype.UUID
 	lockedWorkspace       int    // count of LockWorkspaceForChatSessionCreate calls
 	lastConfig            []byte // config of the most recent CreateChannelChatSessionBinding
 	attachments           []db.CreateAttachmentParams
@@ -102,6 +104,8 @@ type fakeSessionQueries struct {
 	issueMediaMarkdown    string
 	issueMediaBase        pgtype.Text
 	issueMediaDescription string
+	issueMediaMaxChars    int32
+	issueMediaErr         error
 	reconcilerOwnedKeys   map[string]bool
 	issueLookupErr        error
 	initializedMediaTitle string
@@ -152,6 +156,19 @@ func (f *fakeSessionQueries) CreateChatSession(_ context.Context, arg db.CreateC
 	f.createdSessions++
 	f.lastSessionCreate = arg
 	return db.ChatSession{ID: uid(f.nextSession)}, nil
+}
+
+func (f *fakeSessionQueries) MarkChatSessionGuestHistory(_ context.Context, id pgtype.UUID) error {
+	f.guestHistoryMarked = append(f.guestHistoryMarked, id)
+	return nil
+}
+
+func (f *fakeSessionQueries) SetChatSessionChannelSource(_ context.Context, arg db.SetChatSessionChannelSourceParams) (db.ChatSession, error) {
+	return db.ChatSession{
+		ID:                    arg.ID,
+		SourceChannelType:     arg.SourceChannelType,
+		SourceChannelChatType: arg.SourceChannelChatType,
+	}, nil
 }
 
 func (f *fakeSessionQueries) CreateChannelChatSessionBinding(_ context.Context, arg db.CreateChannelChatSessionBindingParams) (db.ChannelChatSessionBinding, error) {
@@ -276,9 +293,13 @@ func (f *fakeSessionQueries) UpdateChatMessageContentForChannelMedia(_ context.C
 }
 
 func (f *fakeSessionQueries) MaterializeIssueChannelMediaMarkdown(_ context.Context, arg db.MaterializeIssueChannelMediaMarkdownParams) (db.Issue, error) {
-	f.issueMediaMarkdown = arg.Markdown.String
+	f.issueMediaMarkdown = arg.Markdown
 	f.issueMediaBase = arg.BaseDescription
 	f.issueMediaDescription = arg.Description
+	f.issueMediaMaxChars = arg.MaxChars
+	if f.issueMediaErr != nil {
+		return db.Issue{}, f.issueMediaErr
+	}
 	return db.Issue{ID: arg.ID, WorkspaceID: arg.WorkspaceID}, nil
 }
 
@@ -1131,6 +1152,38 @@ func TestBindMediaRefs_CreatesIssueOwnedAttachments(t *testing.T) {
 	}
 }
 
+// No row from the materialization means the description has no room for the
+// Markdown; the attachments are still bound to the issue.
+func TestBindMediaRefs_KeepsIssueAttachmentsWhenTheDescriptionIsFull(t *testing.T) {
+	f := newFake()
+	f.issueMediaErr = pgx.ErrNoRows
+	s := newTestSession(f)
+	err := s.BindMediaRefs(context.Background(), BindMediaInput{
+		MessageID:   uid(42),
+		SessionID:   uid(1),
+		WorkspaceID: uid(9),
+		Sender:      uid(7),
+		IssueID:     uid(8),
+		Body:        "[Image]",
+		MediaRefs: []channel.MediaRef{{
+			Type: channel.MsgTypeImage, StorageKey: "lark/cli/full.png", StorageURL: "https://cdn.example.test/lark/cli/full.png",
+			Filename: "full.png", MimeType: "image/png", SizeBytes: 3, InlinePlaceholder: "[Image]",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("BindMediaRefs: %v", err)
+	}
+	if f.issueMediaMaxChars != fieldlimit.IssueDescriptionMaxChars {
+		t.Fatalf("materialization limit = %d, want %d", f.issueMediaMaxChars, fieldlimit.IssueDescriptionMaxChars)
+	}
+	if len(f.attachments) != 1 || f.attachments[0].IssueID != uid(8) {
+		t.Fatalf("attachment must stay on the issue: %+v", f.attachments)
+	}
+	if f.mediaCleared != 1 {
+		t.Fatalf("media pending marker clears = %d, want 1", f.mediaCleared)
+	}
+}
+
 func TestBindMediaRefs_UsesGeneratedFilenameInIssueMarkdown(t *testing.T) {
 	f := newFake()
 	s := newTestSession(f)
@@ -1410,5 +1463,74 @@ func TestAppendUserMessage_ReplyTargetSenderNullWhenAbsent(t *testing.T) {
 	}
 	if f.lastContextReply.LastSenderID.Valid {
 		t.Errorf("absent sender must be NULL; got %+v", f.lastContextReply.LastSenderID)
+	}
+}
+
+func TestGuestMessagesMarkSessionGuestHistoryInTransaction(t *testing.T) {
+	f := newFake()
+	s := newTestSession(f)
+	started, err := s.StartSession(context.Background(), StartSessionInput{
+		EnsureSessionInput: EnsureSessionInput{
+			WorkspaceID: uid(2), AgentID: uid(3), InstallationID: uid(1), Sender: uid(7),
+			BindingKey: "group", ChatType: channel.ChatTypeGroup,
+		},
+		Initiator: uid(8), InitiatorGuestGeneration: 2, Body: "guest first", PersistMessage: true,
+	})
+	if err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+	if _, err := s.AppendUserMessage(context.Background(), AppendInput{SessionID: uid(1), Sender: uid(7), Body: "member"}); err != nil {
+		t.Fatalf("member AppendUserMessage: %v", err)
+	}
+	if _, err := s.AppendUserMessage(context.Background(), AppendInput{SessionID: uid(1), Sender: uid(8), SenderGuestGeneration: 3, Body: "guest later"}); err != nil {
+		t.Fatalf("guest AppendUserMessage: %v", err)
+	}
+	if len(f.guestHistoryMarked) != 2 || f.guestHistoryMarked[0] != started.SessionID || f.guestHistoryMarked[1] != uid(1) {
+		t.Fatalf("guest history marks=%v, want started session then appended guest session", f.guestHistoryMarked)
+	}
+}
+
+// Channel media is never refused for storage; the server's hook only records
+// it, once the attachments are committed (MUL-9489).
+func TestBindMediaRefs_RunsMediaStoredHookAfterCommit(t *testing.T) {
+	var stored []pgtype.UUID
+	var deadlines []bool
+	SetMediaStoredHook(func(ctx context.Context, workspaceID pgtype.UUID) {
+		stored = append(stored, workspaceID)
+		_, ok := ctx.Deadline()
+		deadlines = append(deadlines, ok)
+	})
+	t.Cleanup(func() { SetMediaStoredHook(nil) })
+
+	f := newFake()
+	s := newTestSession(f)
+	res, err := s.AppendUserMessage(context.Background(), AppendInput{SessionID: uid(1), Sender: uid(7), Body: "[File]", MessageID: "om_file"})
+	if err != nil {
+		t.Fatalf("AppendUserMessage: %v", err)
+	}
+	if err := s.BindMediaRefs(context.Background(), BindMediaInput{
+		MessageID: res.MessageID, SessionID: uid(1), WorkspaceID: uid(9), Sender: uid(7), Body: "[File]",
+		MediaRefs: []channel.MediaRef{{
+			Type: channel.MsgTypeFile, StorageKey: "slack/f.pdf", StorageURL: "https://cdn.example.test/slack/f.pdf",
+			Filename: "f.pdf", MimeType: "application/pdf", SizeBytes: 10,
+		}},
+	}); err != nil {
+		t.Fatalf("BindMediaRefs: %v", err)
+	}
+	if len(stored) != 1 || stored[0] != uid(9) {
+		t.Fatalf("hook calls = %+v, want one for the workspace", stored)
+	}
+	// The hook runs on a bounded budget so it cannot hold up the task start.
+	if !deadlines[0] {
+		t.Fatal("hook context has no deadline")
+	}
+	// A bind without media stores nothing and records nothing.
+	if err := s.BindMediaRefs(context.Background(), BindMediaInput{
+		MessageID: res.MessageID, SessionID: uid(1), WorkspaceID: uid(9), Sender: uid(7), Body: "[File]",
+	}); err != nil {
+		t.Fatalf("BindMediaRefs without media: %v", err)
+	}
+	if len(stored) != 1 {
+		t.Fatalf("hook calls = %d after an empty bind, want 1", len(stored))
 	}
 }

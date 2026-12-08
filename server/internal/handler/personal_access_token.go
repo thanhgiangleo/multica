@@ -63,11 +63,15 @@ type CreatePATRequest struct {
 // 24-hour scoped credential into permanent account access.
 func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Request) {
 	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, "this endpoint is only available to human actors")
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
 	userID, ok := requireUserID(w, r)
 	if !ok {
+		return
+	}
+
+	if !h.requireNonShadowUser(w, r, userID) {
 		return
 	}
 
@@ -161,12 +165,14 @@ type RenewPATResponse struct {
 // the next cache miss without an explicit invalidation.
 //
 // Only mul_ PATs may be renewed: a cookie/JWT session has no PAT row to
-// extend, and an mat_ task token is single-purpose and short-lived. mcn_
-// cloud-node PATs are owned by Multica Cloud Fleet, not us — we don't even
-// see the expiry locally.
+// extend, and an mat_ task token is single-purpose and short-lived.
 func (h *Handler) RenewCurrentPersonalAccessToken(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
+		return
+	}
+
+	if !h.requireNonShadowUser(w, r, userID) {
 		return
 	}
 

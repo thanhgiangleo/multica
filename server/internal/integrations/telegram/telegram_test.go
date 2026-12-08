@@ -450,6 +450,113 @@ func TestGetWebhookInfo(t *testing.T) {
 	}
 }
 
+func TestBotAPIRoutesThroughConfiguredRelay(t *testing.T) {
+	const (
+		botToken = "123:secret"
+		relayKey = "relay-secret"
+	)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/dynamic/getMe" {
+			t.Fatalf("path = %q, want /v1/dynamic/getMe", r.URL.Path)
+		}
+		if strings.Contains(r.RequestURI, botToken) {
+			t.Fatalf("request URL exposed bot token: %q", r.RequestURI)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer "+relayKey {
+			t.Fatalf("Authorization = %q, want relay bearer token", got)
+		}
+		if got := r.Header.Get(relayTokenHeader); got != botToken {
+			t.Fatalf("%s = %q, want bot token", relayTokenHeader, got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"id":123,"is_bot":true,"first_name":"Relay Bot","username":"relay_bot"}}`))
+	}))
+	defer srv.Close()
+
+	t.Setenv(relayURLEnv, srv.URL+"/v1/dynamic/")
+	t.Setenv(relayAPIKeyEnv, relayKey)
+	me, err := newBotAPI("", botToken, srv.Client()).GetMe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if me.ID != 123 || me.Username != "relay_bot" {
+		t.Fatalf("getMe result = %+v", me)
+	}
+}
+
+func TestBotAPIDownloadsFileThroughConfiguredRelay(t *testing.T) {
+	const (
+		botToken = "123:secret"
+		relayKey = "relay-secret"
+	)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer "+relayKey {
+			t.Fatalf("Authorization = %q", got)
+		}
+		if got := r.Header.Get(relayTokenHeader); got != botToken {
+			t.Fatalf("%s = %q", relayTokenHeader, got)
+		}
+		switch r.URL.Path {
+		case "/v1/dynamic/getFile":
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"file_id":"f","file_path":"photos/p.jpg"}}`))
+		case "/v1/dynamic/downloadFile":
+			var body struct {
+				FilePath string `json:"file_path"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.FilePath != "photos/p.jpg" {
+				t.Fatalf("download body = %+v, err = %v", body, err)
+			}
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("jpeg"))
+		default:
+			t.Fatalf("path = %q", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv(relayURLEnv, srv.URL+"/v1/dynamic")
+	t.Setenv(relayAPIKeyEnv, relayKey)
+	api := newBotAPI("", botToken, srv.Client())
+	file, err := api.GetFile(context.Background(), "f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, contentType, err := api.DownloadFile(context.Background(), file.FilePath, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "jpeg" || contentType != "image/jpeg" {
+		t.Fatalf("data=%q contentType=%q", data, contentType)
+	}
+}
+
+func TestBotAPIDownloadRejectsUnsafeFilePath(t *testing.T) {
+	_, _, err := newBotAPI("https://api.example.test", "123:secret", nil).DownloadFile(context.Background(), "../secret", 1024)
+	if err == nil || !strings.Contains(err.Error(), "invalid file path") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestBotAPIRejectsPartialRelayConfiguration(t *testing.T) {
+	t.Setenv(relayURLEnv, "https://relay.example.test/v1/dynamic")
+	t.Setenv(relayAPIKeyEnv, "")
+
+	_, err := newBotAPI("", "123:secret", nil).GetMe(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "must be set together") {
+		t.Fatalf("error = %v, want paired relay configuration error", err)
+	}
+}
+
+func TestBotAPIRejectsInsecureRelayURL(t *testing.T) {
+	t.Setenv(relayURLEnv, "http://relay.example.test/v1/dynamic")
+	t.Setenv(relayAPIKeyEnv, "relay-secret")
+
+	_, err := newBotAPI("", "123:secret", nil).GetMe(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "must be an HTTPS URL") {
+		t.Fatalf("error = %v, want HTTPS validation error", err)
+	}
+}
+
 func TestTransportErrorDoesNotExposeBotToken(t *testing.T) {
 	transportErr := errors.New("dial tcp 123:secret@example.test:443: connection refused")
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -605,7 +712,7 @@ func TestSenderUsesCurrentReplyParametersOnlyOnFirstChunk(t *testing.T) {
 	}
 }
 
-func TestDispatchUnsupportedMediaInAddressedGroupPreservesTopicAndReply(t *testing.T) {
+func TestDispatchUnsupportedStickerInAddressedGroupPreservesTopicAndReply(t *testing.T) {
 	var got []sendMessageParams
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body sendMessageParams
@@ -725,5 +832,174 @@ func TestInboundBareControlKeepsSelectedXMLContext(t *testing.T) {
 				t.Fatalf("XML quote not preserved: %q", msg.Text)
 			}
 		}
+	}
+}
+
+func TestDispatchForwardsBareControlCommands(t *testing.T) {
+	ada := &User{ID: 111, FirstName: "Ada"}
+	bob := &User{ID: 222, FirstName: "Bob"}
+
+	cases := []struct {
+		name           string
+		chat           Chat
+		seedRecent     bool
+		text           string
+		entities       []MessageEntity
+		wantHandled    bool
+		wantCommand    string
+		wantText       string
+		wantForceFresh bool
+		wantRecent     bool
+	}{
+		{
+			name:        "private bare /new",
+			chat:        Chat{ID: 555, Type: "private"},
+			text:        "/new",
+			wantHandled: true,
+			wantCommand: "/new",
+			wantText:    "",
+		},
+		{
+			name:        "private /new with bot suffix",
+			chat:        Chat{ID: 555, Type: "private"},
+			text:        "/new@my_bot",
+			wantHandled: true,
+			wantCommand: "/new",
+			wantText:    "",
+		},
+		{
+			name:           "private bare /clear",
+			chat:           Chat{ID: 555, Type: "private"},
+			text:           "/clear",
+			wantHandled:    true,
+			wantCommand:    "/clear",
+			wantText:       "",
+			wantForceFresh: true,
+		},
+		{
+			name:           "private /clear with bot suffix",
+			chat:           Chat{ID: 555, Type: "private"},
+			text:           "/clear@my_bot",
+			wantHandled:    true,
+			wantCommand:    "/clear",
+			wantText:       "",
+			wantForceFresh: true,
+		},
+		{
+			name:        "group /new with bot suffix and recent context",
+			chat:        Chat{ID: -100200, Type: "supergroup"},
+			seedRecent:  true,
+			text:        "/new@my_bot",
+			entities:    []MessageEntity{{Type: "bot_command", Offset: 0, Length: len("/new@my_bot")}},
+			wantHandled: true,
+			wantCommand: "/new",
+			wantText:    "",
+		},
+		{
+			name:        "group @mention bare /new",
+			chat:        Chat{ID: -100200, Type: "supergroup"},
+			seedRecent:  true,
+			text:        "@my_bot /new",
+			entities:    []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
+			wantHandled: true,
+			wantCommand: "/new",
+			wantText:    "",
+		},
+		{
+			name:           "group bare /clear without recent context",
+			chat:           Chat{ID: -100200, Type: "supergroup"},
+			text:           "/clear@my_bot",
+			entities:       []MessageEntity{{Type: "bot_command", Offset: 0, Length: len("/clear@my_bot")}},
+			wantHandled:    true,
+			wantCommand:    "/clear",
+			wantText:       "",
+			wantForceFresh: true,
+		},
+		{
+			name:           "group bare /clear does not attach ambient recent context",
+			chat:           Chat{ID: -100200, Type: "supergroup"},
+			seedRecent:     true,
+			text:           "@my_bot /clear",
+			entities:       []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
+			wantHandled:    true,
+			wantCommand:    "/clear",
+			wantText:       "",
+			wantForceFresh: true,
+		},
+		{
+			name:           "group /clear with body still attaches ambient recent context",
+			chat:           Chat{ID: -100200, Type: "supergroup"},
+			seedRecent:     true,
+			text:           "@my_bot /clear check staging",
+			entities:       []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
+			wantHandled:    true,
+			wantCommand:    "/clear check staging",
+			wantForceFresh: true,
+			wantRecent:     true,
+		},
+		{
+			name:        "group bare @mention without command or text is still dropped",
+			chat:        Chat{ID: -100200, Type: "supergroup"},
+			text:        "@my_bot",
+			entities:    []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
+			wantHandled: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen []channel.InboundMessage
+			c := &telegramChannel{
+				botID:       999,
+				botUsername: "my_bot",
+				handler: func(_ context.Context, msg channel.InboundMessage) error {
+					seen = append(seen, msg)
+					return nil
+				},
+				logger: testLogger(),
+				recent: newRecentContextBuffer(DefaultRecentContextSize),
+			}
+			ctx := context.Background()
+			if tc.seedRecent {
+				if err := c.dispatch(ctx, Update{UpdateID: 1, Message: &Message{
+					MessageID: 1, From: bob, Chat: tc.chat, Text: "earlier group chatter",
+				}}); err != nil {
+					t.Fatal(err)
+				}
+				seen = nil
+			}
+			u := Update{UpdateID: 2, Message: &Message{
+				MessageID: 2, From: ada, Chat: tc.chat, Text: tc.text, Entities: tc.entities,
+			}}
+			if err := c.dispatch(ctx, u); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.wantHandled {
+				if len(seen) != 0 {
+					t.Fatalf("expected drop, got %+v", seen)
+				}
+				return
+			}
+			if len(seen) != 1 {
+				t.Fatalf("handler calls = %d, want 1", len(seen))
+			}
+			got := seen[0]
+			if !got.AddressedToBot {
+				t.Fatalf("AddressedToBot = false, want true")
+			}
+			if got.CommandText != tc.wantCommand {
+				t.Fatalf("CommandText = %q, want %q", got.CommandText, tc.wantCommand)
+			}
+			if got.ForceFresh != tc.wantForceFresh {
+				t.Fatalf("ForceFresh = %v, want %v", got.ForceFresh, tc.wantForceFresh)
+			}
+			if tc.wantRecent {
+				if !strings.Contains(got.Text, "<recent_context") || !strings.Contains(got.Text, "check staging") {
+					t.Fatalf("Text = %q, want recent context and instruction body", got.Text)
+				}
+			} else if got.Text != tc.wantText {
+				t.Fatalf("Text = %q, want %q", got.Text, tc.wantText)
+			}
+		})
 	}
 }

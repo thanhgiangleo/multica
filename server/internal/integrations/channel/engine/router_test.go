@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -13,8 +14,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -258,12 +261,6 @@ func (f *fakeMedia) HasMedia(_ channel.InboundMessage) bool {
 	return !f.noMedia
 }
 
-func (f *fakeMedia) resolvedMessageID() pgtype.UUID {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.lastMessageID
-}
-
 func (f *fakeMedia) ResolveMedia(ctx context.Context, _ ResolvedInstallation, _ ResolvedIdentity, _ pgtype.UUID, chatMessageID pgtype.UUID, msg channel.InboundMessage) channel.InboundMessage {
 	f.mu.Lock()
 	f.count++
@@ -330,6 +327,9 @@ func (f *fakeIssues) PublishAttachmentsChanged(context.Context, db.Issue, pgtype
 type fakeTasks struct {
 	denyInvoke          bool
 	invokeErr           error
+	denyGuestInvoke     bool
+	guestInvokeErr      error
+	guestInvokeChecks   int
 	mu                  sync.Mutex
 	called              bool
 	callCount           int
@@ -345,6 +345,7 @@ type fakeTasks struct {
 	err                 error
 	prepared            bool
 	prepareErr          error
+	enqueueHook         func()
 }
 
 func (f *fakeTasks) PromoteChannelChatTasksIfMediaReady(_ context.Context, _ pgtype.UUID) error {
@@ -371,7 +372,23 @@ func (f *fakeTasks) MemberMayInvokeAgent(context.Context, pgtype.UUID, pgtype.UU
 	return !f.denyInvoke, nil
 }
 
+// GuestMayInvokeAgent answers the guest side of the invoke gate (the agent's
+// invocation policy applied to a guest). Defaults to allowing so tests written
+// before guests followed the policy keep their meaning.
+func (f *fakeTasks) GuestMayInvokeAgent(context.Context, pgtype.UUID) (bool, error) {
+	f.mu.Lock()
+	f.guestInvokeChecks++
+	f.mu.Unlock()
+	if f.guestInvokeErr != nil {
+		return false, f.guestInvokeErr
+	}
+	return !f.denyGuestInvoke, nil
+}
+
 func (f *fakeTasks) EnqueueChannelChatTask(_ context.Context, _ db.ChatSession, initiator pgtype.UUID, forceFresh bool, contextRevision int64, bindingID pgtype.UUID, routeRevision int64) (db.AgentTaskQueue, error) {
+	if f.enqueueHook != nil {
+		f.enqueueHook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.called = true
@@ -554,6 +571,47 @@ func newHarness(t *testing.T) *harness {
 	return h
 }
 
+func TestRouterLogsResolvedChannelRoute(t *testing.T) {
+	h := newHarness(t)
+	var logs bytes.Buffer
+	h.router.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	message := p2pMessage(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := h.router.Handle(ctx, message); err != nil {
+		t.Fatal(err)
+	}
+	if !h.router.Drain(ctx) {
+		t.Fatal("router drain timed out")
+	}
+
+	decoder := json.NewDecoder(&logs)
+	for decoder.More() {
+		var entry map[string]any
+		if err := decoder.Decode(&entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry["msg"] != "channel router: dispatch outcome" {
+			continue
+		}
+		for field, want := range map[string]any{
+			"event_id":        message.EventID,
+			"installation_id": util.UUIDToString(h.inst.inst.ID),
+			"chat_session_id": util.UUIDToString(h.binder.ensureID),
+			"route_revision":  float64(h.binder.appendResult.RouteRevision),
+		} {
+			if entry[field] != want {
+				t.Errorf("%s = %v, want %v", field, entry[field], want)
+			}
+		}
+		if _, logged := entry["text"]; logged {
+			t.Fatal("dispatch log includes message text")
+		}
+		return
+	}
+	t.Fatal("missing dispatch outcome log")
+}
+
 func TestRouter_NoResolverSet_ReturnsError(t *testing.T) {
 	h := newHarness(t)
 	msg := p2pMessage(t)
@@ -718,6 +776,149 @@ func TestRouter_NonMember_Drops(t *testing.T) {
 	}
 	if h.media.calls() != 0 {
 		t.Fatal("non-member sender must not resolve media")
+	}
+}
+
+func TestRouter_InvocationDenied_DropsWithDistinctAuditReason(t *testing.T) {
+	h := newHarness(t)
+	h.ident.err = ErrSenderNotAllowed
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r, _ := h.audit.last(); r != DropReasonInvocationDenied {
+		t.Fatalf("expected invocation_denied, got %q", r)
+	}
+	if h.media.calls() != 0 {
+		t.Fatal("denied sender must not resolve media")
+	}
+}
+
+func TestRouter_AccessAllowlist_RefusesUnlistedSenderBeforeAnythingIsStored(t *testing.T) {
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+	const (
+		allowedID  = "44444444-4444-4444-4444-444444444444"
+		outsiderID = "77777777-7777-7777-7777-777777777777"
+	)
+	a, err := auth.ParseAccessAllowlist("*@allowed.example", func(_ context.Context, userID string) (string, error) {
+		switch userID {
+		case allowedID:
+			return "member@allowed.example", nil
+		case outsiderID:
+			return "outsider@other.example", nil
+		}
+		return "", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetAccessAllowlist(a)
+
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{name: "chat_message", text: "run my agent"},
+		{name: "issue_command", text: "/issue Fix login"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, outsiderID)}
+			h.binder.parseIssue = true
+			msg := p2pMessage(t)
+			msg.Text = tc.text
+			msg.CommandText = tc.text
+
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("access refusal must be a product drop, got err: %v", err)
+			}
+			if r, _ := h.audit.last(); r != DropReasonAccessNotAllowed {
+				t.Fatalf("audit = %q, want %q", r, DropReasonAccessNotAllowed)
+			}
+			if h.dedup.marks() != 1 || h.dedup.releases() != 0 {
+				t.Fatalf("marks=%d releases=%d, want 1/0", h.dedup.marks(), h.dedup.releases())
+			}
+			h.binder.mu.Lock()
+			ensures, starts := h.binder.ensureCalls, h.binder.startCalls
+			h.binder.mu.Unlock()
+			if ensures != 0 || starts != 0 {
+				t.Fatalf("unlisted sender must not create or ensure a chat session (ensures=%d starts=%d)", ensures, starts)
+			}
+			if h.issues.called {
+				t.Fatal("unlisted sender must not create an issue")
+			}
+			h.tasks.mu.Lock()
+			taskCalled := h.tasks.called || h.tasks.callCount > 0 || h.tasks.prepared
+			h.tasks.mu.Unlock()
+			if taskCalled {
+				t.Fatal("unlisted sender must not enqueue an agent task")
+			}
+			if h.media.calls() != 0 {
+				t.Fatal("unlisted sender must not resolve media")
+			}
+		})
+	}
+
+	// Listed sender continues normally.
+	h := newHarness(t)
+	h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, allowedID)}
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("listed sender failed: %v", err)
+	}
+	if _, dropped := h.audit.last(); dropped {
+		t.Fatal("listed sender must not be dropped")
+	}
+	h.binder.mu.Lock()
+	ensures := h.binder.ensureCalls
+	h.binder.mu.Unlock()
+	if ensures != 1 {
+		t.Fatalf("listed sender should proceed to session ensure, got %d", ensures)
+	}
+}
+
+func TestRouter_TemporarilyDisabledSender_Drops(t *testing.T) {
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+	h := newHarness(t)
+	h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, "514492f7-b30f-4147-bd33-c0e8ce5d6d4f")}
+
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r, _ := h.audit.last(); r != DropReasonAccessNotAllowed {
+		t.Fatalf("audit = %q, want %q", r, DropReasonAccessNotAllowed)
+	}
+	if h.dedup.marks() != 1 {
+		t.Fatalf("disabled sender drop must mark dedup, got %d", h.dedup.marks())
+	}
+	h.binder.mu.Lock()
+	ensures := h.binder.ensureCalls
+	h.binder.mu.Unlock()
+	if ensures != 0 || h.issues.called || h.media.calls() != 0 {
+		t.Fatal("disabled sender must not create session, issue, or resolve media")
+	}
+}
+
+func TestRouter_AccessCheckLookupError_Releases(t *testing.T) {
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+	a, err := auth.ParseAccessAllowlist("*@allowed.example", func(context.Context, string) (string, error) {
+		return "", errors.New("database is down")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetAccessAllowlist(a)
+
+	h := newHarness(t)
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err == nil {
+		t.Fatal("failed access allowlist lookup must surface as an error")
+	}
+	if h.dedup.marks() != 0 || h.dedup.releases() != 1 {
+		t.Fatalf("marks=%d releases=%d, want 0/1", h.dedup.marks(), h.dedup.releases())
+	}
+	h.binder.mu.Lock()
+	ensures := h.binder.ensureCalls
+	h.binder.mu.Unlock()
+	if ensures != 0 || h.issues.called {
+		t.Fatal("failed access lookup must not create session or issue")
 	}
 }
 
@@ -1391,6 +1592,28 @@ func TestRouter_BareIssueReturnsUsageWithoutCreatingOrResolvingMedia(t *testing.
 	}
 	if h.media.calls() != 0 {
 		t.Fatalf("bare issue unexpectedly resolved media, calls=%d", h.media.calls())
+	}
+	if !waitFor(time.Second, func() bool {
+		calls := h.replier.calls()
+		return len(calls) == 1 && calls[0].Outcome == OutcomeIssueUsage && calls[0].IssueUsageHadMedia
+	}) {
+		t.Fatalf("issue usage result was not delivered: %+v", h.replier.calls())
+	}
+}
+
+func TestRouter_NULOnlyIssueTitleReturnsUsage(t *testing.T) {
+	h := newHarness(t)
+	h.binder.parseIssue = true
+	msg := p2pMessage(t)
+	msg.Text = "/issue \x00 \x00 "
+	msg.CommandText = msg.Text
+	msg.Type = channel.MsgTypeImage
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("NUL-only title must return usage, got error: %v", err)
+	}
+	if h.issues.called || h.tasks.calls() != 0 || h.media.calls() != 0 {
+		t.Fatalf("NUL-only title created issue=%v, chat tasks=%d, media resolutions=%d",
+			h.issues.called, h.tasks.calls(), h.media.calls())
 	}
 	if !waitFor(time.Second, func() bool {
 		calls := h.replier.calls()
@@ -2269,5 +2492,140 @@ func TestRouter_MediaDeadlineStartsBeforeAppend(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("resolver did not run")
+	}
+}
+
+func TestRouter_TelegramGuestIssueDeniedBeforePersistence(t *testing.T) {
+	h := newHarness(t)
+	h.ident.id.Kind = SenderGuest
+	h.ident.id.GrantGeneration = 2
+	h.router.Register(channel.Type("telegram"), ResolverSet{
+		Installation: h.inst, Identity: h.ident, Dedup: h.dedup,
+		Session: h.binder, Audit: h.audit, Replier: h.replier,
+		Media: h.media, OriginType: "telegram_chat",
+	})
+	msg := p2pMessage(t)
+	msg.Source.ChannelType = channel.Type("telegram")
+	msg.Text = "/issue Inspect logs"
+	msg.CommandText = msg.Text
+	if err := h.router.Handle(context.Background(), msg); err != nil {
+		t.Fatalf("guest issue refusal: %v", err)
+	}
+	if h.issues.called || h.binder.ensureCalls != 0 || h.tasks.calls() != 0 {
+		t.Fatalf("guest issue persisted: issue=%v ensure=%d runs=%d", h.issues.called, h.binder.ensureCalls, h.tasks.calls())
+	}
+	if reason, _ := h.audit.last(); reason != DropReasonInvokeDenied {
+		t.Fatalf("drop reason = %q", reason)
+	}
+}
+
+// A guest message must not land in a window armed by a member (or another
+// guest): the earlier window runs first and seals its input before the new
+// message is persisted, so no run answers another trust class's message.
+func TestRouter_SenderClassChangeFlushesPendingWindowBeforeAppend(t *testing.T) {
+	h := newHarness(t)
+	timers := &fakeTimerFactory{}
+	h.router.batcher = newTestBatcher(timers)
+	member := h.ident.id.UserID
+	var senderAtEnqueue []pgtype.UUID
+	h.tasks.enqueueHook = func() { senderAtEnqueue = append(senderAtEnqueue, h.binder.lastAppend.Sender) }
+	h.router.Register(channel.Type("telegram"), ResolverSet{
+		Installation: h.inst, Identity: h.ident, Dedup: h.dedup,
+		Session: h.binder, Audit: h.audit, Replier: h.replier,
+		Media: h.media, OriginType: "telegram_chat",
+	})
+	p2pMessage := func(t *testing.T) channel.InboundMessage {
+		msg := p2pMessage(t)
+		msg.Source.ChannelType = channel.Type("telegram")
+		return msg
+	}
+
+	first := p2pMessage(t)
+	first.MessageID = "m1"
+	if err := h.router.Handle(context.Background(), first); err != nil {
+		t.Fatalf("member Handle: %v", err)
+	}
+	second := p2pMessage(t)
+	second.MessageID = "m2"
+	if err := h.router.Handle(context.Background(), second); err != nil {
+		t.Fatalf("second member Handle: %v", err)
+	}
+	if h.tasks.calls() != 0 {
+		t.Fatalf("two members must keep sharing one window, runs=%d", h.tasks.calls())
+	}
+
+	h.ident.id = ResolvedIdentity{UserID: uid(91), Kind: SenderGuest, GrantGeneration: 2}
+	guest := p2pMessage(t)
+	guest.MessageID = "m3"
+	if err := h.router.Handle(context.Background(), guest); err != nil {
+		t.Fatalf("guest Handle: %v", err)
+	}
+	if h.tasks.calls() != 1 || h.tasks.initiatorArg() != member {
+		t.Fatalf("member window not flushed as the member: runs=%d initiator=%v", h.tasks.calls(), h.tasks.initiatorArg())
+	}
+	if len(senderAtEnqueue) != 1 || senderAtEnqueue[0] != member {
+		t.Fatalf("member run sealed after the guest message was appended: %v", senderAtEnqueue)
+	}
+	if got := h.router.batcher.pendingCount(); got != 1 {
+		t.Fatalf("guest message must arm its own window, pending=%d", got)
+	}
+}
+
+// A guest is held to the agent's invocation policy like an ordinary member:
+// when the policy refuses guests (a private agent, or one shared only with
+// selected members), the turn is dropped before anything is stored.
+func TestRouter_GuestRefusedByAgentInvocationPolicy(t *testing.T) {
+	for _, channelType := range []string{"telegram", "zalo"} {
+		t.Run(channelType, func(t *testing.T) {
+			h := newHarness(t)
+			h.ident.id.Kind = SenderGuest
+			h.ident.id.GrantGeneration = 2
+			h.tasks.denyGuestInvoke = true
+			h.router.Register(channel.Type(channelType), ResolverSet{
+				Installation: h.inst, Identity: h.ident, Dedup: h.dedup,
+				Session: h.binder, Audit: h.audit, Replier: h.replier,
+				Media: h.media, OriginType: channelType + "_chat",
+			})
+			msg := p2pMessage(t)
+			msg.Source.ChannelType = channel.Type(channelType)
+			msg.Text = "hello"
+			msg.CommandText = msg.Text
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("guest refusal: %v", err)
+			}
+			if h.tasks.guestInvokeChecks != 1 {
+				t.Fatalf("guest invocation policy checked %d times, want 1", h.tasks.guestInvokeChecks)
+			}
+			if h.binder.ensureCalls != 0 || h.tasks.calls() != 0 {
+				t.Fatalf("refused guest turn persisted: ensure=%d runs=%d", h.binder.ensureCalls, h.tasks.calls())
+			}
+			if reason, _ := h.audit.last(); reason != DropReasonInvokeDenied {
+				t.Fatalf("drop reason = %q, want %q", reason, DropReasonInvokeDenied)
+			}
+		})
+	}
+}
+
+// A policy lookup that did not answer is not a denial: the message is released
+// for redelivery instead of being dropped.
+func TestRouter_GuestInvocationPolicyErrorReleases(t *testing.T) {
+	h := newHarness(t)
+	h.ident.id.Kind = SenderGuest
+	h.ident.id.GrantGeneration = 2
+	h.tasks.guestInvokeErr = errors.New("db down")
+	h.router.Register(channel.Type("telegram"), ResolverSet{
+		Installation: h.inst, Identity: h.ident, Dedup: h.dedup,
+		Session: h.binder, Audit: h.audit, Replier: h.replier,
+		Media: h.media, OriginType: "telegram_chat",
+	})
+	msg := p2pMessage(t)
+	msg.Source.ChannelType = channel.Type("telegram")
+	msg.Text = "hello"
+	msg.CommandText = msg.Text
+	if err := h.router.Handle(context.Background(), msg); err == nil {
+		t.Fatal("policy lookup error must surface so the message is redelivered")
+	}
+	if h.binder.ensureCalls != 0 || h.tasks.calls() != 0 {
+		t.Fatalf("turn persisted despite unknown policy: ensure=%d runs=%d", h.binder.ensureCalls, h.tasks.calls())
 	}
 }

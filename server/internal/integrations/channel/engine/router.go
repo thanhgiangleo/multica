@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -281,6 +282,9 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 		"event_id", msg.EventID,
 		"outcome", string(res.Outcome),
 		"drop_reason", string(res.DropReason),
+		"installation_id", util.UUIDToString(res.InstallationID),
+		"chat_session_id", util.UUIDToString(res.ChatSessionID),
+		"route_revision", res.ChannelRouteRevision,
 	)
 
 	// Typing indicator on ingest, detached so the reaction HTTP call never
@@ -381,16 +385,28 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			}, finalizeMark, nil
 		case errors.Is(err, ErrSenderNotMember):
 			return r.drop(ctx, set, msg, inst.ID, DropReasonNonWorkspaceMember), finalizeMark, nil
+		case errors.Is(err, ErrSenderNotAllowed):
+			return r.drop(ctx, set, msg, inst.ID, DropReasonInvocationDenied), finalizeMark, nil
 		default:
 			return Result{}, finalizeRelease, fmt.Errorf("resolve sender: %w", err)
 		}
+	}
+
+	// 4a. Instance access gate: enforce temporary account disables and
+	//     ACCESS_ALLOWED_EMAILS before invoke permission, /help, /issue,
+	//     session creation, media resolution, or task enqueue.
+	if err := auth.CheckAccountAccess(ctx, util.UUIDToString(identity.UserID), ""); err != nil {
+		if errors.Is(err, auth.ErrAccessNotAllowed) || errors.Is(err, auth.ErrTemporarilyDisabledUser) {
+			return r.drop(ctx, set, msg, inst.ID, DropReasonAccessNotAllowed), finalizeMark, nil
+		}
+		return Result{}, finalizeRelease, fmt.Errorf("check user access: %w", err)
 	}
 
 	// 4b. Invoke permission (MUL-3963): the same verdict the web chat applies
 	//     before it opens a session. It judges the SENDER, never the installer
 	//     who owns a group's route, and it runs before anything is stored — so
 	//     a refused turn reaches no Chat, no /issue, and no later run's context.
-	allowed, err := r.tasks.MemberMayInvokeAgent(ctx, inst.AgentID, identity.UserID)
+	allowed, err := r.senderMayInvoke(ctx, msg, inst, identity)
 	if err != nil {
 		// Release rather than mark: a lookup that did not answer is not a
 		// denial, and the redelivery is this message's remaining chance.
@@ -401,6 +417,21 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 		return Result{
 			Outcome:        OutcomeInvokeDenied,
 			DropReason:     DropReasonInvokeDenied,
+			InstallationID: inst.ID,
+			Sender:         msg.Source.SenderID,
+		}, finalizeMark, nil
+	}
+
+	if guestSentMemberCommand(msg, identity) {
+		return r.drop(ctx, set, msg, inst.ID, DropReasonInvokeDenied), finalizeMark, nil
+	}
+
+	// Help is answered before resolving a Chat so it cannot alter its route,
+	// history, or pending context boundary. A consumed /new or /clear body is
+	// literal agent input, even when it starts with /help.
+	if !startChat && !msg.ForceFresh && IsHelpCommand(msg.CommandText) {
+		return Result{
+			Outcome:        OutcomeHelp,
 			InstallationID: inst.ID,
 			Sender:         msg.Source.SenderID,
 		}, finalizeMark, nil
@@ -446,21 +477,20 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			startedTask = db.AgentTaskQueue{}
 			var beforeCommit func(context.Context, pgx.Tx, db.ChatSession) error
 			if persistStartedMessage && !msg.SkipAgentRun {
-				prepared, prepareErr := r.tasks.PrepareChatTaskEnqueue(ctx, inst.AgentID, identity.UserID)
+				prepared, prepareErr := r.prepareStartedRun(ctx, inst, identity)
 				if prepareErr != nil {
-					return Result{}, finalizeRelease, fmt.Errorf("prepare started chat task: %w", prepareErr)
+					return Result{}, finalizeRelease, prepareErr
 				}
 				beforeCommit = func(ctx context.Context, tx pgx.Tx, session db.ChatSession) error {
 					var enqueueErr error
-					startedTask, enqueueErr = r.tasks.EnqueuePreparedChannelChatTaskInTx(
-						ctx, tx, session, identity.UserID, false, 1, prepared,
-					)
+					startedTask, enqueueErr = r.enqueuePreparedStartedRun(ctx, tx, session, inst, identity, prepared)
 					return enqueueErr
 				}
 			}
 			started, err = set.Session.StartSession(ctx, StartSessionParams{
 				Installation: inst, Creator: sessionCreator, Sender: identity.UserID, Message: msg,
-				ClaimToken: claimToken, MediaPendingSeconds: mediaPendingSeconds,
+				GuestGeneration: identity.GrantGeneration,
+				ClaimToken:      claimToken, MediaPendingSeconds: mediaPendingSeconds,
 				PersistMessage: persistStartedMessage, BeforeCommit: beforeCommit,
 			})
 			sessionID, appendRes = started.SessionID, started.Append
@@ -536,6 +566,7 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			}, finalizeMark, nil
 		}
 
+		r.sealOtherRunClass(sessionID, inst, identity)
 		appendRes, err = set.Session.AppendMessage(ctx, AppendParams{
 			SessionID:           sessionID,
 			Sender:              identity.UserID,
@@ -543,6 +574,7 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			Message:             msg,
 			ClaimToken:          claimToken,
 			MediaPendingSeconds: mediaPendingSeconds,
+			GuestGeneration:     identity.GrantGeneration,
 		})
 		if errors.Is(err, ErrRouteChanged) {
 			routeChangeRetries++
@@ -682,20 +714,23 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 		if len(pendingContexts) == 0 {
 			pendingContexts = []PendingContext{{
 				Revision: appendRes.ContextRevision, InitiatorUserID: identity.UserID,
+				GuestShadowUserID: guestSnapshotUser(identity.UserID, identity.GrantGeneration), GuestGrantGeneration: identity.GrantGeneration,
 			}}
 		}
 		for _, pending := range pendingContexts {
 			revision := pending.Revision
 			forceFresh := revision == appendRes.ContextRevision && msg.ForceFresh
 			if revision == appendRes.ContextRevision {
+				// Current sender wins even when a binder omits the optional snapshot.
+				pendingFence := guestFence(inst, identity)
 				r.scheduleRunWithFresh(
 					set, inst, msg, sessionID, identity.UserID,
-					res.ChannelBindingID, res.ChannelRouteRevision, forceFresh, revision, appendRes.MessageID,
+					res.ChannelBindingID, res.ChannelRouteRevision, forceFresh, revision, appendRes.MessageID, pendingFence,
 				)
 			} else if pending.InitiatorUserID.Valid {
 				r.scheduleRecoveredRun(
 					set, inst, msg, sessionID, pending.InitiatorUserID,
-					res.ChannelBindingID, res.ChannelRouteRevision, revision, appendRes.MessageID,
+					res.ChannelBindingID, res.ChannelRouteRevision, revision, appendRes.MessageID, guestFenceForPending(inst, pending),
 				)
 			} else {
 				slog.Warn("skipping recovered channel context without initiator snapshot",
@@ -879,6 +914,10 @@ func (r *Router) resolveAndBindMedia(set ResolverSet, inst ResolvedInstallation,
 			r.notifyMediaAbandoned(notifier, inst, msg, MediaAbandonment{Cause: err, Started: started, Dropped: dropped})
 		}
 	}
+	uploaderType, mayBind := r.mediaUploaderType(finalizeCtx, inst, identity)
+	if !mayBind {
+		return
+	}
 	bindRes, bindErr := set.Session.BindMedia(finalizeCtx, BindMediaParams{
 		MessageID:            chatMessageID,
 		SessionID:            sessionID,
@@ -889,6 +928,7 @@ func (r *Router) resolveAndBindMedia(set ResolverSet, inst ResolvedInstallation,
 		IssueCommandText:     issueCommandText,
 		Body:                 resolved.Text,
 		MediaRefs:            resolved.MediaRefs,
+		UploaderType:         uploaderType,
 	})
 	if bindErr == nil && bindRes.InitialTitle != "" && r.lifecycle != nil {
 		creatorID := identity.UserID
@@ -978,10 +1018,11 @@ func (r *Router) scheduleRunWithFresh(
 	fresh bool,
 	contextRevision int64,
 	throughMessageID pgtype.UUID,
+	guest ...service.GuestTaskFence,
 ) {
 	r.scheduleRunMode(
 		set, inst, msg, sessionID, initiatorUserID, bindingID,
-		routeRevision, fresh, contextRevision, true, throughMessageID,
+		routeRevision, fresh, contextRevision, true, throughMessageID, guestFenceArg(guest),
 	)
 }
 
@@ -992,10 +1033,11 @@ func (r *Router) scheduleRecoveredRun(
 	sessionID, initiatorUserID, bindingID pgtype.UUID,
 	routeRevision, contextRevision int64,
 	throughMessageID pgtype.UUID,
+	guest ...service.GuestTaskFence,
 ) {
 	r.scheduleRunMode(
 		set, inst, msg, sessionID, initiatorUserID, bindingID,
-		routeRevision, false, contextRevision, false, throughMessageID,
+		routeRevision, false, contextRevision, false, throughMessageID, guestFenceArg(guest),
 	)
 }
 
@@ -1009,11 +1051,12 @@ func (r *Router) scheduleRunMode(
 	contextRevision int64,
 	replace bool,
 	throughMessageID pgtype.UUID,
+	guest service.GuestTaskFence,
 ) {
 	if r.batcher == nil {
 		r.flushChatRun(
 			set, inst, msg, sessionID, initiatorUserID, bindingID,
-			routeRevision, fresh, contextRevision, throughMessageID,
+			routeRevision, fresh, contextRevision, throughMessageID, guest,
 		)
 		return
 	}
@@ -1024,14 +1067,10 @@ func (r *Router) scheduleRunMode(
 		// batch key; the pre-boundary flush remains armed independently.
 		r.flushChatRun(
 			set, inst, msg, sessionID, initiatorUserID, bindingID,
-			routeRevision, fresh, contextRevision, throughMessageID,
+			routeRevision, fresh, contextRevision, throughMessageID, guest,
 		)
 	}
-	if replace {
-		r.batcher.Schedule(key, flush)
-	} else {
-		r.batcher.ScheduleIfAbsent(key, flush)
-	}
+	r.batcher.ScheduleAs(key, runClass(guest), flush, replace)
 }
 
 // chatRunFlushTimeout bounds the detached flush (session reload + enqueue +
@@ -1050,6 +1089,7 @@ func (r *Router) flushChatRun(
 	forceFresh bool,
 	contextRevision int64,
 	throughMessageID pgtype.UUID,
+	guest service.GuestTaskFence,
 ) {
 	ctx, cancel := context.WithTimeout(context.Background(), chatRunFlushTimeout)
 	defer cancel()
@@ -1061,9 +1101,7 @@ func (r *Router) flushChatRun(
 		r.clearTyping(ctx, set, sessionID, TypingSettlement{WorkspaceID: inst.WorkspaceID, InstallationID: inst.ID, ThroughMessageID: throughMessageID, ContextRevision: contextRevision})
 		return
 	}
-	if _, err := r.tasks.EnqueueChannelChatTask(
-		ctx, session, initiatorUserID, forceFresh, contextRevision, bindingID, routeRevision,
-	); err != nil {
+	if err := r.enqueueChatRun(ctx, session, initiatorUserID, guest, forceFresh, contextRevision, bindingID, routeRevision); err != nil {
 		// No task was enqueued, so no task lifecycle event will ever publish and
 		// the platform's bus-driven typing clear can never fire. Clear the
 		// indicator here (before any notice) so the "processing" reaction does
@@ -1074,6 +1112,8 @@ func (r *Router) flushChatRun(
 			r.emitFlushReply(ctx, set, inst, msg, sessionID, bindingID, routeRevision, OutcomeAgentOffline)
 		case errors.Is(err, service.ErrChatTaskAgentArchived):
 			r.emitFlushReply(ctx, set, inst, msg, sessionID, bindingID, routeRevision, OutcomeAgentArchived)
+		case guestRunRefused(err):
+			r.logGuestRunRefused(sessionID, err)
 		default:
 			r.logger.Error("channel router: flush enqueue chat task failed",
 				"chat_session_id", uuidString(sessionID), "err", err.Error())
@@ -1154,6 +1194,7 @@ func (r *Router) drop(ctx context.Context, set ResolverSet, msg channel.InboundM
 }
 
 func (r *Router) createIssue(ctx context.Context, inst ResolvedInstallation, originType string, creatorUserID, sessionID pgtype.UUID, cmd IssueCommand, issuePrefix string, assignedRunFireAt time.Time) (service.IssueCreateResult, error) {
+	cmd.Title = strings.TrimSpace(util.SanitizeTextForPostgres(cmd.Title))
 	if cmd.Title == "" {
 		return service.IssueCreateResult{}, ErrEmptyIssueTitle
 	}

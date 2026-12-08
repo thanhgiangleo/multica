@@ -68,8 +68,6 @@ func mediaFromMessage(m *Message) *inboundMedia {
 		}
 		return &inboundMedia{Kind: channel.MsgTypeImage, FileID: best.FileID, FileUniqueID: best.FileUniqueID,
 			MimeType: "image/jpeg", FileSize: best.FileSize, Placeholder: "[Image]"}
-	case m.Document != nil:
-		return fileRefMedia(channel.MsgTypeFile, m.Document, "[File: "+firstNonEmpty(m.Document.FileName, "attachment")+"]")
 	case m.Video != nil:
 		return fileRefMedia(channel.MsgTypeVideo, m.Video, "[Video]")
 	case m.VideoNote != nil:
@@ -80,6 +78,8 @@ func mediaFromMessage(m *Message) *inboundMedia {
 		return fileRefMedia(channel.MsgTypeAudio, m.Audio, "[Audio]")
 	case m.Voice != nil:
 		return fileRefMedia(channel.MsgTypeAudio, m.Voice, "[Voice message]")
+	case m.Document != nil:
+		return fileRefMedia(channel.MsgTypeFile, m.Document, "[File: "+firstNonEmpty(m.Document.FileName, "attachment")+"]")
 	}
 	return nil
 }
@@ -123,9 +123,10 @@ func inboundFromUpdate(u Update, botID int64, botUsername string) (channel.Inbou
 //
 // recent, when non-nil, supplies the preceding messages of the same
 // chat/topic. They are inlined as a <recent_context> block ahead of an
-// addressed group message (never p2p, never an unaddressed one, and never
-// for /new — a new Chat must not inherit the previous Chat's ambient
-// context), matching Lark's enricher composition: recent → quoted → own.
+// addressed group message (never p2p, never an unaddressed one, never for
+// /new — a new Chat must not inherit the previous Chat's ambient context —
+// and never for a bare /clear), matching Lark's enricher composition:
+// recent → quoted → own.
 // Ambient context is not "selected" context: HasSelectedContext stays tied
 // to the explicitly quoted reply.
 func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, recent recentContextSource) (channel.InboundMessage, bool) {
@@ -137,11 +138,21 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	if !ok {
 		return channel.InboundMessage{}, false
 	}
+	// Defense in depth: the polling loop consumes pairing attempts before
+	// translation, but a secret-bearing message must never become a turn
+	// whichever caller reaches this function.
+	if isGuestPairAttempt(m.Text, m.Caption) {
+		return channel.InboundMessage{}, false
+	}
 
 	text := m.Text
 	if text == "" {
 		text = m.Caption
 	}
+	// A bare invitation code pasted without a command is not an attempt, but
+	// it is still a secret: redact it before it becomes the transcript, the
+	// command text or agent context.
+	text = redactGuestPairSecrets(text)
 	msgType := classifyMessage(m)
 	media := mediaFromMessage(m)
 
@@ -150,6 +161,9 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	addressed := chatType == channel.ChatTypeP2P || mentioned || repliedToBot
 
 	cleaned := normalizeText(text, botUsername)
+	if chatType == channel.ChatTypeP2P {
+		cleaned = normalizePrivateText(text, botUsername)
+	}
 	commandText := cleaned
 	forceFresh := false
 	startChat := false
@@ -185,7 +199,8 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 		agentText = enrichWithQuotedMessage(agentText, m.Chat.ID, m.ReplyToMessage, quotedMedia)
 		fromQuote = agentText
 	}
-	if recent != nil && chatType == channel.ChatTypeGroup && addressed && !startChat {
+	bareFresh := forceFresh && cleaned == "" && media == nil && !hasSelectedContext
+	if recent != nil && chatType == channel.ChatTypeGroup && addressed && !startChat && !bareFresh {
 		agentText = enrichWithRecentContext(agentText, m, recent)
 	}
 	// The engine replaces a placeholder by occurrence, and the context
@@ -206,6 +221,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	}
 
 	senderID := strconv.FormatInt(m.From.ID, 10)
+	senderName := senderDisplayName(m.From)
 	chatID := strconv.FormatInt(m.Chat.ID, 10)
 	threadID := ""
 	if m.IsTopicMessage && m.MessageThreadID != 0 {
@@ -222,7 +238,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	raw, _ := json.Marshal(telegramRawEvent{
 		BotID:      strconv.FormatInt(botID, 10),
 		EventType:  "message",
-		SenderName: senderDisplayName(m.From),
+		SenderName: senderName,
 		Media:      files,
 	})
 
@@ -251,6 +267,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 			ChatID:      chatID,
 			ChatType:    chatType,
 			SenderID:    senderID,
+			SenderName:  senderName,
 			// Telegram user ids are global, so the per-installation id doubles as
 			// the cross-installation stable id.
 			SenderStableID: senderID,
@@ -342,6 +359,25 @@ func normalizeText(text, botUsername string) string {
 	return strings.TrimSpace(cleaned)
 }
 
+// Private messages already address the bot. Only a leading slash command's
+// routing suffix is transport syntax; mentions in the body are user content.
+func normalizePrivateText(text, botUsername string) string {
+	trimmed := strings.TrimLeft(text, " \t\r\n")
+	if !strings.HasPrefix(trimmed, "/") || botUsername == "" {
+		return text
+	}
+	end := strings.IndexAny(trimmed, " \t\r\n")
+	if end < 0 {
+		end = len(trimmed)
+	}
+	command := trimmed[:end]
+	if at := strings.LastIndexByte(command, '@'); at >= 0 && strings.EqualFold(command[at+1:], botUsername) {
+		start := len(text) - len(trimmed)
+		return text[:start+at] + trimmed[end:]
+	}
+	return text
+}
+
 // enrichWithQuotedMessage prepends the one message the sender explicitly
 // selected by replying; ambient group history never enters the agent context
 // this way. A quoted file leads its caption as the placeholder the resolver
@@ -353,6 +389,10 @@ func enrichWithQuotedMessage(instruction string, chatID int64, quoted *Message, 
 	if quotedText == "" {
 		quotedText = quoted.Caption
 	}
+	// Telegram echoes the replied-to message in full, including a pairing
+	// command the polling loop swallowed when it was first sent. The code must
+	// never become agent context.
+	quotedText = redactGuestPairSecrets(quotedText)
 	if media != nil {
 		quotedText = leadWithPlaceholder(media.Placeholder, quotedText)
 	} else if strings.TrimSpace(quotedText) == "" {

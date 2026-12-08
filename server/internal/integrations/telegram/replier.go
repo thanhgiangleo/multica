@@ -122,6 +122,11 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 			r.logger.WarnContext(ctx, "telegram replier: new-chat confirmation failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
+	case engine.OutcomeHelp:
+		if err := r.post(ctx, inst, msg, strings.ReplaceAll(engine.HelpTextEnglish, "`", "")); err != nil {
+			r.logger.WarnContext(ctx, "telegram replier: help reply failed",
+				"installation_id", util.UUIDToString(inst.ID), "error", err)
+		}
 	case engine.OutcomeIssueUsage:
 		if err := r.post(ctx, inst, msg, msgIssueUsage); err != nil {
 			r.logger.WarnContext(ctx, "telegram replier: issue usage reply failed",
@@ -151,10 +156,9 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage, res engine.Result) error {
 	// A group-visible bearer link can be redeemed by another group member and
 	// would bind the original sender's Telegram identity to the wrong Multica
-	// user. Ask the sender to start a private chat first; only private-chat
-	// prompts carry a redeem token.
+	// user. Only private-chat prompts carry a redeem token.
 	if msg.Source.ChatType == channel.ChatTypeGroup {
-		return r.post(ctx, inst, msg, msgBindingGroupHint)
+		return r.post(ctx, inst, msg, groupUnboundText(inst))
 	}
 	sender := res.Sender
 	if sender == "" {
@@ -174,7 +178,7 @@ func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.Res
 		return fmt.Errorf("mint binding token: %w", err)
 	}
 	bindURL := r.appURL + r.bindingPath + "?token=" + url.QueryEscape(token.Raw)
-	text := "👋 To start chatting with me, link your Telegram account to Multica:\n" + bindURL + "\n(This link expires in 15 minutes.)"
+	text := "👋 To start chatting with me, link your Telegram account to Multica:\n" + bindURL + "\n(This link expires in 15 minutes.)\nIf you do not have a Multica account, ask the agent owner for a guest invitation.\nThe agent owner can view this Telegram conversation in Multica."
 	return r.post(ctx, inst, msg, text)
 }
 
@@ -253,6 +257,9 @@ func isAddressedIssueCommand(msg channel.InboundMessage) bool {
 }
 
 func droppedReplyText(res engine.Result, msg channel.InboundMessage) string {
+	if text := refusalReplyText(res, msg); text != "" {
+		return text
+	}
 	if !isAddressedIssueCommand(msg) {
 		return ""
 	}

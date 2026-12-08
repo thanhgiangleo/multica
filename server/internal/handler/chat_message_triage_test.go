@@ -40,11 +40,10 @@ func triageRequest(method, sessionID, messageID, suffix string) *http.Request {
 	req := httptest.NewRequest(method, target, nil)
 	req.Header.Set("X-User-ID", testUserID)
 	req.Header.Set("X-Workspace-ID", testWorkspaceID)
-	req = withURLParam(req, "sessionId", sessionID)
 	if messageID != "" {
-		req = withURLParam(req, "messageId", messageID)
+		return withURLParams(req, "sessionId", sessionID, "messageId", messageID)
 	}
-	return req
+	return withURLParam(req, "sessionId", sessionID)
 }
 
 // TestChatMessageTriage_FlagIsSeparateFromHandled is the core behavioural

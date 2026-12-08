@@ -70,6 +70,10 @@ type Source struct {
 	// merging; the core treats an empty value as "not available".
 	SenderStableID string
 
+	// SenderName is the platform display name captured with this message. It is
+	// a snapshot for transcript attribution, not an authorization identifier.
+	SenderName string
+
 	// ThreadID is the platform thread / topic the message belongs to,
 	// when threading applies and the message is inside a thread. Empty
 	// means a top-level conversation message. The core persists it so a
@@ -104,6 +108,9 @@ type MediaRef struct {
 	// partial media failure cannot shift later attachments into the wrong place.
 	InlinePlaceholder string
 	InlineIndex       int
+	// InlineCount optionally replaces consecutive occurrences with one attachment,
+	// for example an image repeated within explicitly quoted context.
+	InlineCount int
 	// InlineIDOnly makes that replacement name the attachment instead of
 	// embedding it: the marker becomes itself carrying the attachment's id,
 	// "[Image: 019fe1d3-…]", rather than a Markdown link to the object.

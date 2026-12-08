@@ -31,10 +31,14 @@ const originTelegramChat = "telegram_chat"
 // replier to disable outbound verdict notices; typing (sendChatAction) is
 // enabled when deps carry a decrypter. A nil media resolver (no object
 // storage) ingests photos and files as their placeholder text only.
-func NewTelegramResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, typing engine.TypingNotifier, media engine.MediaResolver) engine.ResolverSet {
+func NewTelegramResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, typing engine.TypingNotifier, media engine.MediaResolver, guests ...*GuestService) engine.ResolverSet {
+	var guest *GuestService
+	if len(guests) > 0 {
+		guest = guests[0]
+	}
 	return engine.ResolverSet{
 		Installation: &installationResolver{q: q},
-		Identity:     &identityResolver{q: q},
+		Identity:     &identityResolver{q: q, guest: guest},
 		Dedup:        &deduper{q: q},
 		Session: &sessionBinder{session: engine.NewChatSession(q, tx, TypeTelegram, engine.SessionTitles{
 			Group:    "Telegram group",
@@ -130,7 +134,10 @@ func (r *installationResolver) ResolveInstallation(ctx context.Context, msg chan
 
 // ---- identity ----
 
-type identityResolver struct{ q *db.Queries }
+type identityResolver struct {
+	q     identityQueries
+	guest guestLookup
+}
 
 func (r *identityResolver) ResolveSender(ctx context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage) (engine.ResolvedIdentity, error) {
 	binding, err := r.q.GetChannelUserBindingByUserID(ctx, db.GetChannelUserBindingByUserIDParams{
@@ -139,7 +146,7 @@ func (r *identityResolver) ResolveSender(ctx context.Context, inst engine.Resolv
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return engine.ResolvedIdentity{}, engine.ErrSenderUnbound
+			return r.resolveGuestSender(ctx, inst, msg)
 		}
 		return engine.ResolvedIdentity{}, err
 	}
@@ -153,7 +160,7 @@ func (r *identityResolver) ResolveSender(ctx context.Context, inst engine.Resolv
 		}
 		return engine.ResolvedIdentity{}, err
 	}
-	return engine.ResolvedIdentity{UserID: binding.MulticaUserID}, nil
+	return r.invokingMember(ctx, inst, binding.MulticaUserID)
 }
 
 // ---- dedup ----
@@ -228,8 +235,9 @@ func (r *sessionBinder) StartSession(ctx context.Context, p engine.StartSessionP
 			InstallationID: p.Installation.ID, Sender: p.Creator,
 			BindingKey: bindingKey, BindingConfig: config, ChatType: p.Message.Source.ChatType,
 		},
-		Initiator: p.Sender,
-		Body:      p.Message.Text, CommandText: p.Message.CommandText, MessageID: p.Message.MessageID, ThreadID: replyThread,
+		Initiator: p.Sender, InitiatorGuestGeneration: p.GuestGeneration,
+		Body: p.Message.Text, CommandText: p.Message.CommandText, MessageID: p.Message.MessageID, ThreadID: replyThread,
+		SenderExternalID: p.Message.Source.SenderID, SenderDisplayName: p.Message.Source.SenderName,
 		ClaimToken: p.ClaimToken, MediaPendingSeconds: p.MediaPendingSeconds,
 		PersistMessage: p.PersistMessage, HistoryBoundaryPending: p.HistoryBoundaryPending,
 		BeforeCommit: p.BeforeCommit,
@@ -251,26 +259,30 @@ func (r *sessionBinder) AppendMessage(ctx context.Context, p engine.AppendParams
 		commandText = p.Message.Text
 	}
 	return r.session.AppendUserMessage(ctx, engine.AppendInput{
-		SessionID:           p.SessionID,
-		Sender:              p.Sender,
-		InstallationID:      p.InstallationID,
-		Body:                p.Message.Text,
-		CommandText:         commandText,
-		MessageID:           p.Message.MessageID,
-		ThreadID:            replyThread,
-		ClaimToken:          p.ClaimToken,
-		MediaPendingSeconds: p.MediaPendingSeconds,
-		ForceFresh:          p.Message.ForceFresh,
+		SessionID:             p.SessionID,
+		Sender:                p.Sender,
+		InstallationID:        p.InstallationID,
+		Body:                  p.Message.Text,
+		CommandText:           commandText,
+		MessageID:             p.Message.MessageID,
+		ThreadID:              replyThread,
+		ClaimToken:            p.ClaimToken,
+		MediaPendingSeconds:   p.MediaPendingSeconds,
+		SenderGuestGeneration: p.GuestGeneration,
+		ForceFresh:            p.Message.ForceFresh,
+		SenderExternalID:      p.Message.Source.SenderID,
+		SenderDisplayName:     p.Message.Source.SenderName,
 	})
 }
 
 func (r *sessionBinder) BindMedia(ctx context.Context, p engine.BindMediaParams) (engine.BindMediaResult, error) {
 	in := engine.BindMediaInput{
-		MessageID:   p.MessageID,
-		SessionID:   p.SessionID,
-		WorkspaceID: p.WorkspaceID,
-		Sender:      p.Sender,
-		MediaRefs:   p.MediaRefs,
+		MessageID:    p.MessageID,
+		SessionID:    p.SessionID,
+		WorkspaceID:  p.WorkspaceID,
+		Sender:       p.Sender,
+		MediaRefs:    p.MediaRefs,
+		UploaderType: p.UploaderType,
 	}
 	if richer, ok := r.session.(interface {
 		BindMediaRefsWithResult(context.Context, engine.BindMediaInput) (engine.BindMediaResult, error)

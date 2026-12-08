@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AnimatePresence } from "motion/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { chatKeys } from "@multica/core/chat/queries";
-import type { ChatMessage } from "@multica/core/types";
+import type { ChatMessage, ChatQuickAction } from "@multica/core/types";
 import { ChatWindowMessages } from "./chat-window-messages";
 
 const fetchMessages = vi.hoisted(() => vi.fn());
@@ -12,7 +12,14 @@ vi.mock("@multica/core/chat/mutations", () => ({
   useRegenerateChatQuickActions: () => ({ mutateAsync: vi.fn() }),
 }));
 const listProps = vi.hoisted(() => ({
-  current: null as null | { revealKey?: string | null; onRevealed?: () => void },
+  current: null as null | {
+    revealKey?: string | null;
+    onRevealed?: () => void;
+    senderNames?: Readonly<Record<string, string>>;
+    onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
+    quickActionsDisabled?: boolean;
+    onRegenerateQuickActions?: (message: ChatMessage) => void | Promise<unknown>;
+  },
 }));
 vi.mock("./chat-message-list", () => ({
   ChatMessageList: ({
@@ -20,13 +27,21 @@ vi.mock("./chat-message-list", () => ({
     messages,
     revealKey,
     onRevealed,
+    senderNames,
+    onQuickAction,
+    quickActionsDisabled,
+    onRegenerateQuickActions,
   }: {
     active: boolean;
     messages: ChatMessage[];
     revealKey?: string | null;
     onRevealed?: () => void;
+    senderNames?: Readonly<Record<string, string>>;
+    onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
+    quickActionsDisabled?: boolean;
+    onRegenerateQuickActions?: (message: ChatMessage) => void | Promise<unknown>;
   }) => {
-    listProps.current = { revealKey, onRevealed };
+    listProps.current = { revealKey, onRevealed, senderNames, onQuickAction, quickActionsDisabled, onRegenerateQuickActions };
     return (
       <div data-testid="messages" data-active={active}>
         {messages.map((message) => <p key={message.id}>{message.content}</p>)}
@@ -53,7 +68,19 @@ function renderWindow(
     sessionId = "session-1",
     cached = true,
     onReady,
-  }: { sessionId?: string | null; cached?: boolean; onReady?: () => void } = {},
+    isReadOnly = false,
+    pendingTaskLoading = false,
+    senderNames,
+    onQuickAction = vi.fn(),
+  }: {
+    sessionId?: string | null;
+    cached?: boolean;
+    onReady?: () => void;
+    isReadOnly?: boolean;
+    pendingTaskLoading?: boolean;
+    senderNames?: Readonly<Record<string, string>>;
+    onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
+  } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const key = chatKeys.messagesPage("session-1");
@@ -64,10 +91,12 @@ function renderWindow(
         {isOpen && (
           <ChatWindowMessages
             sessionId={sessionId}
+            senderNames={senderNames}
+            isReadOnly={isReadOnly}
             pendingTask={undefined}
-            pendingTaskLoading={false}
+            pendingTaskLoading={pendingTaskLoading}
             availability={undefined}
-            onQuickAction={vi.fn()}
+            onQuickAction={onQuickAction}
             quickActionsDisabled={false}
             quickActionsPendingMessageId={null}
             onReady={onReady}
@@ -128,6 +157,35 @@ describe("floating chat message readiness", () => {
   });
 });
 
+describe("floating chat read-only messages", () => {
+  it("shows cached messages without waiting for a pending task and forwards sender names", () => {
+    const senderNames = { "user-1": "Guest" };
+    renderWindow(true, { isReadOnly: true, pendingTaskLoading: true, senderNames });
+
+    expect(screen.getByText("initial message")).toBeInTheDocument();
+    expect(screen.queryByTestId("skeleton")).not.toBeInTheDocument();
+    expect(listProps.current?.senderNames).toBe(senderNames);
+  });
+
+  it("removes quick actions and regeneration from read-only sessions", () => {
+    const onQuickAction = vi.fn();
+    renderWindow(true, { isReadOnly: true, onQuickAction });
+
+    expect(listProps.current?.onQuickAction).toBeUndefined();
+    expect(listProps.current?.quickActionsDisabled).toBe(true);
+    expect(listProps.current?.onRegenerateQuickActions).toBeUndefined();
+  });
+
+  it("keeps quick actions and regeneration on writable sessions", () => {
+    const onQuickAction = vi.fn();
+    renderWindow(true, { onQuickAction });
+
+    expect(listProps.current?.onQuickAction).toBe(onQuickAction);
+    expect(listProps.current?.quickActionsDisabled).toBe(false);
+    expect(listProps.current?.onRegenerateQuickActions).toEqual(expect.any(Function));
+  });
+});
+
 describe("floating chat message lifetime", () => {
   it("keeps message observers absent when the window starts closed", () => {
     const { observers } = renderWindow(false);
@@ -143,8 +201,11 @@ describe("floating chat message lifetime", () => {
 
     setOpen(false);
     expect(screen.getByTestId("messages")).toHaveAttribute("data-active", "false");
-    await waitFor(() => expect(screen.queryByTestId("messages")).not.toBeInTheDocument());
-    expect(observers()).toBe(0);
+    // The observer leaves in the unmount's passive cleanup, which can trail the DOM removal.
+    await waitFor(() => {
+      expect(screen.queryByTestId("messages")).not.toBeInTheDocument();
+      expect(observers()).toBe(0);
+    });
 
     act(() => qc.setQueryData(key, pages([message("arrived while closed")])));
     setOpen(true);

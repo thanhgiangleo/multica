@@ -18,14 +18,14 @@ type scopeAuthQuerier interface {
 	GetAgentTask(ctx context.Context, id pgtype.UUID) (db.AgentTaskQueue, error)
 	GetIssue(ctx context.Context, id pgtype.UUID) (db.Issue, error)
 	GetChatSession(ctx context.Context, id pgtype.UUID) (db.ChatSession, error)
+	GetAgent(ctx context.Context, id pgtype.UUID) (db.Agent, error)
 }
 
 // dbScopeAuthorizer implements realtime.ScopeAuthorizer for the per-task and
 // per-chat scopes (workspace/user scopes are validated by the hub itself
 // against the connection identity). It returns true only when the requested
 // resource exists, belongs to the caller's workspace, and — for chat
-// resources — was created by the caller (mirroring the HTTP creator-only
-// access model).
+// resources — passes the chat scope read rule.
 type dbScopeAuthorizer struct{ q scopeAuthQuerier }
 
 func newScopeAuthorizer(q scopeAuthQuerier) *dbScopeAuthorizer { return &dbScopeAuthorizer{q: q} }
@@ -70,21 +70,14 @@ func (a *dbScopeAuthorizer) AuthorizeScope(ctx context.Context, userID, workspac
 			}
 			return issue.WorkspaceID == wsUUID, nil
 		}
-		// Chat tasks: only the chat session's creator may subscribe, mirroring
-		// the HTTP layer's creator-only access on chat resources.
+		// Chat tasks follow the chat session's read rule, so the agent owner
+		// of an owner-visible session can watch progress it can already read.
 		if task.ChatSessionID.Valid {
 			sess, err := a.q.GetChatSession(ctx, task.ChatSessionID)
 			if err != nil {
 				return scopeLookupErr(err)
 			}
-			if sess.WorkspaceID != wsUUID {
-				return false, nil
-			}
-			uidUUID, err := util.ParseUUID(userID)
-			if err != nil || sess.CreatorID != uidUUID {
-				return false, nil
-			}
-			return true, nil
+			return a.canReadChatSession(ctx, sess, wsUUID, userID)
 		}
 		return false, nil
 	case realtime.ScopeChat:
@@ -92,20 +85,10 @@ func (a *dbScopeAuthorizer) AuthorizeScope(ctx context.Context, userID, workspac
 		if err != nil {
 			return scopeLookupErr(err)
 		}
-		if sess.WorkspaceID != wsUUID {
-			return false, nil
-		}
-		// Chat sessions are private to their creator (see handler/chat.go:
-		// GetChatSession / SendChatMessage / MarkChatSessionRead all enforce
-		// CreatorID == userID). The realtime layer must not weaken this:
-		// otherwise any workspace member who learns a session_id could
-		// subscribe to chat:message / chat:done / chat:session_read for a
-		// peer's private chat.
-		uidUUID, err := util.ParseUUID(userID)
-		if err != nil || sess.CreatorID != uidUUID {
-			return false, nil
-		}
-		return true, nil
+		// Chat sessions are private to their creator (see handler/chat.go).
+		// The realtime layer must not weaken this: otherwise any workspace
+		// member who learns a session_id could subscribe to a peer's chat.
+		return a.canReadChatSession(ctx, sess, wsUUID, userID)
 	default:
 		return false, nil
 	}

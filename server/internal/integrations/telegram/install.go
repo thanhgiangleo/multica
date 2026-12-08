@@ -17,6 +17,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
+	"github.com/multica-ai/multica/server/internal/zbs/lifecycle"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -64,6 +65,8 @@ type installQueries interface {
 	ListChannelInstallationsByWorkspace(ctx context.Context, arg db.ListChannelInstallationsByWorkspaceParams) ([]db.ChannelInstallation, error)
 	GetChannelInstallationInWorkspace(ctx context.Context, arg db.GetChannelInstallationInWorkspaceParams) (db.ChannelInstallation, error)
 	SetChannelInstallationStatus(ctx context.Context, arg db.SetChannelInstallationStatusParams) error
+	RevokeOpenTelegramGuestInvitesForInstallation(ctx context.Context, arg db.RevokeOpenTelegramGuestInvitesForInstallationParams) error
+	RevokeTelegramGuestGrantsForInstallation(ctx context.Context, arg db.RevokeTelegramGuestGrantsForInstallationParams) error
 }
 
 type dbInstallQueries struct{ *db.Queries }
@@ -292,12 +295,25 @@ func (s *InstallService) GetInWorkspace(ctx context.Context, id, wsID pgtype.UUI
 	return inst, nil
 }
 
-// Revoke flips status to 'revoked'. The row is preserved for audit; existing
-// chat sessions stay in Multica. The Supervisor stops supervising the
-// installation, so its polling loop winds down and outbound drops too.
-func (s *InstallService) Revoke(ctx context.Context, id pgtype.UUID) error {
-	return s.q.SetChannelInstallationStatus(ctx, db.SetChannelInstallationStatusParams{
-		ID:     id,
-		Status: "revoked",
-	})
+// Revoke flips status to 'revoked' and revokes all guest access in the same
+// transaction. Chat history, shadow identities and attachments remain intact.
+func (s *InstallService) Revoke(ctx context.Context, id, revokedBy pgtype.UUID) error {
+	tx, err := s.tx.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin telegram revoke: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	qtx := s.q.WithTx(tx)
+	if err := qtx.SetChannelInstallationStatus(ctx, db.SetChannelInstallationStatusParams{
+		ID: id, Status: "revoked",
+	}); err != nil {
+		return fmt.Errorf("revoke telegram installation: %w", err)
+	}
+	if err := lifecycle.RevokeTelegramInstallationGuests(ctx, qtx, id, revokedBy); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit telegram revoke: %w", err)
+	}
+	return nil
 }

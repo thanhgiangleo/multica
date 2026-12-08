@@ -360,6 +360,7 @@ func TestChannelDisplayName(t *testing.T) {
 	cases := map[string]string{
 		ChannelTypeSlack:  "Slack",
 		ChannelTypeFeishu: "Feishu/Lark",
+		ChannelTypeZalo:   "Zalo",
 		"":                "",
 		// An unmapped channel names itself rather than reading as "unknown".
 		"discord": "discord",
