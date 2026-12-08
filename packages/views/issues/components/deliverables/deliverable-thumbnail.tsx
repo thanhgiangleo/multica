@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type MouseEvent } from "react";
 import type { Attachment } from "@multica/core/types";
+import { attachmentDownloadPath } from "@multica/core/types/attachment-url";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { cn } from "@multica/ui/lib/utils";
 import { CLOSED_ROW_MENU, type RowMenuState } from "../../../common/point-menu";
@@ -181,8 +182,12 @@ function OriginalImageThumbnail({
   attachment: Attachment;
   className?: string;
 }) {
+  // zbs: never load the private storage path; only the signed URL or the
+  // authenticated attachment endpoint are safe sources.
   const picked =
-    attachment.download_url || attachment.markdown_url || attachment.url;
+    attachment.download_url ||
+    attachment.markdown_url ||
+    attachmentDownloadPath(attachment.id);
   const { url, pending } = useResignedInlineMedia(
     attachment.id,
     resolvePublicFileUrl(picked) ?? picked,

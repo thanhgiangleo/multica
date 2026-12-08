@@ -5,7 +5,13 @@
     "agent_link_no_access": "No tienes acceso para chatear con este agente.",
     "no_agent_title": "Aún no hay ningún agente con el que conversar",
     "no_agent_description": "Crea un agente, habla aquí con él sobre lo que necesitas y deja que lo convierta en tareas.",
-    "no_agent_action": "Nuevo agente"
+    "no_agent_action": "Nuevo agente",
+    "search_placeholder": "Buscar chats",
+    "search_clear": "Borrar búsqueda",
+    "search_searching": "Buscando mensajes…",
+    "search_no_matches": "Ningún chat coincide con tu búsqueda",
+    "search_failed": "No se pudo buscar en el historial — mostrando solo mensajes recientes",
+    "search_truncated": "Mostrando los primeros 250 mensajes coincidentes — refina la búsqueda"
   },
   "fab": {
     "running": "Multica está trabajando...",
@@ -36,7 +42,6 @@
     "placeholder_named": "Mensaje para {{name}}…",
     "placeholder_default": "Escribe un mensaje…",
     "send_tooltip": "Enviar",
-    "queue_send_tooltip": "Encolar mensaje",
     "stop_tooltip": "Detener",
     "send_failed_toast": "No se ha podido enviar el mensaje",
     "send_blocked_toast": "Mensaje no enviado: ya no tienes permiso para usar este agente",
@@ -86,6 +91,7 @@
       "environment_prepare_failed": "La máquina que ejecuta el agente no pudo preparar esta ejecución, así que nunca arrancó. El error de abajo indica qué falló allí: a menudo espacio en disco, un permiso, una carpeta aún en uso, o una configuración local ilegible. No es el agente ni el proveedor del modelo.",
       "local_directory_missing": "La carpeta local vinculada a este proyecto ya no existe en la máquina que ejecuta el agente, así que la ejecución nunca arrancó. Restaura la carpeta y vuelve a intentarlo. Para usar otra carpeta, abre el proyecto en la app de escritorio de esa máquina, quita la carpeta anterior en Recursos y vincula la nueva con Añadir → Carpeta local...: el navegador no puede elegir carpetas.",
       "provider_network": "La conexión con el proveedor del modelo se perdió antes de que terminara la respuesta. Comprueba tu red e inténtalo de nuevo.",
+      "provider_content_filter": "El filtro de contenido del proveedor del modelo bloqueó esta ejecución. Es probable que la misma solicitud vuelva a bloquearse: reformúlala o revisa la configuración del filtro de contenido del proveedor.",
       "provider_auth_or_access": "El proveedor rechazó las credenciales o el acceso de este agente. Comprueba la clave de API o la cuenta: puede haber caducado o perdido el acceso.",
       "provider_quota_limit": "La cuenta de modelo del agente se ha quedado sin crédito. Recárgala o cambia de cuenta, y reintenta.",
       "provider_capacity_or_rate_limit": "El proveedor del modelo está ocupado o limitando la cuenta. Inténtalo de nuevo en un momento.",
@@ -108,7 +114,17 @@
     "quick_actions_heading": "Preguntas de seguimiento",
     "quick_actions_aria": "Seguimientos sugeridos",
     "quick_actions_regenerate": "Regenerar sugerencias",
-    "quick_actions_regenerate_failed": "No se han podido actualizar las sugerencias. Inténtalo de nuevo."
+    "quick_actions_regenerate_failed": "No se han podido actualizar las sugerencias. Inténtalo de nuevo.",
+    "quick_actions_edit": "Editar",
+    "quick_actions_send": "Enviar",
+    "triage_flag": "Marcar como requiere acción",
+    "triage_handle": "Marcar como hecho",
+    "triage_handled": "Hecho",
+    "triage_handled_at": "Hecho {{time}}",
+    "triage_unflag": "Quitar marca",
+    "triage_needs_action": "Requiere acción",
+    "triage_not_loaded": "Esa respuesta ya no está en esta conversación.",
+    "triage_load_failed": "No se pudieron cargar los mensajes anteriores de esa respuesta. Inténtalo de nuevo."
   },
   "session_history": {
     "untitled": "Sin título",
@@ -129,16 +145,12 @@
     },
     "stop_dialog": {
       "title": "¿Detener esta ejecución?",
-      "description_with_title": "Esto cancelará la ejecución actual del agente en \"{{title}}\". La salida parcial se mantendrá en el chat.",
-      "description_default": "Esto cancelará la ejecución actual del agente. La salida parcial se mantendrá en el chat.",
       "cancel": "Seguir ejecutando",
       "confirm": "Detener ejecución",
       "confirming": "Deteniendo..."
     },
     "delete_dialog": {
       "title": "Eliminar chat",
-      "description_with_title": "\"{{title}}\" y sus mensajes se eliminarán permanentemente. Esta acción no se puede deshacer.",
-      "description_default": "Esta sesión de chat y sus mensajes se eliminarán permanentemente. Esta acción no se puede deshacer.",
       "cancel": "Cancelar",
       "confirm": "Eliminar",
       "confirming": "Eliminando..."
@@ -163,17 +175,19 @@
     "history_group": "Historial de chats",
     "agent_filter_placeholder": "Buscar agentes...",
     "agent_needs_runtime": "Necesita runtime",
-    "agent_needs_runtime_hint": "Vincula un runtime antes de empezar un chat con este agente"
+    "agent_needs_runtime_hint": "Vincula un runtime antes de empezar un chat con este agente",
+    "triage_bar_one": "{{count}} respuesta está marcada como requiere acción",
+    "triage_bar_other": "{{count}} respuestas están marcadas como requieren acción",
+    "triage_handle_all": "Marcar todas como hechas",
+    "triage_chip_one": "{{count}} requiere acción",
+    "triage_chip_other": "{{count}} requieren acción",
+    "triage_list_title": "Respuestas que requieren acción",
+    "triage_list_unknown": "Respuesta fuera del historial cargado",
+    "triage_thread_badge": "{{count}} requiere acción"
   },
   "empty_state": {
     "first_time_title": "Chatea con tus agentes",
-    "first_time_intro": "✨ Conocen tu espacio de trabajo -",
-    "first_time_pillars": "tareas, proyectos, skills",
-    "first_time_pillars_suffix": ".",
     "first_time_actions": "Pide un resumen, planifica tu día o encarga una tarea rápida.",
-    "returning_title_named": "Hola, soy {{name}}",
-    "returning_title_default": "Bienvenido a Multica",
-    "returning_subtitle": "Prueba a preguntar",
     "chat_with_named": "Chatear con {{name}}"
   },
   "conversation_starters": {
@@ -253,7 +267,6 @@
     "you_prefix": "Tú: ",
     "no_messages": "Aún no hay mensajes",
     "no_response_preview": "Sin respuesta de texto",
-    "quick_agents": "Agentes frecuentes",
     "add": "Añadir",
     "waiting": "Esperando respuesta",
     "pin": "Fijar",
@@ -271,7 +284,15 @@
     "archive": "Archivar chat",
     "unarchive": "Desarchivar chat",
     "delete": "Eliminar chat",
-    "agent_settings": "Ajustes del agente"
+    "agent_settings": "Ajustes del agente",
+    "export": "Exportar chat",
+    "export_agent": "Agente",
+    "export_attachments": "Archivos adjuntos",
+    "export_failed": "No se pudo exportar el chat",
+    "export_failed_label": "Falló",
+    "export_no_response": "Sin respuesta.",
+    "export_success": "Chat exportado",
+    "export_you": "Tú"
   },
   "wakeup": {
     "panel_title": "Recordatorios",
@@ -326,5 +347,13 @@
     },
     "queue_label": "Recordatorio: {{title}}",
     "queue_fallback": "Recordatorio"
+  },
+  "usage": {
+    "range_label": "Periodo de uso",
+    "range_1d": "1d",
+    "range_3d": "3d",
+    "range_7d": "7d",
+    "tokens_hint": "{{tokens}} tokens en este periodo",
+    "refresh": "Actualizar uso"
   }
 }

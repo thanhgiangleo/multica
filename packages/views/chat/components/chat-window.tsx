@@ -416,6 +416,7 @@ export function ChatWindow() {
             onQuickAction={(action) => c.handleSend(action.prompt)}
             senderNames={senderNames}
             isReadOnly={c.isReadOnly}
+            onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
             quickActionsDisabled={
               c.isReadOnly ||
               !!pendingTaskId ||
@@ -480,6 +481,8 @@ export function ChatWindow() {
         restoreDraftRequest={c.restoreDraftRequest}
         conversationStarterRequest={c.conversationStarterRequest}
         onConversationStarterApplied={c.handleConversationStarterApplied}
+        draftInsertRequest={c.draftInsertRequest}
+        onDraftInsertApplied={c.handleDraftInsertApplied}
         onRestoreDraftApplied={c.handleRestoreDraftApplied}
         uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
         onStop={c.handleStop}

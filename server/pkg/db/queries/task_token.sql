@@ -13,8 +13,12 @@ RETURNING *;
 -- return to a live status (retries are new rows), so a token whose task is
 -- completed, failed or cancelled is dead even when no path deleted it
 -- (GitHub #11378). zbs: the guest fences below still apply on top.
-SELECT t.* FROM task_token AS t
+-- originator_user_id, accountable_user_id and agent_owner_id are the other
+-- people behind the run; authorization caps the token's authority at theirs.
+SELECT t.*, q.originator_user_id, q.accountable_user_id, a.owner_id AS agent_owner_id
+FROM task_token AS t
 JOIN agent_task_queue AS q ON q.id = t.task_id
+JOIN agent a ON a.id = t.agent_id
 WHERE t.token_hash = $1 AND t.expires_at > now()
   AND q.status NOT IN ('completed', 'failed', 'cancelled')
   AND EXISTS (

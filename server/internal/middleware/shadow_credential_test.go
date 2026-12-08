@@ -90,8 +90,8 @@ func TestAuth_JWTUserLookupErrorIs503(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true })
 
 	for name, mw := range map[string]func(http.Handler) http.Handler{
-		"auth":        Auth(db.New(fake), nil, nil, nil),
-		"daemon_auth": DaemonAuth(db.New(fake), nil, nil, nil),
+		"auth":        Auth(db.New(fake), nil, nil),
+		"daemon_auth": DaemonAuth(db.New(fake), nil, nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			reached = false
@@ -118,8 +118,8 @@ func TestAuth_PATCacheHitSkipsShadowLookup(t *testing.T) {
 	fake := &userLookupDB{err: errors.New("must not be called")}
 
 	for name, mw := range map[string]func(http.Handler) http.Handler{
-		"auth":        Auth(db.New(fake), cache, nil, nil),
-		"daemon_auth": DaemonAuth(db.New(fake), cache, nil, nil),
+		"auth":        Auth(db.New(fake), cache, nil),
+		"daemon_auth": DaemonAuth(db.New(fake), cache, nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			var gotUserID string

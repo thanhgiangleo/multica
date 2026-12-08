@@ -183,7 +183,19 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...any)
 		protocol.EventInvitationCreated:  true,
 		protocol.EventInvitationRevoked:  true,
 		protocol.EventIssueUnreadChanged: true,
+		protocol.EventAccountDeleted:     true,
 	}
+
+	// account:deleted — closes every realtime connection of the deleted
+	// account on every node (the relay carries user-scope frames to all of
+	// them; see realtime.Hub.fanoutUser).
+	bus.Subscribe(protocol.EventAccountDeleted, func(e events.Event) {
+		if e.ActorID == "" {
+			return
+		}
+		realtime.M.RecordEvent(e.Type)
+		b.SendToUser(e.ActorID, realtime.AccountDeletedFrame(e.ActorID))
+	})
 
 	// Helper: marshal event and send to a specific user.
 	sendToRecipient := func(b realtime.Broadcaster, e events.Event, recipientID string) {
@@ -361,6 +373,11 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...any)
 	bus.SubscribeAll(func(e events.Event) {
 		// Skip personal events — they are handled by type-specific listeners above.
 		if personalEvents[e.Type] {
+			return
+		}
+
+		if payload, ok := restrictedToolMessage(e); ok {
+			sendRestrictedToolMessage(b, e, payload, projectAudience)
 			return
 		}
 

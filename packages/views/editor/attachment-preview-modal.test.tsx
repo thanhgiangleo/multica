@@ -62,7 +62,7 @@ const {
     getAttachmentTextContentMock: vi.fn(),
     // Re-sign metadata. Rejects by default: a deployment with nothing to
     // upgrade to, so the picked URL stands.
-    getAttachmentMock: vi.fn<(id: string) => Promise<Attachment>>(() => Promise.reject(new Error("no re-sign"))),
+    getAttachmentMock: vi.fn<(id: string, workspace?: { workspaceId: string }) => Promise<Attachment>>(() => Promise.reject(new Error("no re-sign"))),
     getAttachmentBlobMock: vi.fn(),
     getAttachmentForDownloadMock: vi.fn(),
     downloadMock: vi.fn(),
@@ -95,12 +95,18 @@ vi.mock("./use-download-attachment", () => ({
 // Module-level flags toggled per-test: simulate desktop (openInNewTab
 // adapter present) vs web (omitted), and the no-slug case where the
 // modal sits outside a workspace route.
-const { openInNewTabMock, getShareableUrlMock, navState, slugState } =
-  vi.hoisted(() => ({
+const {
+  openInNewTabMock,
+  getShareableUrlMock,
+  navState,
+  slugState,
+  standaloneState,
+} = vi.hoisted(() => ({
     openInNewTabMock: vi.fn(),
     getShareableUrlMock: vi.fn((p: string) => `https://app.example${p}`),
     navState: { hasOpenInNewTab: true },
     slugState: { value: "acme" as string | null },
+    standaloneState: { value: false },
   }));
 
 vi.mock("../navigation", () => ({
@@ -114,6 +120,10 @@ vi.mock("../navigation", () => ({
     ...(navState.hasOpenInNewTab ? { openInNewTab: openInNewTabMock } : {}),
     getShareableUrl: getShareableUrlMock,
   }),
+}));
+
+vi.mock("../platform/standalone", () => ({
+  useIsIosStandalonePwa: () => standaloneState.value,
 }));
 
 vi.mock("@multica/core/paths", async (importOriginal) => {
@@ -251,6 +261,7 @@ beforeEach(() => {
   getAttachmentTextContentMock.mockReset();
   navState.hasOpenInNewTab = true;
   slugState.value = "acme";
+  standaloneState.value = false;
   isDesktopShellMock.mockReturnValue(false);
   copyImageMock.mockResolvedValue(true);
   copyTextMock.mockResolvedValue(true);
@@ -315,10 +326,10 @@ describe("AttachmentPreviewModal — dispatch", () => {
     await waitFor(() => {
       expect(document.querySelector("img")?.getAttribute("src")).toBe(signed);
     });
-    expect(getAttachmentMock).toHaveBeenCalledWith(id);
+    expect(getAttachmentMock).toHaveBeenCalledWith(id, { workspaceId: "ws-1" });
   });
 
-  it("does not point the viewer at private storage when metadata omits download URLs", () => {
+  it("does not load private storage if reauthorization fails and download URLs are missing", async () => {
     const id = "11111111-2222-3333-4444-555555555555";
     const att = makeAttachment({
       id,
@@ -331,9 +342,11 @@ describe("AttachmentPreviewModal — dispatch", () => {
 
     render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
 
-    expect(document.querySelector("img")?.getAttribute("src")).toBe(
-      `/api/attachments/${id}/download`,
-    );
+    await waitFor(() => {
+      expect(getAttachmentMock).toHaveBeenCalledWith(id, { workspaceId: "ws-1" });
+    });
+    expect(document.querySelector("img")).toBeNull();
+    expect(getAttachmentBlobMock).not.toHaveBeenCalled();
   });
 
   it("renders an <img> from a URL-only source for image filenames", () => {
@@ -1352,6 +1365,27 @@ describe("AttachmentPreviewModal — open-in-new-tab", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: "Open in new tab" })).toBeNull();
+  });
+
+  it("does not render the new-tab button in an iOS home-screen app — a second window is a dead end there", async () => {
+    standaloneState.value = true;
+    getAttachmentTextContentMock.mockResolvedValueOnce({
+      text: "<p>hi</p>",
+      originalContentType: "text/html",
+    });
+    const att = makeAttachment({
+      filename: "report.html",
+      content_type: "text/html",
+    });
+    render(
+      <AttachmentPreviewModal
+        source={{ kind: "full", attachment: att }}
+        open
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Open in new tab" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Download" }).length).toBeGreaterThan(0);
   });
 
   it("does not render the new-tab button when there is no workspace slug", async () => {

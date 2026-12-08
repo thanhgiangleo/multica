@@ -50,7 +50,10 @@ func TestBuildRuntimeMCPOverlaySkipsShadowOriginator(t *testing.T) {
 				Composio:     builder,
 				FeatureFlags: composioMCPAppsTestFlags(true),
 			}
-			got := svc.buildRuntimeMCPOverlay(ctx, util.MustParseUUID(tc.user), agent)
+			got, err := svc.buildRuntimeMCPOverlay(ctx, util.MustParseUUID(tc.user), agent)
+			if err != nil {
+				t.Fatalf("buildRuntimeMCPOverlay: %v", err)
+			}
 			if builder.calls != tc.wantCalls {
 				t.Fatalf("BuildTaskOverlay calls = %d, want %d", builder.calls, tc.wantCalls)
 			}

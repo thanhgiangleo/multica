@@ -90,7 +90,12 @@ export function resolveSettingsLocation(
     case "repositories":
       return { tab: "code", section: section ?? "repositories", integration: null };
     case "channels":
-      return { tab: "channels", section, integration: null };
+      // zbs: keep the Zalo deep link (tab=channels&integration=zalo).
+      return {
+        tab: "channels",
+        section,
+        integration: isZbsChannelIntegration(integration) ? integration : null,
+      };
     case "accounts":
     case "connected-accounts":
       return { tab: "apps", section: "accounts", integration: null };
@@ -115,12 +120,16 @@ export function resolveSettingsLocation(
       return {
         tab: "channels",
         section: null,
-        integration: null,
+        integration: isZbsChannelIntegration(integration) ? integration : null,
       };
     }
     default:
       if (isAnyChannelIntegration(tab)) { // zbs
-        return { tab: "channels", section: null, integration: null };
+        return {
+          tab: "channels",
+          section: null,
+          integration: isZbsChannelIntegration(tab) ? tab : null,
+        };
       }
       return { tab, section, integration };
   }

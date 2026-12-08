@@ -24,6 +24,7 @@ export function ChatWindowMessages({
   pendingTaskLoading,
   availability,
   onQuickAction,
+  onEditQuickAction,
   quickActionsDisabled,
   quickActionsPendingMessageId,
   onReady,
@@ -37,6 +38,7 @@ export function ChatWindowMessages({
   pendingTaskLoading: boolean;
   availability: AgentAvailability | undefined;
   onQuickAction: (action: ChatQuickAction) => void | Promise<unknown>;
+  onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled: boolean;
   quickActionsPendingMessageId: string | null;
   /** This area has something to show — the window can fade in around it. */
@@ -102,6 +104,7 @@ export function ChatWindowMessages({
             isFetchingOlderMessages={isFetchingNextPage}
             onLoadOlderMessages={() => void fetchNextPage()}
             onQuickAction={isReadOnly ? undefined : onQuickAction}
+            onEditQuickAction={isReadOnly ? undefined : onEditQuickAction}
             quickActionsDisabled={isReadOnly || quickActionsDisabled}
             onRegenerateQuickActions={isReadOnly ? undefined : (message) => sessionId
               ? regenerateQuickActions.mutateAsync({ sessionId, messageId: message.id })

@@ -70,8 +70,10 @@ func (q *Queries) DeleteTaskTokensByTask(ctx context.Context, taskID pgtype.UUID
 }
 
 const getTaskTokenByHash = `-- name: GetTaskTokenByHash :one
-SELECT t.id, t.token_hash, t.task_id, t.agent_id, t.workspace_id, t.user_id, t.expires_at, t.created_at FROM task_token AS t
+SELECT t.id, t.token_hash, t.task_id, t.agent_id, t.workspace_id, t.user_id, t.expires_at, t.created_at, q.originator_user_id, q.accountable_user_id, a.owner_id AS agent_owner_id
+FROM task_token AS t
 JOIN agent_task_queue AS q ON q.id = t.task_id
+JOIN agent a ON a.id = t.agent_id
 WHERE t.token_hash = $1 AND t.expires_at > now()
   AND q.status NOT IN ('completed', 'failed', 'cancelled')
   AND EXISTS (
@@ -119,6 +121,20 @@ WHERE t.token_hash = $1 AND t.expires_at > now()
   )
 `
 
+type GetTaskTokenByHashRow struct {
+	ID                pgtype.UUID        `json:"id"`
+	TokenHash         string             `json:"token_hash"`
+	TaskID            pgtype.UUID        `json:"task_id"`
+	AgentID           pgtype.UUID        `json:"agent_id"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	UserID            pgtype.UUID        `json:"user_id"`
+	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	OriginatorUserID  pgtype.UUID        `json:"originator_user_id"`
+	AccountableUserID pgtype.UUID        `json:"accountable_user_id"`
+	AgentOwnerID      pgtype.UUID        `json:"agent_owner_id"`
+}
+
 // A task admitted for a channel guest keeps its token only while that guest's
 // grant generation is active, whichever user the token is issued to (claims
 // issue it to the runtime owner). This fences tools in already-running tasks
@@ -128,9 +144,11 @@ WHERE t.token_hash = $1 AND t.expires_at > now()
 // return to a live status (retries are new rows), so a token whose task is
 // completed, failed or cancelled is dead even when no path deleted it
 // (GitHub #11378). zbs: the guest fences below still apply on top.
-func (q *Queries) GetTaskTokenByHash(ctx context.Context, tokenHash string) (TaskToken, error) {
+// originator_user_id, accountable_user_id and agent_owner_id are the other
+// people behind the run; authorization caps the token's authority at theirs.
+func (q *Queries) GetTaskTokenByHash(ctx context.Context, tokenHash string) (GetTaskTokenByHashRow, error) {
 	row := q.db.QueryRow(ctx, getTaskTokenByHash, tokenHash)
-	var i TaskToken
+	var i GetTaskTokenByHashRow
 	err := row.Scan(
 		&i.ID,
 		&i.TokenHash,
@@ -140,6 +158,9 @@ func (q *Queries) GetTaskTokenByHash(ctx context.Context, tokenHash string) (Tas
 		&i.UserID,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.OriginatorUserID,
+		&i.AccountableUserID,
+		&i.AgentOwnerID,
 	)
 	return i, err
 }

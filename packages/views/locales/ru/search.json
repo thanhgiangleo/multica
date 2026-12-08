@@ -22,7 +22,8 @@
     "workspaces": "Рабочие пространства",
     "new": "Создать",
     "best_match": "Лучшее совпадение",
-    "actions": "Действия"
+    "actions": "Действия",
+    "messages": "Сообщения"
   },
   "context": {
     "current_issue": "Текущая задача",

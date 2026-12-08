@@ -1,6 +1,7 @@
 export const COMPOSIO_MCP_APPS_FLAG = "composio_mcp_apps";
-export const PLUGINS_V1_FLAG = "plugins_v1";
+// zbs: keep the docs nav/search gate even though upstream made Docs GA.
 export const DOCS_V1_FLAG = "docs_v1";
+export const PLUGINS_V1_FLAG = "plugins_v1";
 export const BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG =
   "billing_workspace_subscriptions";
 // Guests (MUL-9420): free, seatless members limited to shared projects. Not a

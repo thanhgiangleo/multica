@@ -547,6 +547,7 @@ export function ChatPage() {
           isFetchingOlderMessages={c.isFetchingOlderMessages}
           onLoadOlderMessages={() => void c.fetchOlderMessages()}
           onQuickAction={c.isReadOnly ? undefined : (action) => c.handleSend(action.prompt)}
+          onEditQuickAction={c.isReadOnly ? undefined : (action) => c.insertIntoDraft(action.prompt)}
           quickActionsDisabled={
             c.isReadOnly ||
             !!c.pendingTaskId ||
@@ -627,6 +628,8 @@ export function ChatPage() {
         restoreDraftRequest={c.restoreDraftRequest}
         conversationStarterRequest={c.conversationStarterRequest}
         onConversationStarterApplied={c.handleConversationStarterApplied}
+        draftInsertRequest={c.draftInsertRequest}
+        onDraftInsertApplied={c.handleDraftInsertApplied}
         onRestoreDraftApplied={c.handleRestoreDraftApplied}
         uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
         onStop={c.handleStop}

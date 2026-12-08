@@ -20,7 +20,8 @@
     "docs": "Documentos",
     "new": "Nuevo",
     "best_match": "Mejor coincidencia",
-    "actions": "Acciones"
+    "actions": "Acciones",
+    "messages": "Mensajes"
   },
   "commands": {
     "current_theme_aria": "Tema actual",

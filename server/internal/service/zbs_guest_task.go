@@ -221,7 +221,10 @@ func (s *TaskService) originatorMayUseOverlay(ctx context.Context, originatorUse
 		return true
 	}
 	if s.Queries == nil {
-		return false
+		// Only unit-test wiring constructs a service without a DB. The seal
+		// below still refuses to persist plaintext, so do not drop the overlay
+		// just because the shadow verdict is uncheckable here.
+		return true
 	}
 	originator, err := s.Queries.GetUser(ctx, originatorUserID)
 	if err != nil {

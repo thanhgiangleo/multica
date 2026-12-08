@@ -6,11 +6,13 @@ import ja from "../locales/ja/zbs.json";
 import ko from "../locales/ko/zbs.json";
 import zhHans from "../locales/zh-Hans/zbs.json";
 import zhHant from "../locales/zh-Hant/zbs.json";
+import ru from "../locales/ru/zbs.json";
+import es from "../locales/es/zbs.json";
+import ptBR from "../locales/pt-BR/zbs.json";
 
-// Upstream also ships ru/es; the fork has no translations for them yet, so those
-// locales fall back to English for the `zbs` namespace.
+// zbs: ru/es/pt-BR ship the fork namespace as an English copy until translated.
 const ZBS: Record<SupportedLocale, Record<string, unknown>> = {
-  en, fr, ja, ko, "zh-Hans": zhHans, "zh-Hant": zhHant, ru: en, es: en,
+  en, fr, ja, ko, "zh-Hans": zhHans, "zh-Hant": zhHant, ru, es, "pt-BR": ptBR,
 };
 
 /** zbs: adds the fork's `zbs` namespace to the shared resource bundle. */

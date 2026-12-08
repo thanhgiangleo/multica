@@ -277,7 +277,7 @@ describe("ZaloTab", () => {
   it("shows a loading state without claiming Zalo is disabled", () => {
     zaloQueryLoadingRef.current = true;
     renderUI(<ZaloTab />);
-    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(screen.getByText("Loading...")).toBeTruthy();
     expect(screen.queryByText(/Zalo integration not enabled/i)).toBeNull();
   });
 

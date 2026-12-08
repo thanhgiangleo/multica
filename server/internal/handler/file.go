@@ -654,6 +654,17 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 				// could leave a committed attachment pointing at a missing object.
 				return
 			}
+			if params.ChatSessionID.Valid && isForeignKeyViolation(err) {
+				// The chat was deleted while the file uploaded (its owner, or
+				// their account, deleted it). Nothing can reference the object,
+				// so it goes too. A failed delete leaves an object nothing
+				// points at; it is logged at error level so it can be removed.
+				if delErr := h.deleteStoredObjects(r.Context(), h.storedObjectKeys([]string{link})); delErr != nil {
+					slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
+				}
+				writeError(w, http.StatusNotFound, "chat session not found")
+				return
+			}
 			slog.Error("failed to create attachment record", "error", err)
 			// S3 upload succeeded but DB record failed — still return the link
 			// so the file is usable. Log the error for investigation.
@@ -955,8 +966,9 @@ func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Reque
 	// zbs: chat access can be revoked independently of workspace membership,
 	// and removed members must not keep reading via a cached membership entry,
 	// so a chat attachment always re-checks membership and never populates the
-	// cache.
-	if att.ChatSessionID.Valid || !h.MembershipCache.Get(r.Context(), userID, workspaceID) {
+	// cache. Task-token reads also re-check, since the cached entry belongs to
+	// the task's user, not to the token's workspace-scoped authority.
+	if att.ChatSessionID.Valid || isTaskTokenRequest(r) || !h.MembershipCache.Get(r.Context(), userID, workspaceID) {
 		member, err := h.getWorkspaceMember(r.Context(), userID, workspaceID)
 		if err != nil {
 			writeError(w, http.StatusNotFound, "attachment not found")
