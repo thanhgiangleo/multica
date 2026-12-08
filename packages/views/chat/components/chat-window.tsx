@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Loader2, Square } from "@multica/ui/icons";
+import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Loader2, Square, Download } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
@@ -72,6 +72,7 @@ import { useChatInputFocus } from "./use-chat-input-focus";
 import { useChatOpenReveal } from "./use-chat-open-reveal";
 import { ChatWindowMessages } from "./chat-window-messages";
 import { ChatTriageBar, ChatTriageHeaderChip, ChatTriageJumpProvider } from "./message-triage";
+import { useExportChatSession } from "./use-export-chat-session";
 import { ChatInput } from "./chat-input";
 import { ChatQueue } from "./chat-queue";
 import { EmptyState } from "./chat-empty-state";
@@ -161,6 +162,7 @@ export function ChatWindow() {
   // chat starts (⊕ or switching agent), and whenever the window itself opens.
   const windowRef = useRef<HTMLDivElement>(null);
   const { focusRequest, requestInputFocus } = useChatInputFocus(isOpen, windowRef);
+  const { exportSession, isExporting } = useExportChatSession();
   const [conversationStarterRequest, setConversationStarterRequest] = useState<{
     id: number;
     content: string;
@@ -848,6 +850,25 @@ export function ChatWindow() {
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
           <ChatTriageHeaderChip sessionId={activeSessionId} />
+          {currentSession && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                    aria-label={t(($) => $.header.export)}
+                    disabled={isExporting}
+                    onClick={() => void exportSession(currentSession, activeAgent)}
+                  />
+                }
+              >
+                <Download />
+              </TooltipTrigger>
+              <TooltipContent side="top">{t(($) => $.header.export)}</TooltipContent>
+            </Tooltip>
+          )}
           {!isMobile && (
             <Tooltip>
               <TooltipTrigger
