@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, Download, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
 import { ChannelSourceBadge, isChannelSessionUndeletable } from "../../zbs/chat"; // zbs
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -38,6 +38,7 @@ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ChatUsageWidget } from "./chat-usage-widget";
 import { ChatTriageHeaderChip } from "./message-triage";
 import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
+import { useExportChatSession } from "./use-export-chat-session";
 
 /**
  * Per-session header for the conversation pane, read as a breadcrumb: the
@@ -71,6 +72,7 @@ export function ChatSessionHeader({
   const setArchived = useSetChatSessionArchived();
   const setActiveSession = useChatStore((s) => s.setActiveSession);
   const wakeups = useChatWakeups(session.id);
+  const { exportSession, isExporting } = useExportChatSession();
 
   const isArchived = session.status === "archived";
   const isReadOnly = session.read_only === true;
@@ -283,6 +285,13 @@ export function ChatSessionHeader({
                     {t(($) => $.header.agent_settings)}
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem
+                  disabled={isExporting}
+                  onClick={() => void exportSession(session, agent)}
+                >
+                  <Download className="h-4 w-4" />
+                  {t(($) => $.header.export)}
+                </DropdownMenuItem>
                 {!isReadOnly && <DropdownMenuSeparator />}
                 {!isReadOnly && (isArchived ? (
                   <>

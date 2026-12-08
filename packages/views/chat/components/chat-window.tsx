@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Loader2, Square, X } from "@multica/ui/icons";
+import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Loader2, Square, X, Download } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
@@ -53,6 +53,7 @@ import { useChatOpenReveal } from "./use-chat-open-reveal";
 import { ChatWindowMessages } from "./chat-window-messages";
 import { ChannelReadOnlyBanner } from "../../zbs/chat"; // zbs
 import { ChatTriageBar, ChatTriageHeaderChip, ChatTriageJumpProvider } from "./message-triage"; // zbs
+import { useExportChatSession } from "./use-export-chat-session";
 import { ChatInput } from "./chat-input";
 import { useChatAnnotations } from "./use-chat-annotations";
 import { ChatQueue } from "./chat-queue";
@@ -89,6 +90,7 @@ export function ChatWindow() {
   // MOUNTED when closed (it is only hidden, see isVisible below).
   const c = useChatController({ isActive: isOpen });
   const { wsId, activeSessionId, currentSession, activeAgent, pendingTask, pendingTaskId } = c;
+  const { exportSession, isExporting } = useExportChatSession();
   const { data: quickActionsPending = null } = useQuery(
     chatQuickActionsPendingOptions(activeSessionId ?? ""),
   );
@@ -231,6 +233,7 @@ export function ChatWindow() {
 
   const showRestore = isExpanded || isAtMax;
   const newChatLabel = t(($) => $.window.new_chat_tooltip);
+  const exportLabel = t(($) => $.header.export);
   const expandLabel = showRestore
     ? t(($) => $.window.restore_tooltip)
     : t(($) => $.window.expand_tooltip);
@@ -321,6 +324,25 @@ export function ChatWindow() {
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
           <ChatTriageHeaderChip sessionId={activeSessionId} />
+          {currentSession && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                    aria-label={exportLabel}
+                    disabled={isExporting}
+                    onClick={() => void exportSession(currentSession, activeAgent)}
+                  />
+                }
+              >
+                <Download />
+              </TooltipTrigger>
+              <TooltipContent side="top">{exportLabel}</TooltipContent>
+            </Tooltip>
+          )}
           {!isMobile && (
             <Tooltip>
               <TooltipTrigger
