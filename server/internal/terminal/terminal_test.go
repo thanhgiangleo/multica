@@ -52,3 +52,15 @@ func TestEnabledRequiresAllFields(t *testing.T) {
 		t.Fatal("enabled without known_hosts")
 	}
 }
+
+func TestLimits(t *testing.T) {
+	if (Config{}).maxSession() != defaultMaxSession || (Config{}).idleTimeout() != defaultIdleTimeout {
+		t.Fatal("defaults")
+	}
+	if (Config{MaxSession: -1, IdleTimeout: -1}).maxSession() != 0 {
+		t.Fatal("negative must disable")
+	}
+	if (Config{MaxSession: 24 * time.Hour}).maxSession() != 24*time.Hour {
+		t.Fatal("override")
+	}
+}

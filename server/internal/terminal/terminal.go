@@ -18,6 +18,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -26,11 +27,14 @@ import (
 )
 
 const (
-	ticketTTL      = 30 * time.Second
-	maxSessionTime = 2 * time.Hour
-	idleTimeout    = 15 * time.Minute
-	maxInbound     = 64 * 1024
-	dialTimeout    = 10 * time.Second
+	ticketTTL   = 30 * time.Second
+	maxInbound  = 64 * 1024
+	dialTimeout = 10 * time.Second
+	pingPeriod  = 30 * time.Second
+	pongWait    = 90 * time.Second
+
+	defaultMaxSession  = 2 * time.Hour
+	defaultIdleTimeout = 15 * time.Minute
 )
 
 // Config describes the single SSH target. The zero value is "not configured".
@@ -40,6 +44,39 @@ type Config struct {
 	KeyFile    string // private key path, never logged
 	KnownHosts string // known_hosts path; host key checking is mandatory
 	Label      string // display name, e.g. "zbs2"
+	// MaxSession caps one session's lifetime; IdleTimeout closes a session with
+	// no keystrokes. Zero selects the default; a negative value disables it.
+	MaxSession  time.Duration
+	IdleTimeout time.Duration
+}
+
+func envDuration(name string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return def
+	}
+	if v == "0" || v == "off" {
+		return -1
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return def
+	}
+	return d
+}
+
+func (c Config) maxSession() time.Duration  { return limit(c.MaxSession, defaultMaxSession) }
+func (c Config) idleTimeout() time.Duration { return limit(c.IdleTimeout, defaultIdleTimeout) }
+
+// limit returns 0 (no limit) for a negative value and def for zero.
+func limit(v, def time.Duration) time.Duration {
+	switch {
+	case v < 0:
+		return 0
+	case v == 0:
+		return def
+	}
+	return v
 }
 
 // ConfigFromEnv reads TERMINAL_SSH_{ADDR,USER,KEY_FILE,KNOWN_HOSTS,LABEL}.
@@ -50,6 +87,9 @@ func ConfigFromEnv() Config {
 		KeyFile:    strings.TrimSpace(os.Getenv("TERMINAL_SSH_KEY_FILE")),
 		KnownHosts: strings.TrimSpace(os.Getenv("TERMINAL_SSH_KNOWN_HOSTS")),
 		Label:      strings.TrimSpace(os.Getenv("TERMINAL_SSH_LABEL")),
+
+		MaxSession:  envDuration("TERMINAL_MAX_SESSION", 0),
+		IdleTimeout: envDuration("TERMINAL_IDLE_TIMEOUT", 0),
 	}
 }
 
@@ -244,7 +284,10 @@ func (s *Service) run(parent context.Context, conn *websocket.Conn) error {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(parent, maxSessionTime)
+	ctx, cancel := context.WithCancel(parent)
+	if d := s.cfg.maxSession(); d > 0 {
+		ctx, cancel = context.WithTimeout(parent, d)
+	}
 	defer cancel()
 	go func() { <-ctx.Done(); conn.Close(); sess.Close() }()
 
@@ -276,13 +319,42 @@ func (s *Service) run(parent context.Context, conn *websocket.Conn) error {
 			}
 		}
 	}()
+	var lastInput atomic.Int64
+	lastInput.Store(time.Now().UnixNano())
+	// Keepalive: pings keep reverse proxies from dropping a quiet socket, and a
+	// missing pong (dead browser or network) frees the session.
+	_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(pongWait))
+	})
+	go func() {
+		tick := time.NewTicker(pingPeriod)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if err := write(websocket.PingMessage, nil); err != nil {
+					return
+				}
+				if d := s.cfg.idleTimeout(); d > 0 && time.Since(time.Unix(0, lastInput.Load())) > d {
+					done <- errors.New("idle timeout")
+					return
+				}
+			}
+		}
+	}()
 	go func() { // browser -> remote
 		for {
-			_ = conn.SetReadDeadline(time.Now().Add(idleTimeout))
 			typ, data, err := conn.ReadMessage()
 			if err != nil {
 				done <- err
 				return
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+			if typ == websocket.BinaryMessage {
+				lastInput.Store(time.Now().UnixNano())
 			}
 			if typ == websocket.TextMessage {
 				var m controlMsg
