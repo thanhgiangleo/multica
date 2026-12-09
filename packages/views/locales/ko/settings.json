@@ -2307,5 +2307,15 @@
     "cancel": "취소",
     "toast_joined": "{{title}}에 참여했습니다",
     "toast_failed": "프로젝트에 참여하지 못했습니다."
+  },
+  "terminal_live": {
+    "description": "워크스페이스 소유자 전용입니다. 설정된 호스트에 SSH 세션 하나를 열며 입력은 원격 셸로 바로 전달됩니다.",
+    "reconnect": "다시 연결",
+    "status": {
+      "connecting": "연결 중...",
+      "connected": "연결됨",
+      "closed": "연결 끊김",
+      "error": "연결 실패"
+    }
   }
 }

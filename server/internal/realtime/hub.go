@@ -1219,3 +1219,6 @@ func (c *Client) writePump() {
 		}
 	}
 }
+
+// CheckOrigin applies the WebSocket origin policy to other upgrade endpoints.
+func CheckOrigin(r *http.Request) bool { return checkOrigin(r) }

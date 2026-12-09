@@ -2329,5 +2329,15 @@
     "cancel": "Cancelar",
     "toast_joined": "Você entrou em {{title}}",
     "toast_failed": "Não foi possível entrar no projeto."
+  },
+  "terminal_live": {
+    "description": "Somente o proprietário do workspace. Uma sessão SSH para o host configurado; a entrada vai direto para o shell remoto.",
+    "reconnect": "Reconectar",
+    "status": {
+      "connecting": "Conectando...",
+      "connected": "Conectado",
+      "closed": "Desconectado",
+      "error": "Falha na conexão"
+    }
   }
 }

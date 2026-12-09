@@ -34,6 +34,14 @@ type EventHandler = (payload: unknown, actorId?: string, actorType?: string) => 
 /** `offline` means no connection is wanted: signed out or outside a workspace. */
 export type WSStatus = WSConnectionStatus | "offline";
 
+/** The SSH console endpoint is served next to realtime: `…/collab` → `…/ws/terminal`. */
+export function terminalUrlFromCollabUrl(collabUrl: string): string {
+  const url = new URL(collabUrl);
+  url.pathname = url.pathname.replace(/\/collab\/?$/, "") + "/ws/terminal";
+  url.search = "";
+  return url.toString();
+}
+
 interface WSContextValue {
   /** WebSocket URL of the live doc co-editing service. */
   collabUrl: string;

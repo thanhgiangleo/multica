@@ -2329,5 +2329,15 @@
     "cancel": "Cancel",
     "toast_joined": "You joined {{title}}",
     "toast_failed": "Could not join the project."
+  },
+  "terminal_live": {
+    "description": "Workspace owner only. One SSH session to the configured host; input is sent directly to the remote shell.",
+    "reconnect": "Reconnect",
+    "status": {
+      "connecting": "Connecting...",
+      "connected": "Connected",
+      "closed": "Disconnected",
+      "error": "Connection failed"
+    }
   }
 }

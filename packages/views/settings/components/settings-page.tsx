@@ -45,7 +45,7 @@ import { TokensTab } from "./tokens-tab";
 import { WorkspaceTab } from "./workspace-tab";
 import { MembersTab } from "./members-tab";
 import { CodeTab } from "./code-tab";
-import { TerminalPreviewTab } from "./terminal-preview-tab";
+import { TerminalTab } from "./terminal-tab";
 import { ChannelsTab } from "./channels-tab";
 import { NotificationsTab } from "./notifications-tab";
 import { LabelsTab } from "./labels-tab";
@@ -207,7 +207,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
               adminOnly: true,
             }),
             ...(!roleLoading && role === "owner"
-              ? [entry("terminal", t(($) => $.page.tabs.terminal), Terminal, <TerminalPreviewTab key={workspace?.id} />)]
+              ? [entry("terminal", t(($) => $.page.tabs.terminal), Terminal, <TerminalTab key={workspace?.id} />)]
               : []),
             ...(billingEnabled
               ? [

@@ -2329,5 +2329,15 @@
     "cancel": "Cancelar",
     "toast_joined": "Te uniste a {{title}}",
     "toast_failed": "No se pudo unir al proyecto."
+  },
+  "terminal_live": {
+    "description": "Solo para el propietario del espacio de trabajo. Una sesión SSH al host configurado; la entrada va directo al shell remoto.",
+    "reconnect": "Reconectar",
+    "status": {
+      "connecting": "Conectando...",
+      "connected": "Conectado",
+      "closed": "Desconectado",
+      "error": "Error de conexión"
+    }
   }
 }
