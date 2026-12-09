@@ -63,7 +63,20 @@ services:
       - "127.0.0.1:${BACKEND_PORT:-${API_PORT:-${SERVER_PORT:-${PORT:-8080}}}}:8080"
     volumes:
       - backend_uploads:/app/data/uploads
+      # Read-only directory holding the terminal's SSH key and known_hosts.
+      # Unused unless the TERMINAL_SSH_* variables below are set.
+      - ${TERMINAL_SSH_DIR:-./deploy/terminal}:/terminal:ro
     environment:
+      # Owner-only SSH terminal; off unless ADDR, USER, KEY_FILE and
+      # KNOWN_HOSTS are all set. See .env.example.
+      TERMINAL_SSH_ADDR: ${TERMINAL_SSH_ADDR:-}
+      TERMINAL_SSH_USER: ${TERMINAL_SSH_USER:-}
+      TERMINAL_SSH_KEY_FILE: ${TERMINAL_SSH_KEY_FILE:-}
+      TERMINAL_SSH_KNOWN_HOSTS: ${TERMINAL_SSH_KNOWN_HOSTS:-}
+      TERMINAL_SSH_LABEL: ${TERMINAL_SSH_LABEL:-}
+      TERMINAL_SSH_COMMAND: ${TERMINAL_SSH_COMMAND:-}
+      TERMINAL_MAX_SESSION: ${TERMINAL_MAX_SESSION:-}
+      TERMINAL_IDLE_TIMEOUT: ${TERMINAL_IDLE_TIMEOUT:-}
       DATABASE_URL: postgres://${POSTGRES_USER:-multica}:${POSTGRES_PASSWORD:-multica}@postgres:5432/${POSTGRES_DB:-multica}?sslmode=disable
       DATABASE_MAX_CONNS: ${DATABASE_MAX_CONNS:-}
       DATABASE_MIN_CONNS: ${DATABASE_MIN_CONNS:-}
