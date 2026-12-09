@@ -1,4 +1,16 @@
 {
+  "terminal_preview": {
+    "description": "Réservé au propriétaire de l’espace de travail. Simulation ; SSH réel non configuré.",
+    "target": "ZBS2 / Démo",
+    "reset": "Réinitialiser la session",
+    "output": "Sortie du terminal",
+    "command": "Commande",
+    "run": "Exécuter",
+    "welcome": "Console de démonstration ZBS2. Aucun accès SSH ni serveur. Saisissez help pour commencer.",
+    "help": "Commandes de démonstration disponibles : help, hostname, whoami, pwd, clear",
+    "unsupported": "Commande de démonstration non prise en charge",
+    "placeholder": "help"
+  },
   "issue_statuses": {
     "title": "États des tâches",
     "loading": "Chargement des états…",
@@ -686,7 +698,8 @@
       "code": "Code",
       "channels": "Messagerie",
       "workflows": "Workflows",
-      "voice_input": "Saisie vocale"
+      "voice_input": "Saisie vocale",
+      "terminal": "Terminal (aperçu)"
     },
     "groups": {
       "personal": "Personnel",

@@ -207,7 +207,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
               adminOnly: true,
             }),
             ...(!roleLoading && role === "owner"
-              ? [entry("terminal", "Terminal", Terminal, <TerminalPreviewTab key={workspace?.id} />)]
+              ? [entry("terminal", t(($) => $.page.tabs.terminal), Terminal, <TerminalPreviewTab key={workspace?.id} />)]
               : []),
             ...(billingEnabled
               ? [

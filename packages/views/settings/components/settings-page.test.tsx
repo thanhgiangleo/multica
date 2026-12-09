@@ -52,6 +52,7 @@ vi.mock("./tokens-tab", stub("TokensTab"));
 vi.mock("./workspace-tab", stub("WorkspaceTab"));
 vi.mock("./members-tab", stub("MembersTab"));
 vi.mock("./code-tab", stub("CodeTab"));
+vi.mock("./terminal-preview-tab", stub("TerminalPreviewTab"));
 vi.mock("./notifications-tab", stub("NotificationsTab"));
 vi.mock("./labels-tab", stub("LabelsTab"));
 vi.mock("../../workflows/workflows-tab", stub("WorkflowsTab"));
@@ -146,24 +147,27 @@ beforeEach(() => {
 });
 
 describe("Terminal preview", () => {
-  it("runs only simulated commands for owners", () => {
+  it("opens the preview for an owner", () => {
     navigationState.search = "tab=terminal";
     renderWithI18n(<SettingsPage />);
-    const input = screen.getByRole("textbox", { name: "Command" });
-    fireEvent.change(input, { target: { value: "hostname" } });
-    fireEvent.click(screen.getByRole("button", { name: "Run" }));
-    expect(screen.getByRole("log")).toHaveTextContent("zbs2-demo");
-    fireEvent.change(input, { target: { value: "ssh zbs2" } });
-    fireEvent.click(screen.getByRole("button", { name: "Run" }));
-    expect(screen.getByRole("log")).toHaveTextContent("Unsupported demo command");
+    expect(screen.getByText("TerminalPreviewTab")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Terminal (preview)" })).toBeInTheDocument();
   });
 
   it.each(["admin", "member", "guest", null] as const)("blocks direct links for %s", (role) => {
     shell.role = role;
     navigationState.search = "tab=terminal";
     renderWithI18n(<SettingsPage />);
-    expect(screen.queryByRole("textbox", { name: "Command" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Terminal" })).not.toBeInTheDocument();
+    expect(screen.queryByText("TerminalPreviewTab")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Terminal (preview)" })).not.toBeInTheDocument();
+  });
+
+  it("hides the preview until the owner role is resolved", () => {
+    shell.roleLoading = true;
+    navigationState.search = "tab=terminal";
+    renderWithI18n(<SettingsPage />);
+    expect(screen.queryByText("TerminalPreviewTab")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Terminal (preview)" })).not.toBeInTheDocument();
   });
 });
 
