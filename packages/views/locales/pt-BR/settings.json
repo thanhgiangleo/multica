@@ -2338,6 +2338,7 @@
       "connected": "Conectado",
       "closed": "Desconectado",
       "error": "Falha na conexão"
-    }
+    },
+    "owner_only": "Somente o proprietário do workspace pode usar o terminal."
   }
 }

@@ -52,7 +52,6 @@ vi.mock("./tokens-tab", stub("TokensTab"));
 vi.mock("./workspace-tab", stub("WorkspaceTab"));
 vi.mock("./members-tab", stub("MembersTab"));
 vi.mock("./code-tab", stub("CodeTab"));
-vi.mock("./terminal-preview-tab", stub("TerminalPreviewTab"));
 vi.mock("./notifications-tab", stub("NotificationsTab"));
 vi.mock("./labels-tab", stub("LabelsTab"));
 vi.mock("../../workflows/workflows-tab", stub("WorkflowsTab"));
@@ -144,31 +143,6 @@ beforeEach(() => {
   configStore.getState().setFeatureFlags({});
   replace.mockClear();
   push.mockClear();
-});
-
-describe("Terminal preview", () => {
-  it("opens the preview for an owner", () => {
-    navigationState.search = "tab=terminal";
-    renderWithI18n(<SettingsPage />);
-    expect(screen.getByText("TerminalPreviewTab")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Terminal (preview)" })).toBeInTheDocument();
-  });
-
-  it.each(["admin", "member", "guest", null] as const)("blocks direct links for %s", (role) => {
-    shell.role = role;
-    navigationState.search = "tab=terminal";
-    renderWithI18n(<SettingsPage />);
-    expect(screen.queryByText("TerminalPreviewTab")).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Terminal (preview)" })).not.toBeInTheDocument();
-  });
-
-  it("hides the preview until the owner role is resolved", () => {
-    shell.roleLoading = true;
-    navigationState.search = "tab=terminal";
-    renderWithI18n(<SettingsPage />);
-    expect(screen.queryByText("TerminalPreviewTab")).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Terminal (preview)" })).not.toBeInTheDocument();
-  });
 });
 
 describe("SettingsPage nav trigger", () => {

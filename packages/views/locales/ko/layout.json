@@ -14,7 +14,8 @@
     "apps": "앱",
     "settings": "설정",
     "views": "뷰",
-    "docs": "문서"
+    "docs": "문서",
+    "terminal": "터미널"
   },
   "tab": {
     "issue": "태스크",

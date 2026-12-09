@@ -19,6 +19,7 @@ import { AttachmentPreviewRoute } from "./pages/attachment-preview-page";
 import { IssuesPage } from "@multica/views/issues/components";
 import { ProjectsPage } from "@multica/views/projects/components";
 import { DashboardPage } from "@multica/views/dashboard";
+import { TerminalPage } from "@multica/views/terminal";
 import { AutopilotsPage } from "@multica/views/autopilots/components";
 import { MyIssuesPage } from "@multica/views/my-issues";
 import { SkillsPage } from "@multica/views/skills";
@@ -157,6 +158,7 @@ export const appRoutes: RouteObject[] = [
               </IssueViewUrlSync>
             ),
           },
+          { path: "terminal", element: <TerminalPage /> },
           { path: "runtimes", element: <DesktopRuntimesPage /> },
           { path: "runtimes/:id", element: <RuntimeDetailPage /> },
           {

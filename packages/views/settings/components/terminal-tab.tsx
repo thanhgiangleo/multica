@@ -7,7 +7,6 @@ import { useCurrentWorkspace } from "@multica/core/paths";
 import { terminalUrlFromCollabUrl, useWS } from "@multica/core/realtime";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../../i18n";
-import { SettingsTab } from "./settings-layout";
 import { TerminalPreviewTab } from "./terminal-preview-tab";
 
 type Phase = "connecting" | "connected" | "closed" | "error";
@@ -94,7 +93,7 @@ function LiveTerminal({ workspaceId, label }: { workspaceId: string; label: stri
           )}
         </div>
       </div>
-      <div ref={hostRef} aria-label={t(($) => $.terminal_preview.output)} className="h-96 overflow-hidden rounded-md border bg-black p-2" />
+      <div ref={hostRef} aria-label={t(($) => $.terminal_preview.output)} className="h-[calc(100vh-18rem)] min-h-64 overflow-hidden rounded-md border bg-black p-2" />
     </div>
   );
 }
@@ -110,9 +109,10 @@ export function TerminalTab() {
   });
   if (status.data?.enabled && workspace) {
     return (
-      <SettingsTab title={t(($) => $.page.tabs.terminal)} scope="workspace" description={t(($) => $.terminal_live.description)}>
+      <div className="space-y-3">
+        <p className="text-sm text-muted-foreground">{t(($) => $.terminal_live.description)}</p>
         <LiveTerminal key={workspace.id} workspaceId={workspace.id} label={status.data.label || "SSH"} />
-      </SettingsTab>
+      </div>
     );
   }
   return <TerminalPreviewTab />;

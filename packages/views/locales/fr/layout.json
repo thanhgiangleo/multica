@@ -14,7 +14,8 @@
     "apps": "Apps",
     "settings": "Paramètres",
     "views": "Vues",
-    "docs": "Documents"
+    "docs": "Documents",
+    "terminal": "Terminal"
   },
   "tab": {
     "issue": "Tâche",

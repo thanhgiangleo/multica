@@ -27,6 +27,7 @@ describe("spaceForPath", () => {
     [ws.skills(), "team"],
     [ws.appDetail("gmail"), "team"],
     [ws.usage(), "team"],
+    [ws.terminal(), "team"],
     [ws.chatSession("c-1"), "chat"],
     [ws.autopilotDetail("ap-1"), "autopilots"],
     [`${ws.settings()}?tab=members`, "settings"],

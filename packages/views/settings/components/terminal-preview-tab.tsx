@@ -4,7 +4,6 @@ import { useState } from "react";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { useT } from "../../i18n";
-import { SettingsTab } from "./settings-layout";
 
 const MAX_HISTORY = 100;
 
@@ -22,7 +21,8 @@ export function TerminalPreviewTab() {
     }
   }
   return (
-    <SettingsTab title={t(($) => $.page.tabs.terminal)} scope="workspace" description={t(($) => $.terminal_preview.description)}>
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">{t(($) => $.terminal_preview.description)}</p>
       <div className="space-y-3 rounded-lg border bg-muted/30 p-4">
         <div className="flex items-center justify-between gap-2">
           <span className="font-medium">{t(($) => $.terminal_preview.target)}</span>
@@ -48,6 +48,6 @@ export function TerminalPreviewTab() {
           <Button type="submit" disabled={!command.trim()}>{t(($) => $.terminal_preview.run)}</Button>
         </form>
       </div>
-    </SettingsTab>
+    </div>
   );
 }

@@ -14,7 +14,8 @@
     "apps": "Apps",
     "settings": "Settings",
     "views": "Views",
-    "docs": "Docs"
+    "docs": "Docs",
+    "terminal": "Terminal"
   },
   "tab": {
     "issue": "Issue",
