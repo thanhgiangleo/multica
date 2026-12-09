@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../../test/i18n";
 import { TerminalPreviewTab } from "./terminal-preview-tab";
 
-vi.mock("@tanstack/react-query", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQuery: () => ({ data: undefined }),
+vi.mock("@multica/core/paths", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/paths")>()),
+  useCurrentWorkspace: () => null,
 }));
 
 function run(command: string) {
@@ -37,10 +37,18 @@ describe("TerminalPreviewTab", () => {
 
   it("clears history but keeps the welcome message", () => {
     renderWithI18n(<TerminalPreviewTab />);
+    const log = screen.getByRole("log");
+    expect(log).toHaveTextContent("Type help to begin");
     run("hostname");
+    expect(log).not.toHaveTextContent("Type help to begin");
     run("clear");
     expect(screen.getByRole("log")).toHaveTextContent("Type help to begin");
     expect(screen.getByRole("log")).not.toHaveTextContent("zbs2-demo");
+  });
+
+  it("makes the scrollable output keyboard focusable", () => {
+    renderWithI18n(<TerminalPreviewTab />);
+    expect(screen.getByRole("log")).toHaveAttribute("tabindex", "0");
   });
 
   it("resets history and pending input", () => {
@@ -69,5 +77,6 @@ describe("TerminalPreviewTab", () => {
     expect(within(log).queryByText("zbs2-demo")).not.toBeInTheDocument();
     expect(within(log).getAllByText("$ pwd")).toHaveLength(100);
     expect(within(log).getAllByText("/demo")).toHaveLength(100);
+    expect(log).not.toHaveTextContent("Type help to begin");
   });
 });
