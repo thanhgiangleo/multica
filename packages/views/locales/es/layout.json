@@ -125,7 +125,8 @@
     "copy_workspace_link": "Copiar enlace del espacio de trabajo",
     "workspace_meta_one": "{{slug}} · {{count}} miembro",
     "workspace_meta_other": "{{slug}} · {{count}} miembros",
-    "docs": "Docs"
+    "docs": "Docs",
+    "terminal": "Terminal"
   },
   "bottom_bar": {
     "label": "Barra de estado",

@@ -97,7 +97,8 @@
     "workspace_meta_few": "{{slug}} · {{count}} участника",
     "workspace_meta_many": "{{slug}} · {{count}} участников",
     "workspace_meta_other": "{{slug}} · {{count}} участника",
-    "docs": "Доки"
+    "docs": "Доки",
+    "terminal": "Терминал"
   },
   "bottom_bar": {
     "label": "Строка состояния",

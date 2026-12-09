@@ -123,7 +123,8 @@
     "reset_order": "恢復預設順序",
     "copy_workspace_link": "複製工作區連結",
     "workspace_meta_other": "{{slug}} · {{count}} 位成員",
-    "docs": "知識庫"
+    "docs": "知識庫",
+    "terminal": "終端機"
   },
   "bottom_bar": {
     "label": "狀態列",
