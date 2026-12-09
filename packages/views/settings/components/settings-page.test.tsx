@@ -145,6 +145,28 @@ beforeEach(() => {
   push.mockClear();
 });
 
+describe("Terminal preview", () => {
+  it("runs only simulated commands for owners", () => {
+    navigationState.search = "tab=terminal";
+    renderWithI18n(<SettingsPage />);
+    const input = screen.getByRole("textbox", { name: "Command" });
+    fireEvent.change(input, { target: { value: "hostname" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(screen.getByRole("log")).toHaveTextContent("zbs2-demo");
+    fireEvent.change(input, { target: { value: "ssh zbs2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(screen.getByRole("log")).toHaveTextContent("Unsupported demo command");
+  });
+
+  it.each(["admin", "member", "guest", null] as const)("blocks direct links for %s", (role) => {
+    shell.role = role;
+    navigationState.search = "tab=terminal";
+    renderWithI18n(<SettingsPage />);
+    expect(screen.queryByRole("textbox", { name: "Command" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Terminal" })).not.toBeInTheDocument();
+  });
+});
+
 describe("SettingsPage nav trigger", () => {
   it("opens the nav from settings at compact widths", () => {
     // At compact widths the nav is a sheet, so without this control a touch
