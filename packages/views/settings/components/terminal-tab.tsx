@@ -32,6 +32,12 @@ function LiveTerminal({ workspaceId, label }: { workspaceId: string; label: stri
       const term = new Terminal({ cursorBlink: true, fontFamily: "monospace", fontSize: 13, scrollback: 5000 });
       const fit = new FitAddon();
       term.loadAddon(fit);
+      // On the alternate screen (tmux, less, vim) xterm turns the wheel into
+      // arrow keys, which pages through shell history. Only let the wheel act
+      // when the app asked for mouse events or the normal scrollback applies.
+      term.attachCustomWheelEventHandler(() =>
+        term.buffer.active.type !== "alternate" || term.modes.mouseTrackingMode !== "none",
+      );
       term.open(hostRef.current);
       fit.fit();
       let ws: WebSocket | null = null;
