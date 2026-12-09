@@ -14,6 +14,7 @@ import {
   DocCollabTicketSchema,
   DocTaskRunListSchema,
 } from "../docs/schemas";
+import { TerminalStatusSchema, TerminalTicketSchema } from "./schemas";
 import type {
   Doc,
   DocSummary,
@@ -4315,6 +4316,24 @@ export class ApiClient {
     await this.fetch(`/api/workspaces/${workspaceId}/leave`, {
       method: "POST",
     });
+  }
+
+  // Owner-only live terminal
+  async getTerminalStatus(workspaceId: string): Promise<{ enabled: boolean; label: string }> {
+    return parseWithFallback(
+      await this.fetch<unknown>(`/api/workspaces/${workspaceId}/terminal`),
+      TerminalStatusSchema,
+      { enabled: false, label: "" },
+      { endpoint: "GET /api/workspaces/{id}/terminal" },
+    );
+  }
+  async createTerminalTicket(workspaceId: string): Promise<{ ticket: string }> {
+    return parseWithFallback(
+      await this.fetch<unknown>(`/api/workspaces/${workspaceId}/terminal/ticket`, { method: "POST" }),
+      TerminalTicketSchema,
+      { ticket: "" },
+      { endpoint: "POST /api/workspaces/{id}/terminal/ticket" },
+    );
   }
 
   // Invitations

@@ -14,7 +14,8 @@
     "apps": "アプリ",
     "settings": "設定",
     "views": "ビュー",
-    "docs": "ドキュメント"
+    "docs": "ドキュメント",
+    "terminal": "ターミナル"
   },
   "tab": {
     "issue": "タスク",
@@ -122,7 +123,8 @@
     "reset_order": "デフォルトの順序に戻す",
     "copy_workspace_link": "ワークスペースのリンクをコピー",
     "workspace_meta_other": "{{slug}} · メンバー {{count}} 人",
-    "docs": "文書"
+    "docs": "文書",
+    "terminal": "ターミナル"
   },
   "bottom_bar": {
     "label": "ステータスバー",

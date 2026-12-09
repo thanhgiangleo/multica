@@ -61,6 +61,7 @@ describe("resolveRouteIconName", () => {
     expect(resolveRouteIconName("/acme/chat")).toBe("MessageSquare");
     expect(resolveRouteIconName("/acme/squads")).toBe("Users");
     expect(resolveRouteIconName("/acme/usage")).toBe("BarChart3");
+    expect(resolveRouteIconName("/acme/terminal")).toBe("SquareTerminal");
     expect(resolveRouteIconName("/acme/my-issues")).toBe("CircleUser");
   });
 

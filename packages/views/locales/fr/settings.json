@@ -1,4 +1,16 @@
 {
+  "terminal_preview": {
+    "description": "Réservé au propriétaire de l’espace de travail. Simulation ; SSH réel non configuré.",
+    "target": "ZBS2 / Démo",
+    "reset": "Réinitialiser la session",
+    "output": "Sortie du terminal",
+    "command": "Commande",
+    "run": "Exécuter",
+    "welcome": "Console de démonstration ZBS2. Aucun accès SSH ni serveur. Saisissez help pour commencer.",
+    "help": "Commandes de démonstration disponibles : help, hostname, whoami, pwd, clear",
+    "unsupported": "Commande de démonstration non prise en charge",
+    "placeholder": "help"
+  },
   "issue_statuses": {
     "title": "États des tâches",
     "loading": "Chargement des états…",
@@ -686,7 +698,8 @@
       "code": "Code",
       "channels": "Messagerie",
       "workflows": "Workflows",
-      "voice_input": "Saisie vocale"
+      "voice_input": "Saisie vocale",
+      "terminal": "Terminal (aperçu)"
     },
     "groups": {
       "personal": "Personnel",
@@ -2316,5 +2329,16 @@
     "cancel": "Annuler",
     "toast_joined": "Vous avez rejoint {{title}}",
     "toast_failed": "Impossible de rejoindre le projet."
+  },
+  "terminal_live": {
+    "description": "Réservé au propriétaire de l'espace de travail. Une session SSH vers l'hôte configuré ; la saisie va directement au shell distant.",
+    "reconnect": "Se reconnecter",
+    "status": {
+      "connecting": "Connexion...",
+      "connected": "Connecté",
+      "closed": "Déconnecté",
+      "error": "Échec de la connexion"
+    },
+    "owner_only": "Seul le propriétaire de l'espace de travail peut utiliser le terminal."
   }
 }

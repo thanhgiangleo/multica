@@ -1,4 +1,16 @@
 {
+  "terminal_preview": {
+    "description": "仅限工作区所有者。模拟环境，尚未配置真实 SSH。",
+    "target": "ZBS2 / 演示",
+    "reset": "重置会话",
+    "output": "终端输出",
+    "command": "命令",
+    "run": "运行",
+    "welcome": "ZBS2 演示控制台。无法访问 SSH 或主机。输入 help 开始。",
+    "help": "可用演示命令：help, hostname, whoami, pwd, clear",
+    "unsupported": "不支持的演示命令",
+    "placeholder": "help"
+  },
   "issue_statuses": {
     "title": "任务状态",
     "loading": "正在加载状态...",
@@ -680,7 +692,8 @@
       "code": "代码",
       "channels": "消息渠道",
       "workflows": "工作流",
-      "voice_input": "语音输入"
+      "voice_input": "语音输入",
+      "terminal": "终端（预览）"
     },
     "groups": {
       "personal": "个人",
@@ -2294,5 +2307,16 @@
     "cancel": "取消",
     "toast_joined": "已加入 {{title}}",
     "toast_failed": "加入项目失败。"
+  },
+  "terminal_live": {
+    "description": "仅限工作区所有者。向已配置的主机打开一个 SSH 会话，输入将直接发送到远程 shell。",
+    "reconnect": "重新连接",
+    "status": {
+      "connecting": "连接中...",
+      "connected": "已连接",
+      "closed": "已断开",
+      "error": "连接失败"
+    },
+    "owner_only": "只有工作区所有者可以使用终端。"
   }
 }

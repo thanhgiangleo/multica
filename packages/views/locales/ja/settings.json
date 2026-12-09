@@ -1,4 +1,16 @@
 {
+  "terminal_preview": {
+    "description": "ワークスペースのオーナー専用です。シミュレーションであり、実際の SSH は未設定です。",
+    "target": "ZBS2 / デモ",
+    "reset": "セッションをリセット",
+    "output": "ターミナル出力",
+    "command": "コマンド",
+    "run": "実行",
+    "welcome": "ZBS2 デモコンソール。SSH やホストへのアクセスはありません。help と入力してください。",
+    "help": "利用可能なデモコマンド: help, hostname, whoami, pwd, clear",
+    "unsupported": "未対応のデモコマンド",
+    "placeholder": "help"
+  },
   "issue_statuses": {
     "title": "タスクステータス",
     "loading": "ステータスを読み込み中…",
@@ -680,7 +692,8 @@
       "code": "コード",
       "channels": "メッセージング",
       "workflows": "ワークフロー",
-      "voice_input": "音声入力"
+      "voice_input": "音声入力",
+      "terminal": "ターミナル（プレビュー）"
     },
     "groups": {
       "personal": "個人",
@@ -2294,5 +2307,16 @@
     "cancel": "キャンセル",
     "toast_joined": "{{title}} に参加しました",
     "toast_failed": "プロジェクトに参加できませんでした。"
+  },
+  "terminal_live": {
+    "description": "ワークスペースのオーナー専用です。設定されたホストへの SSH セッションを 1 つ開き、入力はリモートシェルに直接送られます。",
+    "reconnect": "再接続",
+    "status": {
+      "connecting": "接続中...",
+      "connected": "接続済み",
+      "closed": "切断されました",
+      "error": "接続に失敗しました"
+    },
+    "owner_only": "ターミナルを使えるのはワークスペースのオーナーだけです。"
   }
 }

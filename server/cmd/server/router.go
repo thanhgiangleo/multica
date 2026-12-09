@@ -50,6 +50,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
+	"github.com/multica-ai/multica/server/internal/terminal"
 	"github.com/multica-ai/multica/server/internal/themestore"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
@@ -521,6 +522,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		slog.Error("live doc editing disabled", "error", err)
 	}
 	h.Collab = collabClient
+	h.Terminal = terminal.NewService(terminal.ConfigFromEnv(), realtime.CheckOrigin)
 	if collabClient != nil {
 		registerCollabListeners(bus, collabClient)
 	}
@@ -1688,6 +1690,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		realtime.HandleWebSocket(hub, mc, pr, slugResolver, w, r)
 	})
 
+	// Owner-only SSH console; authenticated by a ticket from
+	// POST /api/workspaces/{id}/terminal/ticket.
+	r.Get("/ws/terminal", h.TerminalWebSocket)
+
 	// Live doc editing. Editors authenticate with a ticket from
 	// POST /api/docs/{id}/collab-ticket. The service calls back on its own
 	// listener (collabCallbackRouter), not this one.
@@ -2105,6 +2111,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Delete("/plugins/{installationId}", h.UninstallPlugin)
 				})
 				// Owner-only access
+				r.With(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner"), handler.RequireHumanActor).Route("/terminal", func(r chi.Router) {
+					r.Get("/", h.GetTerminalStatus)
+					r.Post("/ticket", h.CreateTerminalTicket)
+				})
 				r.With(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner")).Delete("/", h.DeleteWorkspace)
 
 				// GitHub integration — connect / disconnect remain admin-only;

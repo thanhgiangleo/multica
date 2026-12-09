@@ -247,6 +247,19 @@ describe("proxy runtime upstream rewrites", () => {
     }
   });
 
+  it("rewrites the terminal websocket to the runtime API origin", () => {
+    const previous = process.env.REMOTE_API_URL;
+    process.env.REMOTE_API_URL = "http://backend:8080";
+    try {
+      const res = proxy(makeRequest("/ws/terminal"));
+      expect(res.headers.get("x-middleware-rewrite")).toBe(
+        "http://backend:8080/ws/terminal",
+      );
+    } finally {
+      restoreEnv("REMOTE_API_URL", previous);
+    }
+  });
+
   it("does not rewrite frontend auth callback pages", () => {
     const previous = process.env.REMOTE_API_URL;
     process.env.REMOTE_API_URL = "http://backend:8080";

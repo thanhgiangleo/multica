@@ -18,6 +18,7 @@ describe("parseTabSubject", () => {
     ["/acme/squads", { kind: "page", page: "squads" }],
     ["/acme/usage", { kind: "page", page: "usage" }],
     ["/acme/runtimes", { kind: "page", page: "runtimes" }],
+    ["/acme/terminal", { kind: "page", page: "terminal" }],
     ["/acme/skills", { kind: "page", page: "skills" }],
     ["/acme/apps", { kind: "page", page: "apps" }],
     ["/acme/settings", { kind: "page", page: "settings" }],

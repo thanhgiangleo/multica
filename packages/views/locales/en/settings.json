@@ -1,4 +1,16 @@
 {
+  "terminal_preview": {
+    "description": "Workspace owner only. Simulation; live SSH is not configured.",
+    "target": "ZBS2 / Demo",
+    "reset": "Reset session",
+    "output": "Terminal output",
+    "command": "Command",
+    "run": "Run",
+    "welcome": "ZBS2 demo console. No SSH or host access. Type help to begin.",
+    "help": "Available demo commands: help, hostname, whoami, pwd, clear",
+    "unsupported": "Unsupported demo command",
+    "placeholder": "help"
+  },
   "issue_statuses": {
     "title": "Issue statuses",
     "loading": "Loading statuses...",
@@ -686,7 +698,8 @@
       "code": "Code",
       "channels": "Messaging",
       "workflows": "Workflows",
-      "voice_input": "Voice input"
+      "voice_input": "Voice input",
+      "terminal": "Terminal (preview)"
     },
     "groups": {
       "personal": "Personal",
@@ -2316,5 +2329,16 @@
     "cancel": "Cancel",
     "toast_joined": "You joined {{title}}",
     "toast_failed": "Could not join the project."
+  },
+  "terminal_live": {
+    "description": "Workspace owner only. One SSH session to the configured host; input is sent directly to the remote shell.",
+    "reconnect": "Reconnect",
+    "status": {
+      "connecting": "Connecting...",
+      "connected": "Connected",
+      "closed": "Disconnected",
+      "error": "Connection failed"
+    },
+    "owner_only": "Only the workspace owner can use the terminal."
   }
 }

@@ -1,4 +1,16 @@
 {
+  "terminal_preview": {
+    "description": "워크스페이스 소유자 전용입니다. 시뮬레이션이며 실제 SSH는 설정되지 않았습니다.",
+    "target": "ZBS2 / 데모",
+    "reset": "세션 초기화",
+    "output": "터미널 출력",
+    "command": "명령어",
+    "run": "실행",
+    "welcome": "ZBS2 데모 콘솔. SSH 또는 호스트 접근이 없습니다. 시작하려면 help를 입력하세요.",
+    "help": "사용 가능한 데모 명령어: help, hostname, whoami, pwd, clear",
+    "unsupported": "지원하지 않는 데모 명령어",
+    "placeholder": "help"
+  },
   "issue_statuses": {
     "title": "태스크 상태",
     "loading": "상태를 불러오는 중…",
@@ -680,7 +692,8 @@
       "code": "코드",
       "channels": "메신저",
       "workflows": "워크플로",
-      "voice_input": "음성 입력"
+      "voice_input": "음성 입력",
+      "terminal": "터미널(미리보기)"
     },
     "groups": {
       "personal": "개인",
@@ -2294,5 +2307,16 @@
     "cancel": "취소",
     "toast_joined": "{{title}}에 참여했습니다",
     "toast_failed": "프로젝트에 참여하지 못했습니다."
+  },
+  "terminal_live": {
+    "description": "워크스페이스 소유자 전용입니다. 설정된 호스트에 SSH 세션 하나를 열며 입력은 원격 셸로 바로 전달됩니다.",
+    "reconnect": "다시 연결",
+    "status": {
+      "connecting": "연결 중...",
+      "connected": "연결됨",
+      "closed": "연결 끊김",
+      "error": "연결 실패"
+    },
+    "owner_only": "터미널은 워크스페이스 소유자만 사용할 수 있습니다."
   }
 }

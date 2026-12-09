@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   chatSessions: [] as { id: string; unread_count?: number }[],
   chat: { activeSessionId: null as string | null, isOpen: false },
   stuck: [] as unknown[],
+  role: "owner" as "owner" | "member",
   desktop: false,
   markAllInboxRead: vi.fn(),
   markAllChatsRead: vi.fn(),
@@ -31,6 +32,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
   useIsGuest: () => false,
+  useCurrentMember: () => ({ userId: "u1", role: state.role, member: null, isLoading: false }),
 }));
 vi.mock("../navigation", () => ({
   AppLink: ({
@@ -143,6 +145,7 @@ const countBadge = (href: string) => link(href)?.querySelector("number-flow-reac
 beforeEach(() => {
   state.pathname = "/acme/issues";
   state.search = "";
+  state.role = "owner";
   state.inboxItems = undefined;
   state.appForeground = true;
   state.inboxUnread = 0;
@@ -171,11 +174,17 @@ describe("AppRail global actions", () => {
 describe("AppRail order", () => {
   it("lists the spaces in the default order", () => {
     renderRail();
+    expect(railOrder()).toEqual(["work", "docs", "team", "chat", "autopilots", "terminal"]);
+  });
+
+  it("hides the owner-only Terminal space from other roles", () => {
+    state.role = "member";
+    renderRail();
     expect(railOrder()).toEqual(["work", "docs", "team", "chat", "autopilots"]);
   });
 
   it("follows the saved order", () => {
-    const order = ["chat", "work", "docs", "team", "autopilots"] as const;
+    const order = ["chat", "work", "docs", "team", "autopilots", "terminal"] as const;
     useRailOrderStore.getState().setOrder(order);
     renderRail();
     expect(railOrder()).toEqual(order);

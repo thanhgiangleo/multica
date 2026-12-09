@@ -5451,3 +5451,11 @@ export const WorkspaceListItemSchema = z.object({
 export const WorkspacePinnedSchema = z.object({
   pinned_at: z.iso.datetime({ offset: true }).nullable().catch(null),
 });
+
+export const TerminalStatusSchema = z
+  .object({ enabled: z.boolean().catch(false), label: z.string().catch("") })
+  .catch({ enabled: false, label: "" });
+
+export const TerminalTicketSchema = z
+  .object({ ticket: z.string().catch("") })
+  .catch({ ticket: "" });

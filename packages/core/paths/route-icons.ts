@@ -32,6 +32,7 @@ export type RouteIconName =
   | "BarChart3"
   | "Monitor"
   | "Server"
+  | "SquareTerminal"
   | "BookOpenText"
   | "Plug"
   | "Settings"
@@ -57,6 +58,7 @@ export type NavLabelKey =
   | "squads"
   | "usage"
   | "runtimes"
+  | "terminal"
   | "docs"
   | "skills"
   | "apps"
@@ -75,6 +77,7 @@ export type WorkspacePageKey =
   | "squads"
   | "usage"
   | "runtimes"
+  | "terminal"
   | "docs"
   | "skills"
   | "apps"
@@ -105,6 +108,7 @@ export const WORKSPACE_PAGES: Record<WorkspacePageKey, WorkspacePage> = {
   squads: { segment: "squads", icon: "Users", navKey: "squads" },
   usage: { segment: "usage", icon: "BarChart3", navKey: "usage" },
   runtimes: { segment: "runtimes", icon: "Monitor", navKey: "runtimes" },
+  terminal: { segment: "terminal", icon: "SquareTerminal", navKey: "terminal" },
   docs: { segment: "docs", icon: "FileText", navKey: "docs" },
   skills: { segment: "skills", icon: "BookOpenText", navKey: "skills" },
   apps: { segment: "apps", icon: "Plug", navKey: "apps" },

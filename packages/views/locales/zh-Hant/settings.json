@@ -1,4 +1,16 @@
 {
+  "terminal_preview": {
+    "description": "僅限工作區擁有者。模擬環境，尚未設定真實 SSH。",
+    "target": "ZBS2 / 示範",
+    "reset": "重設工作階段",
+    "output": "終端機輸出",
+    "command": "命令",
+    "run": "執行",
+    "welcome": "ZBS2 示範主控台。無法存取 SSH 或主機。輸入 help 開始。",
+    "help": "可用示範命令：help, hostname, whoami, pwd, clear",
+    "unsupported": "不支援的示範命令",
+    "placeholder": "help"
+  },
   "issue_statuses": {
     "title": "任務狀態",
     "loading": "正在載入狀態…",
@@ -680,7 +692,8 @@
       "code": "程式碼",
       "channels": "訊息渠道",
       "workflows": "工作流",
-      "voice_input": "語音輸入"
+      "voice_input": "語音輸入",
+      "terminal": "終端機（預覽）"
     },
     "groups": {
       "personal": "個人",
@@ -2294,5 +2307,16 @@
     "cancel": "取消",
     "toast_joined": "已加入 {{title}}",
     "toast_failed": "加入專案失敗。"
+  },
+  "terminal_live": {
+    "description": "僅限工作區擁有者。對已設定的主機開啟一個 SSH 工作階段，輸入會直接送到遠端 shell。",
+    "reconnect": "重新連線",
+    "status": {
+      "connecting": "連線中...",
+      "connected": "已連線",
+      "closed": "已中斷連線",
+      "error": "連線失敗"
+    },
+    "owner_only": "只有工作區擁有者可以使用終端機。"
   }
 }

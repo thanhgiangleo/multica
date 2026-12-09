@@ -31,7 +31,7 @@ import { useMarkAllInboxRead } from "@multica/core/inbox/mutations";
 import { useInboxSnoozeWake } from "@multica/core/inbox/use-snooze-wake";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { resolveRailOrder, useRailOrderStore } from "@multica/core/navigation";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember, useIsGuest } from "@multica/core/permissions";
 import {
   RAIL_SPACES,
   useCurrentWorkspace,
@@ -403,7 +403,12 @@ export function AppRail({
   const settingsPeek = usePeekHandlers("settings", space === "settings");
   const savedOrder = useRailOrderStore((s) => s.order);
   const setOrder = useRailOrderStore((s) => s.setOrder);
-  const order = useMemo(() => resolveRailOrder(savedOrder), [savedOrder]);
+  const { role } = useCurrentMember(wsId ?? "");
+  // The terminal is owner-only; the server enforces it, this hides the entry.
+  const order = useMemo(
+    () => resolveRailOrder(savedOrder).filter((id) => id !== "terminal" || role === "owner"),
+    [savedOrder, role],
+  );
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const { arm: armClickGuard, release: releaseClickGuard } = useDragClickGuard();
 
@@ -443,6 +448,12 @@ export function AppRail({
       icon: routeIconForPath(p.chat()),
       label: t(($) => $.rail.chat),
       fullLabel: t(($) => $.nav.chat),
+    },
+    terminal: {
+      href: p.terminal(),
+      icon: routeIconForPath(p.terminal()),
+      label: t(($) => $.rail.terminal),
+      fullLabel: t(($) => $.nav.terminal),
     },
     autopilots: {
       href: p.autopilots(),
