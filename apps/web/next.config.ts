@@ -93,6 +93,10 @@ const nextConfig: NextConfig = {
               destination: `${remoteApiUrl}/ws`,
             },
             {
+              source: "/ws/terminal",
+              destination: `${remoteApiUrl}/ws/terminal`,
+            },
+            {
               source: "/collab",
               destination: `${remoteApiUrl}/collab`,
             },
