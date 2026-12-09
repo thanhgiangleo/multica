@@ -208,6 +208,7 @@ export const config = {
     "/auth/:path*",
     "/docs/:path*",
     "/ws",
+    "/ws/terminal",
     "/collab",
     "/llms.txt",
     "/robots.txt",

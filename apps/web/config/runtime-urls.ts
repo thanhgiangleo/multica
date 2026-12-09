@@ -128,7 +128,7 @@ export function runtimeRewriteDestination(
   if (pathname === "/api" || pathname.startsWith("/api/")) {
     return appendPath(remoteApiUrl, pathname);
   }
-  if (pathname === "/ws" || pathname === "/collab") {
+  if (pathname === "/ws" || pathname === "/ws/terminal" || pathname === "/collab") {
     return appendPath(remoteApiUrl, pathname);
   }
   // `multica setup self-host` probes `{server-url}/health` and treats any
