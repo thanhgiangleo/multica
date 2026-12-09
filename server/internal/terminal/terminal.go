@@ -44,6 +44,9 @@ type Config struct {
 	KeyFile    string // private key path, never logged
 	KnownHosts string // known_hosts path; host key checking is mandatory
 	Label      string // display name, e.g. "zbs2"
+	// Command runs instead of the login shell when set, e.g.
+	// "tmux new-session -A -s multica" so work survives a reconnect.
+	Command string
 	// MaxSession caps one session's lifetime; IdleTimeout closes a session with
 	// no keystrokes. Zero selects the default; a negative value disables it.
 	MaxSession  time.Duration
@@ -87,6 +90,7 @@ func ConfigFromEnv() Config {
 		KeyFile:    strings.TrimSpace(os.Getenv("TERMINAL_SSH_KEY_FILE")),
 		KnownHosts: strings.TrimSpace(os.Getenv("TERMINAL_SSH_KNOWN_HOSTS")),
 		Label:      strings.TrimSpace(os.Getenv("TERMINAL_SSH_LABEL")),
+		Command:    strings.TrimSpace(os.Getenv("TERMINAL_SSH_COMMAND")),
 
 		MaxSession:  envDuration("TERMINAL_MAX_SESSION", 0),
 		IdleTimeout: envDuration("TERMINAL_IDLE_TIMEOUT", 0),
@@ -280,7 +284,12 @@ func (s *Service) run(parent context.Context, conn *websocket.Conn) error {
 	if err != nil {
 		return err
 	}
-	if err := sess.Shell(); err != nil {
+	if s.cfg.Command != "" {
+		err = sess.Start(s.cfg.Command)
+	} else {
+		err = sess.Shell()
+	}
+	if err != nil {
 		return err
 	}
 
