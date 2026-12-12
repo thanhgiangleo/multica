@@ -23,15 +23,36 @@ function LiveTerminal({ workspaceId, label }: { workspaceId: string; label: stri
     let cleanup = () => {};
     setPhase("connecting");
     (async () => {
-      const [{ Terminal }, { FitAddon }] = await Promise.all([
+      const [{ Terminal }, { FitAddon }, { ClipboardAddon }] = await Promise.all([
         import("@xterm/xterm"),
         import("@xterm/addon-fit"),
+        import("@xterm/addon-clipboard"),
       ]);
       await import("@xterm/xterm/css/xterm.css");
       if (disposed || !hostRef.current) return;
-      const term = new Terminal({ cursorBlink: true, fontFamily: "monospace", fontSize: 13, scrollback: 5000 });
+      const term = new Terminal({
+        cursorBlink: true,
+        fontFamily: "monospace",
+        fontSize: 13,
+        scrollback: 5000,
+        // Option+drag selects even while the remote app (tmux) tracks the mouse.
+        macOptionClickForcesSelection: true,
+      });
       const fit = new FitAddon();
       term.loadAddon(fit);
+      // OSC 52: lets tmux/vim copy into the browser clipboard.
+      term.loadAddon(new ClipboardAddon());
+      // Ctrl/Cmd+C copies a selection instead of sending ^C; with no
+      // selection it still interrupts. Ctrl+Shift+C/V always copy/paste.
+      term.attachCustomKeyEventHandler((event) => {
+        if (event.type !== "keydown") return true;
+        const mod = event.ctrlKey || event.metaKey;
+        if (mod && event.key.toLowerCase() === "c" && (event.shiftKey || term.hasSelection())) {
+          if (term.hasSelection()) void navigator.clipboard?.writeText(term.getSelection());
+          return false;
+        }
+        return true;
+      });
       // On the alternate screen (tmux, less, vim) xterm turns the wheel into
       // arrow keys, which pages through shell history. Only let the wheel act
       // when the app asked for mouse events or the normal scrollback applies.
