@@ -17,10 +17,7 @@ describe("enableSelectMode", () => {
     screen.addEventListener("mousedown", (e) => seen.push(e));
     const stop = enableSelectMode(host);
 
-    // jsdom dispatches script events as untrusted; mark this one as real.
-    const real = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 7 });
-    Object.defineProperty(real, "isTrusted", { value: true });
-    screen.dispatchEvent(real);
+    screen.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 7 }));
 
     expect(seen).toHaveLength(1);
     expect(seen[0]!.altKey).toBe(true);
@@ -42,6 +39,18 @@ describe("enableSelectMode", () => {
     expect(seen[0]!.altKey).toBe(false);
   });
 
+  it("ignores other mouse buttons", () => {
+    const host = document.createElement("div");
+    const screen = document.createElement("div");
+    host.append(screen);
+    const seen: MouseEvent[] = [];
+    screen.addEventListener("mousedown", (e) => seen.push(e));
+    enableSelectMode(host);
+    press(screen, { button: 2 });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.altKey).toBe(false);
+  });
+
   it("does not loop on its own replayed event", () => {
     const host = document.createElement("div");
     const screen = document.createElement("div");
@@ -49,9 +58,7 @@ describe("enableSelectMode", () => {
     let count = 0;
     screen.addEventListener("mousedown", () => count++);
     enableSelectMode(host);
-    const real = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
-    Object.defineProperty(real, "isTrusted", { value: true });
-    screen.dispatchEvent(real);
+    screen.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
     expect(count).toBe(1);
   });
 });
