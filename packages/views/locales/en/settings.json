@@ -2339,6 +2339,7 @@
       "closed": "Disconnected",
       "error": "Connection failed"
     },
-    "owner_only": "Only the workspace owner can use the terminal."
+    "owner_only": "Only the workspace owner can use the terminal.",
+    "select_text": "Select text"
   }
 }

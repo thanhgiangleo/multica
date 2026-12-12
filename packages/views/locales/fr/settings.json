@@ -2339,6 +2339,7 @@
       "closed": "Déconnecté",
       "error": "Échec de la connexion"
     },
-    "owner_only": "Seul le propriétaire de l'espace de travail peut utiliser le terminal."
+    "owner_only": "Seul le propriétaire de l'espace de travail peut utiliser le terminal.",
+    "select_text": "Sélectionner le texte"
   }
 }
