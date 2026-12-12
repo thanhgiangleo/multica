@@ -7,6 +7,7 @@ import { useCurrentWorkspace } from "@multica/core/paths";
 import { terminalUrlFromCollabUrl, useWS } from "@multica/core/realtime";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../../i18n";
+import { enableSelectMode } from "./terminal-select-mode";
 import { TerminalPreviewTab } from "./terminal-preview-tab";
 
 type Phase = "connecting" | "connected" | "closed" | "error";
@@ -17,6 +18,7 @@ function LiveTerminal({ workspaceId, label }: { workspaceId: string; label: stri
   const hostRef = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<Phase>("connecting");
   const [attempt, setAttempt] = useState(0);
+  const [selectMode, setSelectMode] = useState(false);
 
   useEffect(() => {
     let disposed = false;
@@ -109,12 +111,25 @@ function LiveTerminal({ workspaceId, label }: { workspaceId: string; label: stri
     return () => { disposed = true; cleanup(); };
   }, [workspaceId, collabUrl, attempt]);
 
+  useEffect(() => {
+    const host = hostRef.current;
+    return host && selectMode ? enableSelectMode(host) : undefined;
+  }, [selectMode]);
+
   return (
     <div className="space-y-3 rounded-lg border bg-muted/30 p-4">
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium">{label}</span>
         <div className="flex items-center gap-2">
           <span role="status" className="text-sm text-muted-foreground">{t(($) => $.terminal_live.status[phase])}</span>
+          <Button
+            variant={selectMode ? "default" : "outline"}
+            size="sm"
+            aria-pressed={selectMode}
+            onClick={() => { setSelectMode((on) => !on); }}
+          >
+            {t(($) => $.terminal_live.select_text)}
+          </Button>
           {(phase === "closed" || phase === "error") && (
             <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>{t(($) => $.terminal_live.reconnect)}</Button>
           )}
