@@ -864,6 +864,73 @@ WHERE task_id = $1
   AND role = 'user'
   AND message_kind = 'onboarding_kickoff';
 
+-- name: DeleteChatTurnMessages :exec
+-- The turn's rows: the member's input and the assistant reply or failure.
+-- Wakeups, triage states, supplements and draft restores are pruned by the
+-- caller before this runs, because they reference the message by id.
+DELETE FROM chat_message
+WHERE chat_session_id = $1
+  AND task_id = $2;
+
+-- name: RetireChatTurnSessions :execrows
+-- Marking the poisoned provider sessions so GetLastChatTaskSession skips
+-- them. The turn's own session always counts; any LATER terminal task on the
+-- chat resumed a session that already carries the turn's lines, so those are
+-- retired too. COALESCE keeps a retirement a previous run recorded first.
+UPDATE agent_task_queue AS t
+SET retired_session_id = COALESCE(t.retired_session_id, t.session_id)
+WHERE t.chat_session_id = $1
+  AND t.status IN ('completed', 'failed', 'cancelled')
+  AND t.session_id IS NOT NULL
+  AND (t.id = $2 OR t.created_at > (SELECT created_at FROM agent_task_queue WHERE id = $2));
+
+-- name: ClearChatSessionRetiredPointer :exec
+-- Drop the chat's resume pointer when it names a session this chat retired.
+-- A retired pointer is dead weight: the fallback query excludes the session,
+-- and keeping the pointer would shadow the fallback on every later claim.
+UPDATE chat_session AS cs
+SET session_id = NULL,
+    runtime_id = NULL,
+    updated_at = now()
+WHERE cs.id = $1
+  AND cs.session_id IN (
+      SELECT r.retired_session_id
+      FROM agent_task_queue AS r
+      WHERE r.chat_session_id = cs.id
+        AND r.retired_session_id IS NOT NULL
+  );
+
+-- name: ListChatTurnWakeupIDs :many
+-- Wakeups anchored on this turn (its task, or one of its messages) must die
+-- with it.
+SELECT w.id FROM chat_wakeup AS w
+WHERE w.chat_session_id = $1
+  AND (
+    w.source_task_id = $2
+    OR w.source_message_id IN (SELECT m.id FROM chat_message AS m WHERE m.task_id = $2)
+  );
+
+-- name: DeleteChatWakeupByID :exec
+DELETE FROM chat_wakeup WHERE id = $1;
+
+-- name: DeleteChatMessageUserStatesByMessageIDs :exec
+-- Triage decisions have no chat_message FK; sweep the turn's rows by id.
+DELETE FROM chat_message_user_state
+WHERE chat_message_id = ANY($1::uuid[]);
+
+-- name: DeleteChatTaskSupplementsByTask :exec
+DELETE FROM chat_task_supplement WHERE task_id = $1;
+
+-- name: DeleteChatDraftRestoresByTask :exec
+DELETE FROM chat_draft_restore WHERE task_id = $1;
+
+-- name: DeleteChatMessageIDs :many
+-- Returns the turn's message ids so the caller can prune the no-FK tables
+-- that key off them before the rows themselves go.
+SELECT id FROM chat_message
+WHERE chat_session_id = $1
+  AND task_id = $2;
+
 -- name: ListChatMessages :many
 -- IMPORTANT: the visible-head selector below is also used by
 -- ListChatMessagesForLegacyTask, ListChatMessagesPage,

@@ -1407,3 +1407,83 @@ describe("ChatMessageList onboarding starter cards", () => {
     expect(screen.getByRole("button", { name: "Later chip" })).toBeEnabled();
   });
 });
+describe("ChatMessageList delete turn (MUL-5370 companion)", () => {
+  function renderFailureWithDelete(onDeleteTurn?: (messageId: string) => void) {
+    return render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={new QueryClient()}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "m-user",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "do the thing",
+                  task_id: null,
+                  created_at: new Date(0).toISOString(),
+                },
+                {
+                  id: "m-fail",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "skill bundle unavailable",
+                  task_id: TASK_ID,
+                  created_at: new Date(1).toISOString(),
+                  failure_reason: "agent_error.context_overflow",
+                },
+              ]}
+              pendingTask={undefined}
+              availability="online"
+              onDeleteTurn={onDeleteTurn}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+  }
+
+  it("shows the delete action on a finished failed turn", async () => {
+    renderFailureWithDelete(() => {});
+    expect(
+      await screen.findByRole("button", { name: enChat.message_list.delete_turn }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the delete action where the surface cannot delete", async () => {
+    renderFailureWithDelete(undefined);
+    // The list rendered (the user's prompt is present)…
+    expect(await screen.findByText("do the thing")).toBeInTheDocument();
+    // …but with no delete handler the affordance is absent.
+    expect(
+      screen.queryByRole("button", { name: enChat.message_list.delete_turn }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("asks for confirmation before deleting the turn", async () => {
+    const onDeleteTurn = vi.fn();
+    renderFailureWithDelete(onDeleteTurn);
+    await screen.findByRole("button", { name: enChat.message_list.delete_turn });
+    fireEvent.click(screen.getByRole("button", { name: enChat.message_list.delete_turn }));
+
+    expect(
+      screen.getByRole("alertdialog", {
+        name: enChat.message_list.delete_turn_dialog.title,
+      }),
+    ).toBeInTheDocument();
+    expect(onDeleteTurn).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: enChat.message_list.delete_turn_dialog.cancel }),
+    );
+    expect(onDeleteTurn).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: enChat.message_list.delete_turn }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: enChat.message_list.delete_turn_dialog.confirm }),
+    );
+    expect(onDeleteTurn).toHaveBeenCalledWith("m-fail");
+  });
+});

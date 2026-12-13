@@ -120,7 +120,17 @@
     "triage_load_failed": "この返信より前のメッセージを読み込めませんでした。もう一度お試しください。",
     "quick_actions_edit": "編集",
     "quick_actions_send": "送信"
-  },
+ ,
+    "delete_turn": "ターンを削除",
+    "delete_turn_toast": "ターンを削除しました",
+    "delete_turn_failed": "ターンを削除できませんでした。もう一度お試しください。",
+    "delete_turn_dialog": {
+      "title": "このターンを削除しますか？",
+      "description": "質問と失敗した返信を削除し、実行トランスクリプトを消去して、このチャットのエージェントのコンテキストをリセットします。次のターンでエラーが再発しないようにします。この操作は元に戻せません。",
+      "cancel": "キャンセル",
+      "confirm": "ターンを削除"
+    }
+ },
   "session_history": {
     "untitled": "無題",
     "time": {

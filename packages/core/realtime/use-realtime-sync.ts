@@ -1231,7 +1231,7 @@ export function useRealtimeSync(
       // Chat events are handled explicitly below; do not double-invalidate.
       "chat:message", "chat:done", "chat:reply_notification", "chat:quick_actions", "chat:cancel_finalized", "chat:wakeup_changed", "chat:session_read",
       "chat:session_created", "chat:session_deleted", "chat:session_updated",
-      "chat:message_triage",
+      "chat:message_triage", "chat:turn_deleted",
       // task:message stays out of the prefix path because it fires per
       // streamed message during a long run — invalidating the snapshot on
       // every message would flood the network. Specific chat handlers below
@@ -2216,6 +2216,37 @@ export function useRealtimeSync(
       }
     });
 
+    // chat:turn_deleted fires after a peer removed one turn. Drop exactly
+    // that turn's rows from every cached page and refetch so the list
+    // preview and unread state settle on the server's answer.
+    const unsubChatTurnDeleted = ws.on("chat:turn_deleted", (p) => {
+      const payload = p as { chat_session_id: string; message_ids?: string[] };
+      chatWsLogger.info("chat:turn_deleted (global)", payload);
+      const ids = new Set(payload.message_ids ?? []);
+      if (ids.size === 0) {
+        qc.invalidateQueries({ queryKey: chatKeys.messages(payload.chat_session_id) });
+        qc.invalidateQueries({ queryKey: chatKeys.messagesPage(payload.chat_session_id) });
+        return;
+      }
+      const drop = (old?: ChatMessage[]) =>
+        old?.filter((m) => !ids.has(m.id)) ?? old;
+      qc.setQueryData<ChatMessage[]>(chatKeys.messages(payload.chat_session_id), drop);
+      qc.setQueryData<InfiniteData<ChatMessagesPage> | undefined>(
+        chatKeys.messagesPage(payload.chat_session_id),
+        (old) =>
+          old
+            ? {
+                ...old,
+                pages: old.pages.map((page) => ({
+                  ...page,
+                  messages: page.messages.filter((m) => !ids.has(m.id)),
+                })),
+              }
+            : old,
+      );
+      qc.invalidateQueries({ queryKey: chatKeys.sessions(getCurrentWsId() ?? "") });
+    });
+
     return () => {
       releaseSyncTarget();
       unsubAny();
@@ -2270,6 +2301,7 @@ export function useRealtimeSync(
       unsubChatMessageTriage();
       unsubChatSessionCreated();
       unsubChatSessionDeleted();
+      unsubChatTurnDeleted();
       unsubChatSessionUpdated();
       if (taskMessageFlushTimer) clearTimeout(taskMessageFlushTimer);
       if (aggregateRefreshTimer) clearTimeout(aggregateRefreshTimer);

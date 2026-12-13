@@ -4754,6 +4754,17 @@ export class ApiClient {
   async deleteChatSession(id: string): Promise<void> {
     await this.fetch(`/api/chat/sessions/${id}`, { method: "DELETE" });
   }
+  /**
+   * Delete one finished chat turn: its user message, its reply, its
+   * transcript, and the provider sessions it polluted. Returns the ids of
+   * the message rows removed so the cache can drop exactly them.
+   */
+  async deleteChatTurn(sessionId: string, messageId: string): Promise<{ deleted_message_ids: string[] }> {
+    return this.fetch<{ deleted_message_ids: string[] }>(
+      `/api/chat/sessions/${sessionId}/messages/${messageId}/turn`,
+      { method: "DELETE" },
+    );
+  }
 
   // Refresh the quick-action suggestions for a session's latest assistant turn.
   // Fire-and-forget: the server enqueues a background regeneration pass and the

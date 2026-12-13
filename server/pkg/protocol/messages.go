@@ -494,6 +494,13 @@ type ChatWakeupChangedPayload struct {
 	TaskID        string `json:"task_id,omitempty"`
 }
 
+// ChatTurnDeletedPayload is broadcast when a chat turn is removed.
+type ChatTurnDeletedPayload struct {
+	ChatSessionID   string   `json:"chat_session_id"`
+	MessageIDs      []string `json:"message_ids,omitempty"`
+	TurnTaskID      string   `json:"turn_task_id,omitempty"`
+}
+
 type ChatSessionUpdatedPayload struct {
 	ChatSessionID string `json:"chat_session_id"`
 	Title         string `json:"title"`

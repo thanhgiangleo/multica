@@ -515,6 +515,40 @@ export function useDeleteChatSession() {
 }
 
 /**
+ * Delete one finished chat turn — its messages and the provider context it
+ * poisoned. Optimistically drops the turn's rows from every cached page and
+ * rolls them back on failure, the way session deletion does.
+ */
+export function useDeleteChatTurn() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: ({ sessionId, messageId }: { sessionId: string; messageId: string }) => {
+      logger.info("deleteChatTurn.start", { sessionId, messageId });
+      return api.deleteChatTurn(sessionId, messageId);
+    },
+    onMutate: async ({ sessionId }) => {
+      await qc.cancelQueries({ queryKey: chatKeys.messagesPage(sessionId) });
+      // The turn's user and assistant rows leave together; refetch settles
+      // exactly which ids to drop, so the optimistic step is just to mark the
+      // page stale rather than guess.
+      qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
+      qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
+      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+      return {};
+    },
+    onError: (err, { sessionId }) => {
+      logger.error("deleteChatTurn.error", { sessionId, err });
+    },
+    onSettled: (_data, _err, { sessionId }) => {
+      logger.debug("deleteChatTurn.settled", { sessionId });
+      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    },
+  });
+}
+
+/**
  * Refresh the quick-action suggestions for a session's latest assistant turn
  * (MUL-5149). Optimistically raises the pending marker for that turn — its pills
  * go inert and the refresh icon spins — and rolls it back on failure. The

@@ -77,6 +77,7 @@ export type WSEventType =
   | "chat:session_deleted"
   | "chat:session_updated"
   | "chat:message_triage"
+  | "chat:turn_deleted"
   | "project:created"
   | "project:updated"
   | "project:deleted"
@@ -626,6 +627,12 @@ export interface ChatSessionDeletedPayload {
   chat_session_id: string;
 }
 
+export interface ChatTurnDeletedPayload {
+  chat_session_id: string;
+  message_ids?: string[];
+  turn_task_id?: string;
+}
+
 /**
  * One reader's triage decision on one reply. Delivered only to the session's
  * creator, because triage is a private note about what THIS reader still owes.
@@ -769,6 +776,7 @@ export interface WSEventPayloadMap {
   "chat:session_deleted": ChatSessionDeletedPayload;
   "chat:session_updated": unknown;
   "chat:message_triage": ChatMessageTriagePayload;
+  "chat:turn_deleted": ChatTurnDeletedPayload;
   "project:created": ProjectCreatedPayload;
   "project:updated": ProjectUpdatedPayload;
   "project:deleted": ProjectDeletedPayload;

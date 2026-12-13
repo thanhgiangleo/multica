@@ -125,7 +125,17 @@
     "triage_load_failed": "Impossible de charger les messages plus anciens pour cette réponse. Veuillez réessayer.",
     "quick_actions_edit": "Modifier",
     "quick_actions_send": "Envoyer"
-  },
+ ,
+    "delete_turn": "Supprimer le tour",
+    "delete_turn_toast": "Tour supprimé",
+    "delete_turn_failed": "Impossible de supprimer le tour. Veuillez réessayer.",
+    "delete_turn_dialog": {
+      "title": "Supprimer ce tour ?",
+      "description": "Cela supprime la question et la réponse en échec, efface le transcript d’exécution et réinitialise le contexte de l’agent pour ce chat afin que le prochain tour ne rejoue pas l’erreur. Cette action est irréversible.",
+      "cancel": "Annuler",
+      "confirm": "Supprimer le tour"
+    }
+ },
   "session_history": {
     "untitled": "Sans titre",
     "time": {

@@ -116,6 +116,9 @@ const (
 	// must not move anyone else's badge. A payload with bulk_cleared means
 	// every outstanding reply in the session changed at once.
 	EventChatMessageTriageChanged = "chat:message_triage"
+	// EventChatTurnDeleted carries the ids of the messages a deleted turn
+	// removed, so a peer tab can drop just those rows.
+	EventChatTurnDeleted = "chat:turn_deleted"
 
 	// Project events
 	EventProjectCreated         = "project:created"
