@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowLeft, Bot, Loader2, MessageSquare, Plus, Search, X } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -14,7 +14,10 @@ import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
 import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
-import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
+import {
+  useDeleteChatTurn,
+  useRegenerateChatQuickActions,
+} from "@multica/core/chat/mutations";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
 import { useQuickActionsFailureToast } from "./components/use-quick-actions-failure-toast";
 import { useQuery } from "@tanstack/react-query";
@@ -129,6 +132,28 @@ export function ChatPage() {
   useQuickActionsFailureToast(c.activeSessionId ?? null);
   const wakeups = useChatWakeups(c.activeSessionId);
   const regenerateQuickActions = useRegenerateChatQuickActions();
+  const deleteChatTurn = useDeleteChatTurn();
+  const [deletingTurn, setDeletingTurn] = useState(false);
+  // Remove a finished turn (its messages + the poisoned provider context).
+  // The bubble owns the confirm dialog; this is the commit path.
+  const handleDeleteTurn = useCallback(
+    async (messageId: string) => {
+      if (!c.activeSessionId || deletingTurn) return;
+      setDeletingTurn(true);
+      try {
+        await deleteChatTurn.mutateAsync({
+          sessionId: c.activeSessionId,
+          messageId,
+        });
+        toast.success(t(($) => $.message_list.delete_turn_toast));
+      } catch {
+        toast.error(t(($) => $.message_list.delete_turn_failed));
+      } finally {
+        setDeletingTurn(false);
+      }
+    },
+    [c.activeSessionId, deletingTurn, deleteChatTurn, t],
+  );
   const annotations = useChatAnnotations({
     sessionId: c.activeSessionId,
     agentName: c.activeAgent?.name,
@@ -592,6 +617,7 @@ export function ChatPage() {
           highlightQuery={chatQuery}
           annotations={annotations}
           wakeups={wakeups}
+          onDeleteTurn={c.isReadOnly ? undefined : handleDeleteTurn}
         />
         </ChatTriageProvider>
       ) : (

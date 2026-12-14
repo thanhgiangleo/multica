@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useWorkspaceId } from "../hooks";
+import { removeChatMessageFromCaches } from "../realtime";
 import { chatKeys, sortChatSessions, QUICK_ACTIONS_PENDING_TIMEOUT_MS } from "./queries";
 import {
   applyTriagePatch,
@@ -510,6 +511,39 @@ export function useDeleteChatSession() {
     onSettled: (_data, _err, sessionId) => {
       logger.debug("deleteChatSession.settled", { sessionId });
       qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    },
+  });
+}
+
+/**
+ * Delete one finished chat turn — its messages and the provider context it
+ * poisoned. The rows are not dropped optimistically: which ids disappear is
+ * the server's answer (the user row and the reply go together), so the pages
+ * are invalidated and refetched instead.
+ */
+export function useDeleteChatTurn() {
+  const qc = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ sessionId, messageId }: { sessionId: string; messageId: string }) => {
+      logger.info("deleteChatTurn.start", { sessionId, messageId });
+      return api.deleteChatTurn(sessionId, messageId);
+    },
+    // Drop exactly the rows the server says it removed — the same ids the
+    // chat:turn_deleted broadcast carries. The other tabs learn them from the
+    // event; this one may not be subscribed (or connected) at that moment, so
+    // it applies the answer directly instead of refetching and racing the
+    // patch. The list preview rides on chat:session_updated.
+    onSuccess: (data, { sessionId }) => {
+      for (const messageId of data?.deleted_message_ids ?? []) {
+        removeChatMessageFromCaches(qc, sessionId, messageId);
+      }
+    },
+    onError: (err, { sessionId }) => {
+      logger.error("deleteChatTurn.error", { sessionId, err });
+    },
+    onSettled: (_data, _err, { sessionId }) => {
+      logger.debug("deleteChatTurn.settled", { sessionId });
     },
   });
 }

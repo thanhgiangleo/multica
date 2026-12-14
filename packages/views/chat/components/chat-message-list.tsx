@@ -19,6 +19,16 @@ import {
   TooltipContent,
 } from "@multica/ui/components/ui/tooltip";
 import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+} from "@multica/ui/components/ui/alert-dialog";
+import {
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
@@ -32,6 +42,7 @@ import {
   ArrowUpRight,
   Pencil,
   RotateCw,
+  Trash2,
 } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
@@ -139,6 +150,12 @@ interface ChatMessageListProps {
    * that reply until chat:quick_actions resolves it.
    */
   quickActionsPendingMessageId?: string | null;
+  /**
+   * Remove one finished turn (its messages, transcript, and the provider
+   * sessions it polluted). Omitted on surfaces that cannot delete (agent
+   * builder) or where the session is read-only.
+   */
+  onDeleteTurn?: (messageId: string) => void | Promise<unknown>;
   /**
    * Chat-list search query. When non-empty, matching text inside the rendered
    * messages is painted (CSS Custom Highlight) so a result reads in context.
@@ -258,6 +275,7 @@ export function ChatMessageList({
   onRegenerateQuickActions,
   quickActionsPendingMessageId = null,
   highlightQuery = "",
+  onDeleteTurn,
   annotations,
   wakeups,
 }: ChatMessageListProps) {
@@ -587,6 +605,7 @@ export function ChatMessageList({
               latestAssistantMessageId={latestAssistantMessageId}
               quickActionsPendingMessageId={quickActionsPendingMessageId}
               starterCardsMessageId={starterCardsMessageId}
+              onDeleteTurn={onDeleteTurn}
               annotatable={!!annotations}
               wakeup={item.kind === "message" && item.message.wakeup_id
                 ? wakeupById.get(item.message.wakeup_id)
@@ -675,6 +694,7 @@ const MessageBubble = memo(function MessageBubble({
   annotatable,
   wakeup,
   createdWakeups,
+  onDeleteTurn,
 }: {
   item: ChatRenderItem;
   senderNames?: Readonly<Record<string, string>>;
@@ -692,6 +712,8 @@ const MessageBubble = memo(function MessageBubble({
   wakeup?: ChatWakeup;
   /** Wakeups this row's turn created. */
   createdWakeups?: ChatWakeup[];
+  /** Remove one finished turn (message + transcript + poisoned sessions). */
+  onDeleteTurn?: (messageId: string) => void | Promise<unknown>;
 }) {
   // The live row and the persisted assistant row both land here under one key,
   // and both render <AssistantMessage> — same component type, same position —
@@ -771,6 +793,7 @@ const MessageBubble = memo(function MessageBubble({
         quickActionsPending={quickActionsPendingMessageId === message.id}
         showStarterCards={message.id === starterCardsMessageId}
         sourceId={annotatable && isAnnotatableChatMessage(message) ? message.id : undefined}
+        onDeleteTurn={onDeleteTurn}
       />
       {createdWakeups && <ChatWakeupCards wakeups={createdWakeups} />}
     </>
@@ -824,6 +847,7 @@ function AssistantMessage({
   quickActionsPending = false,
   showStarterCards = false,
   sourceId,
+  onDeleteTurn,
 }: {
   taskId: string | null;
   message?: ChatMessage;
@@ -839,6 +863,8 @@ function AssistantMessage({
   showStarterCards?: boolean;
   /** Annotation source id for the settled answer text. */
   sourceId?: string;
+  /** Remove this finished turn (failure path). */
+  onDeleteTurn?: (messageId: string) => void | Promise<unknown>;
 }) {
   const canFetchTaskMessages = isTaskMessageTaskId(taskId);
 
@@ -874,6 +900,7 @@ function AssistantMessage({
         timeline={timeline}
         elapsedMs={message.elapsed_ms}
         createdAt={message.created_at}
+        onDeleteTurn={onDeleteTurn ? () => onDeleteTurn(message!.id) : undefined}
       />
     );
   }
@@ -1333,14 +1360,18 @@ function FailureBubble({
   timeline,
   elapsedMs,
   createdAt,
+  onDeleteTurn,
 }: {
   reason: string;
   rawError: string;
   timeline: ChatTimelineItem[];
   elapsedMs?: number | null;
   createdAt?: string;
+  /** Remove this turn; absent where the surface cannot delete. */
+  onDeleteTurn?: () => void | Promise<unknown>;
 }) {
   const { t } = useT("chat");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const locale = useLocale();
   const timeLabel = createdAt ? formatMessageTime(createdAt, locale) : "";
   const [open, setOpen] = useState(false);
@@ -1435,6 +1466,47 @@ function FailureBubble({
           <div className="text-caption text-muted-foreground">{timeLabel}</div>
         )
       ) : null}
+      {onDeleteTurn && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="text-faint-foreground hover:text-destructive"
+                aria-label={t(($) => $.message_list.delete_turn)}
+                onClick={() => setConfirmDelete(true)}
+              />
+            }
+          >
+            <Trash2 aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent side="top">{t(($) => $.message_list.delete_turn)}</TooltipContent>
+        </Tooltip>
+      )}
+      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t(($) => $.message_list.delete_turn_dialog.title)}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(($) => $.message_list.delete_turn_dialog.description)}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t(($) => $.message_list.delete_turn_dialog.cancel)}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => {
+                setConfirmDelete(false);
+                void onDeleteTurn?.();
+              }}
+            >
+              {t(($) => $.message_list.delete_turn_dialog.confirm)}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

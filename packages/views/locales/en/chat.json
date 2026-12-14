@@ -130,7 +130,17 @@
     "triage_load_failed": "Couldn't load the older messages for that reply. Please try again.",
     "quick_actions_edit": "Edit",
     "quick_actions_send": "Send"
-  },
+ ,
+    "delete_turn": "Delete turn",
+    "delete_turn_toast": "Turn deleted",
+    "delete_turn_failed": "Couldn't delete the turn. Please try again.",
+    "delete_turn_dialog": {
+      "title": "Delete this turn?",
+      "description": "This removes the question and the failed reply, clears the run transcript, and resets the agent's context for this chat so the next turn won't replay the error. This can't be undone.",
+      "cancel": "Cancel",
+      "confirm": "Delete turn"
+    }
+ },
   "session_history": {
     "untitled": "Untitled",
     "time": {

@@ -167,6 +167,28 @@ func (q *Queries) ClearChatSessionProjectByProject(ctx context.Context, arg Clea
 	return err
 }
 
+const clearChatSessionRetiredPointer = `-- name: ClearChatSessionRetiredPointer :exec
+UPDATE chat_session AS cs
+SET session_id = NULL,
+    runtime_id = NULL,
+    updated_at = now()
+WHERE cs.id = $1
+  AND cs.session_id IN (
+      SELECT r.retired_session_id
+      FROM agent_task_queue AS r
+      WHERE r.chat_session_id = cs.id
+        AND r.retired_session_id IS NOT NULL
+  )
+`
+
+// Drop the chat's resume pointer when it names a session this chat retired.
+// A retired pointer is dead weight: the fallback query excludes the session,
+// and keeping the pointer would shadow the fallback on every later claim.
+func (q *Queries) ClearChatSessionRetiredPointer(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, clearChatSessionRetiredPointer, id)
+	return err
+}
+
 const clearChatSessionSessionIfMatches = `-- name: ClearChatSessionSessionIfMatches :exec
 UPDATE chat_session
 SET session_id = NULL,
@@ -827,6 +849,59 @@ func (q *Queries) DeleteChatDraftRestoresBySystemRuntimeAgents(ctx context.Conte
 	return err
 }
 
+const deleteChatDraftRestoresByTask = `-- name: DeleteChatDraftRestoresByTask :exec
+DELETE FROM chat_draft_restore WHERE task_id = $1
+`
+
+func (q *Queries) DeleteChatDraftRestoresByTask(ctx context.Context, taskID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteChatDraftRestoresByTask, taskID)
+	return err
+}
+
+const deleteChatMessageIDs = `-- name: DeleteChatMessageIDs :many
+SELECT id FROM chat_message
+WHERE chat_session_id = $1
+  AND task_id = $2
+`
+
+type DeleteChatMessageIDsParams struct {
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	TaskID        pgtype.UUID `json:"task_id"`
+}
+
+// Returns the turn's message ids so the caller can prune the no-FK tables
+// that key off them before the rows themselves go.
+func (q *Queries) DeleteChatMessageIDs(ctx context.Context, arg DeleteChatMessageIDsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, deleteChatMessageIDs, arg.ChatSessionID, arg.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteChatMessageUserStatesByMessageIDs = `-- name: DeleteChatMessageUserStatesByMessageIDs :exec
+DELETE FROM chat_message_user_state
+WHERE chat_message_id = ANY($1::uuid[])
+`
+
+// Triage decisions have no chat_message FK; sweep the turn's rows by id.
+func (q *Queries) DeleteChatMessageUserStatesByMessageIDs(ctx context.Context, dollar_1 []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteChatMessageUserStatesByMessageIDs, dollar_1)
+	return err
+}
+
 const deleteChatMessageUserStatesBySession = `-- name: DeleteChatMessageUserStatesBySession :exec
 DELETE FROM chat_message_user_state
 WHERE chat_session_id = $1
@@ -862,6 +937,43 @@ type DeleteChatSessionParams struct {
 // DeleteIssue.
 func (q *Queries) DeleteChatSession(ctx context.Context, arg DeleteChatSessionParams) error {
 	_, err := q.db.Exec(ctx, deleteChatSession, arg.ID, arg.WorkspaceID)
+	return err
+}
+
+const deleteChatTaskSupplementsByTask = `-- name: DeleteChatTaskSupplementsByTask :exec
+DELETE FROM chat_task_supplement WHERE task_id = $1
+`
+
+func (q *Queries) DeleteChatTaskSupplementsByTask(ctx context.Context, taskID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteChatTaskSupplementsByTask, taskID)
+	return err
+}
+
+const deleteChatTurnMessages = `-- name: DeleteChatTurnMessages :exec
+DELETE FROM chat_message
+WHERE chat_session_id = $1
+  AND task_id = $2
+`
+
+type DeleteChatTurnMessagesParams struct {
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	TaskID        pgtype.UUID `json:"task_id"`
+}
+
+// The turn's rows: the member's input and the assistant reply or failure.
+// Wakeups, triage states, supplements and draft restores are pruned by the
+// caller before this runs, because they reference the message by id.
+func (q *Queries) DeleteChatTurnMessages(ctx context.Context, arg DeleteChatTurnMessagesParams) error {
+	_, err := q.db.Exec(ctx, deleteChatTurnMessages, arg.ChatSessionID, arg.TaskID)
+	return err
+}
+
+const deleteChatWakeupByID = `-- name: DeleteChatWakeupByID :exec
+DELETE FROM chat_wakeup WHERE id = $1
+`
+
+func (q *Queries) DeleteChatWakeupByID(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteChatWakeupByID, id)
 	return err
 }
 
@@ -2802,6 +2914,42 @@ func (q *Queries) ListChatSessionsByCreator(ctx context.Context, arg ListChatSes
 	return items, nil
 }
 
+const listChatTurnWakeupIDs = `-- name: ListChatTurnWakeupIDs :many
+SELECT w.id FROM chat_wakeup AS w
+WHERE w.chat_session_id = $1
+  AND (
+    w.source_task_id = $2
+    OR w.source_message_id IN (SELECT m.id FROM chat_message AS m WHERE m.task_id = $2)
+  )
+`
+
+type ListChatTurnWakeupIDsParams struct {
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	SourceTaskID  pgtype.UUID `json:"source_task_id"`
+}
+
+// Wakeups anchored on this turn (its task, or one of its messages) must die
+// with it.
+func (q *Queries) ListChatTurnWakeupIDs(ctx context.Context, arg ListChatTurnWakeupIDsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listChatTurnWakeupIDs, arg.ChatSessionID, arg.SourceTaskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingChatTasksByCreator = `-- name: ListPendingChatTasksByCreator :many
 SELECT atq.id AS task_id, atq.status, atq.chat_session_id, cs.agent_id
 FROM agent_task_queue atq
@@ -3782,6 +3930,40 @@ func (q *Queries) ReplaceImplicitChatSessionTitle(ctx context.Context, arg Repla
 		&i.HasGuestHistory,
 	)
 	return i, err
+}
+
+const retireChatTurnSessions = `-- name: RetireChatTurnSessions :execrows
+UPDATE agent_task_queue AS t
+SET retired_session_id = COALESCE(t.retired_session_id, t.session_id)
+WHERE t.chat_session_id = $1
+  AND t.status IN ('completed', 'failed', 'cancelled')
+  AND t.session_id IS NOT NULL
+  AND (
+    t.id = $2
+    OR (
+      t.created_at > (SELECT created_at FROM agent_task_queue WHERE id = $2)
+      AND NOT t.force_fresh_session
+    )
+  )
+`
+
+type RetireChatTurnSessionsParams struct {
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	ID            pgtype.UUID `json:"id"`
+}
+
+// Marking the poisoned provider sessions so GetLastChatTaskSession skips
+// them. The turn's own session always counts. A later terminal task resumed a
+// session that already carries the turn's lines (provider transcripts are
+// append-only), so its session is retired too — except a task that asked for a
+// fresh session, whose transcript cannot contain those lines. COALESCE keeps a
+// retirement a previous run recorded first.
+func (q *Queries) RetireChatTurnSessions(ctx context.Context, arg RetireChatTurnSessionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retireChatTurnSessions, arg.ChatSessionID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setChatMessageChannelOutboundProvenanceByTask = `-- name: SetChatMessageChannelOutboundProvenanceByTask :execrows

@@ -116,6 +116,14 @@ Les conditions et les vérifications périodiques attendent 24 heures par défau
 
 Pour un calendrier durable, comme un rapport quotidien, utilisez une [automatisation](/autopilots). Les agents gèrent le suivi avec [`chat wakeup`](/cli#chat-wakeups).
 
+## Supprimer un tour
+
+Quand une réponse échoue d'une manière qui casserait la suivante, supprimez tout le tour au lieu de le relancer : le bouton corbeille à côté de la réponse en échec. La question, la réponse en échec et le journal de cette exécution sont supprimés, et le message suivant repart du dernier état sain de la conversation au lieu de reprendre l'exécution qui a échoué. Un tour encore en file ou en cours ne peut pas être supprimé.
+
+<Callout type="warning">
+La suppression d'un tour est irréversible.
+</Callout>
+
 ## Organiser la liste des conversations
 
 Les conversations peuvent être renommées, épinglées, archivées et supprimées :

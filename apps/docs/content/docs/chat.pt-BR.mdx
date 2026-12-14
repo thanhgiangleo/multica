@@ -116,6 +116,14 @@ Condições e verificações periódicas aguardam 24 horas por padrão, e no má
 
 Para programações contínuas como um relatório diário, use uma [automação](/autopilots). Os agentes gerenciam acompanhamentos com [`chat wakeup`](/cli#chat-wakeups).
 
+## Excluir um turno
+
+Quando uma resposta falha de um jeito que quebraria a próxima, exclua o turno inteiro em vez de tentar de novo: o botão de lixeira ao lado da resposta que falhou. A pergunta, a resposta com falha e o log dessa execução são removidos, e a próxima mensagem parte do último estado saudável da conversa em vez de retomar a execução que falhou. Um turno ainda na fila ou em execução não pode ser excluído.
+
+<Callout type="warning">
+Excluir um turno não pode ser desfeito.
+</Callout>
+
 ## Organizar a lista de conversas
 
 Conversas podem ser renomeadas, fixadas, arquivadas e excluídas:

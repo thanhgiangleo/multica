@@ -124,7 +124,17 @@
     "triage_load_failed": "无法加载该回复之前的消息，请重试。",
     "quick_actions_edit": "编辑",
     "quick_actions_send": "发送"
-  },
+ ,
+    "delete_turn": "删除此轮",
+    "delete_turn_toast": "已删除此轮",
+    "delete_turn_failed": "无法删除此轮，请重试。",
+    "delete_turn_dialog": {
+      "title": "删除这一轮？",
+      "description": "这会删除该问题及失败的回复，清除运行记录，并重置此对话中智能体的上下文，使下一轮不会重放该错误。此操作无法撤销。",
+      "cancel": "取消",
+      "confirm": "删除此轮"
+    }
+ },
   "session_history": {
     "untitled": "无标题",
     "time": {

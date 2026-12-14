@@ -124,7 +124,17 @@
     "triage_load_failed": "이 답변 이전 메시지를 불러오지 못했습니다. 다시 시도하세요.",
     "quick_actions_edit": "수정",
     "quick_actions_send": "보내기"
-  },
+ ,
+    "delete_turn": "턴 삭제",
+    "delete_turn_toast": "턴이 삭제되었습니다",
+    "delete_turn_failed": "턴을 삭제할 수 없습니다. 다시 시도해 주세요.",
+    "delete_turn_dialog": {
+      "title": "이 턴을 삭제할까요?",
+      "description": "질문과 실패한 답글을 삭제하고, 실행 전사문을 지우며, 이 채팅의 에이전트 컨텍스트를 초기화하여 다음 턴에서 오류가 다시 발생하지 않도록 합니다. 이 작업은 되돌릴 수 없습니다.",
+      "cancel": "취소",
+      "confirm": "턴 삭제"
+    }
+ },
   "session_history": {
     "untitled": "제목 없음",
     "time": {

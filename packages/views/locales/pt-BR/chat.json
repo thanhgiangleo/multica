@@ -130,7 +130,17 @@
     "triage_needs_action": "Requer ação",
     "triage_not_loaded": "Essa resposta não está mais nesta conversa.",
     "triage_load_failed": "Não foi possível carregar as mensagens anteriores dessa resposta. Tente novamente."
-  },
+ ,
+    "delete_turn": "Excluir turno",
+    "delete_turn_toast": "Turno excluído",
+    "delete_turn_failed": "Não foi possível excluir o turno. Tente novamente.",
+    "delete_turn_dialog": {
+      "title": "Excluir este turno?",
+      "description": "Isso remove a pergunta e a resposta com falha, apaga o transcript da execução e reinicia o contexto do agente neste chat para que o próximo turno não repita o erro. Isso não pode ser desfeito.",
+      "cancel": "Cancelar",
+      "confirm": "Excluir turno"
+    }
+ },
   "session_history": {
     "untitled": "Sem título",
     "time": {

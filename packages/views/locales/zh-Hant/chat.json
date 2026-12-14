@@ -124,7 +124,17 @@
     "triage_load_failed": "無法載入該回覆之前的訊息，請重試。",
     "quick_actions_edit": "編輯",
     "quick_actions_send": "傳送"
-  },
+ ,
+    "delete_turn": "刪除此輪",
+    "delete_turn_toast": "已刪除此輪",
+    "delete_turn_failed": "無法刪除此輪，請重試。",
+    "delete_turn_dialog": {
+      "title": "刪除這一輪？",
+      "description": "這會刪除該問題及失敗的回覆，清除運行記錄，並重置此對話中智能體的上下文，使下一輪不會重放該錯誤。此操作無法撤銷。",
+      "cancel": "取消",
+      "confirm": "刪除此輪"
+    }
+ },
   "session_history": {
     "untitled": "無標題",
     "time": {
