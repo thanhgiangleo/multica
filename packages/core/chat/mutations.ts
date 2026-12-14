@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useWorkspaceId } from "../hooks";
+import { removeChatMessageFromCaches } from "../realtime";
 import { chatKeys, sortChatSessions, QUICK_ACTIONS_PENDING_TIMEOUT_MS } from "./queries";
 import {
   applyTriagePatch,
@@ -522,29 +523,27 @@ export function useDeleteChatSession() {
  */
 export function useDeleteChatTurn() {
   const qc = useQueryClient();
-  const wsId = useWorkspaceId();
 
   return useMutation({
     mutationFn: ({ sessionId, messageId }: { sessionId: string; messageId: string }) => {
       logger.info("deleteChatTurn.start", { sessionId, messageId });
       return api.deleteChatTurn(sessionId, messageId);
     },
-    onMutate: async ({ sessionId }) => {
-      await qc.cancelQueries({ queryKey: chatKeys.messagesPage(sessionId) });
-      // The turn's user and assistant rows leave together; refetch settles
-      // exactly which ids to drop, so the optimistic step is just to mark the
-      // page stale rather than guess.
-      qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
-      qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
-      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
-      return {};
+    // Drop exactly the rows the server says it removed — the same ids the
+    // chat:turn_deleted broadcast carries. The other tabs learn them from the
+    // event; this one may not be subscribed (or connected) at that moment, so
+    // it applies the answer directly instead of refetching and racing the
+    // patch. The list preview rides on chat:session_updated.
+    onSuccess: (data, { sessionId }) => {
+      for (const messageId of data?.deleted_message_ids ?? []) {
+        removeChatMessageFromCaches(qc, sessionId, messageId);
+      }
     },
     onError: (err, { sessionId }) => {
       logger.error("deleteChatTurn.error", { sessionId, err });
     },
     onSettled: (_data, _err, { sessionId }) => {
       logger.debug("deleteChatTurn.settled", { sessionId });
-      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
     },
   });
 }
