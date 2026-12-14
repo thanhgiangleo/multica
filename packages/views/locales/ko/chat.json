@@ -13,7 +13,9 @@
     "search_failed": "메시지 기록을 검색하지 못했습니다 — 최근 메시지만 비교합니다",
     "search_truncated": "일치하는 메시지 처음 250개를 표시합니다 — 검색어를 좁혀 보세요",
     "agent_filter_label": "에이전트로 채팅 필터",
-    "agent_filter_all": "모든 에이전트"
+    "agent_filter_all": "모든 에이전트",
+    "agent_filter_count_other": "에이전트 {{count}}개",
+    "agent_filter_clear": "에이전트 필터 지우기"
   },
   "fab": {
     "running": "Multica가 작업 중입니다...",

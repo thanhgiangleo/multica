@@ -674,7 +674,7 @@ function chatSearchHit(sessionId: string) {
 }
 
 describe("ChatPage agent filter", () => {
-  it.each([DESKTOP, FOLD_INNER_PORTRAIT])("filters by agent at width %s without changing the open conversation", async (width) => {
+  it.each([DESKTOP, FOLD_INNER_PORTRAIT])("filters by several agents at width %s without changing the open conversation", async (width) => {
     layout.width = width;
     availableAgentsRef.current = [agent, { ...agent, id: "agent-2", name: "Sigma", runtime_id: "", runtime_bound: false }];
     sessionsRef.current = [
@@ -682,18 +682,35 @@ describe("ChatPage agent filter", () => {
       chatSession({ id: "s-two", agent_id: "agent-2" }),
     ];
     renderPage("");
-    fireEvent.click(screen.getByRole("button", { name: "Filter chats by agent" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Sigma" }));
+    const trigger = screen.getByRole("button", { name: "Filter chats by agent" });
 
+    // Pick the second agent: only its chats stay visible.
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("button", { name: "Sigma" }));
     expect(screen.queryByText("s-one")).not.toBeInTheDocument();
     expect(screen.getByText("s-two")).toBeInTheDocument();
     expect(mockSetActiveSession).not.toHaveBeenCalled();
     expect(mockStartNewChat).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Filter chats by agent" }));
+    // Add the first agent on top: both chats are visible, chip shows a count.
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("button", { name: "Lambda" }));
+    expect(screen.getByText("s-one")).toBeInTheDocument();
+    expect(screen.getByText("s-two")).toBeInTheDocument();
+    expect(screen.getByText("2 agents")).toBeInTheDocument();
+
+    // Toggle the second agent off: its chats leave again.
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("button", { name: "Sigma" }));
+    expect(screen.getByText("s-one")).toBeInTheDocument();
+    expect(screen.queryByText("s-two")).not.toBeInTheDocument();
+
+    // "All agents" clears the filter.
+    fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole("button", { name: "All agents" }));
     expect(screen.getByText("s-one")).toBeInTheDocument();
     expect(screen.getByText("s-two")).toBeInTheDocument();
+    expect(screen.queryByText("2 agents")).not.toBeInTheDocument();
   });
 });
 

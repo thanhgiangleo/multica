@@ -13,7 +13,12 @@
     "search_failed": "Не удалось выполнить поиск по истории — показаны только недавние сообщения",
     "search_truncated": "Показаны первые 250 подходящих сообщений — уточните поиск",
     "agent_filter_label": "Фильтр чатов по агенту",
-    "agent_filter_all": "Все агенты"
+    "agent_filter_all": "Все агенты",
+    "agent_filter_count_one": "{{count}} агент",
+    "agent_filter_count_few": "{{count}} агента",
+    "agent_filter_count_many": "{{count}} агентов",
+    "agent_filter_count_other": "{{count}} агентов",
+    "agent_filter_clear": "Сбросить фильтр агентов"
   },
   "fab": {
     "running": "Multica работает...",

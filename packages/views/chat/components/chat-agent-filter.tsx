@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Bot, Filter } from "@multica/ui/icons";
+import { Bot, Filter, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   PickerEmpty,
@@ -16,26 +16,33 @@ import { useT } from "../../i18n";
 /**
  * Agent filter for the chat thread list. The trigger sits in the list header
  * beside the search pill: a plain funnel while nothing is selected, a
- * brandSubtle chip naming the agent once a filter is on. The popover lists
- * the workspace's agents grouped My agents / Others with the same
- * pinyin-aware name search the new-chat picker uses; the pinned "All agents"
- * row lifts the filter.
+ * brandSubtle chip while a filter is on — the agent's name for one, "N
+ * agents" for several. The popover lists the workspace's agents grouped
+ * My agents / Others with the same pinyin-aware name search the new-chat
+ * picker uses; rows toggle, so several agents can be selected at once.
+ * "All agents" (and the footer clear) empties the selection.
  */
 export function ChatAgentFilter({
   agents,
   userId,
-  selectedAgentId,
-  onSelect,
+  selectedAgentIds,
+  onToggle,
+  onClear,
 }: {
   agents: Agent[];
   userId: string | undefined;
-  selectedAgentId: string | null;
-  onSelect: (agentId: string | null) => void;
+  selectedAgentIds: ReadonlySet<string>;
+  onToggle: (agentId: string) => void;
+  onClear: () => void;
 }) {
   const { t } = useT("chat");
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
-  const selectedAgent = agents.find((a) => a.id === selectedAgentId) ?? null;
+
+  const selectedAgents = useMemo(
+    () => agents.filter((a) => selectedAgentIds.has(a.id)),
+    [agents, selectedAgentIds],
+  );
 
   const { mine, others } = useMemo(() => {
     const mine: Agent[] = [];
@@ -54,9 +61,17 @@ export function ChatAgentFilter({
   const filteredOthers = others.filter((agent) => matches(agent.name));
 
   const pick = (agentId: string | null) => {
-    onSelect(agentId);
+    if (agentId === null) onClear();
+    else onToggle(agentId);
     setOpen(false);
   };
+
+  const chipLabel =
+    selectedAgents.length === 1
+      ? selectedAgents[0]?.name ?? ""
+      : selectedAgents.length > 1
+        ? t(($) => $.page.agent_filter_count, { count: selectedAgents.length })
+        : "";
 
   return (
     <PropertyPicker
@@ -70,7 +85,7 @@ export function ChatAgentFilter({
       onSearchChange={setFilter}
       triggerRender={
         <Button
-          variant={selectedAgent ? "brandSubtle" : "ghost"}
+          variant={selectedAgents.length > 0 ? "brandSubtle" : "ghost"}
           size="sm"
           aria-label={t(($) => $.page.agent_filter_label)}
           className="max-w-[9.5rem] gap-1.5 text-caption"
@@ -79,11 +94,15 @@ export function ChatAgentFilter({
       trigger={
         <>
           <Filter className="size-3.5 shrink-0" />
-          {selectedAgent && <span className="truncate">{selectedAgent.name}</span>}
+          {chipLabel && <span className="truncate">{chipLabel}</span>}
         </>
       }
     >
-      <PickerItem selected={!selectedAgentId} emptyValue onClick={() => pick(null)}>
+      <PickerItem
+        selected={selectedAgents.length === 0}
+        emptyValue
+        onClick={() => pick(null)}
+      >
         <Bot className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate flex-1">{t(($) => $.page.agent_filter_all)}</span>
       </PickerItem>
@@ -97,7 +116,7 @@ export function ChatAgentFilter({
                 <AgentFilterRow
                   key={agent.id}
                   agent={agent}
-                  selected={agent.id === selectedAgentId}
+                  selected={selectedAgentIds.has(agent.id)}
                   onSelect={pick}
                 />
               ))}
@@ -109,13 +128,26 @@ export function ChatAgentFilter({
                 <AgentFilterRow
                   key={agent.id}
                   agent={agent}
-                  selected={agent.id === selectedAgentId}
+                  selected={selectedAgentIds.has(agent.id)}
                   onSelect={pick}
                 />
               ))}
             </PickerSection>
           )}
         </>
+      )}
+      {selectedAgents.length > 0 && (
+        <div className="border-t p-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => pick(null)}
+            className="w-full justify-center gap-1.5 text-caption text-muted-foreground"
+          >
+            <X className="size-3.5 shrink-0" />
+            {t(($) => $.page.agent_filter_clear)}
+          </Button>
+        </div>
       )}
     </PropertyPicker>
   );

@@ -13,7 +13,10 @@
     "search_failed": "Não foi possível buscar no histórico — mostrando apenas mensagens recentes",
     "search_truncated": "Mostrando as primeiras 250 mensagens correspondentes — refine a busca",
     "agent_filter_label": "Filtrar conversas por agente",
-    "agent_filter_all": "Todos os agentes"
+    "agent_filter_all": "Todos os agentes",
+    "agent_filter_count_one": "{{count}} agente",
+    "agent_filter_count_other": "{{count}} agentes",
+    "agent_filter_clear": "Limpar filtro de agentes"
   },
   "fab": {
     "running": "O Multica está trabalhando...",

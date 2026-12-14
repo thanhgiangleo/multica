@@ -346,15 +346,17 @@ export function ChatPage() {
   // matches the title / last message locally for an instant first paint.
   const [chatQuery, setChatQuery] = useState("");
   const chatSearch = useChatSessionSearch(chatQuery);
-  // Client-side agent filter: narrows the list to one agent's conversations.
-  // `null` = all agents. Independent of the transcript search — both apply.
-  const [agentFilterId, setAgentFilterId] = useState<string | null>(null);
-  const isFiltering = chatQuery.trim() !== "" || agentFilterId !== null;
+  // Client-side agent filter: narrows the list to the conversations of the
+  // selected agents (several at once). Empty = all agents. Independent of the
+  // transcript search — both apply.
+  const [agentFilterIds, setAgentFilterIds] = useState<string[]>([]);
+  const agentFilterSet = useMemo(() => new Set(agentFilterIds), [agentFilterIds]);
+  const isFiltering = chatQuery.trim() !== "" || agentFilterIds.length > 0;
   const visibleSessions = useMemo(() => {
     const byQuery = filterSessionsByQuery(c.sessions, chatQuery, chatSearch.sessionIds);
-    if (agentFilterId === null) return byQuery;
-    return byQuery.filter((session) => session.agent_id === agentFilterId);
-  }, [c.sessions, chatQuery, chatSearch.sessionIds, agentFilterId]);
+    if (agentFilterIds.length === 0) return byQuery;
+    return byQuery.filter((session) => agentFilterSet.has(session.agent_id));
+  }, [c.sessions, chatQuery, chatSearch.sessionIds, agentFilterIds, agentFilterSet]);
 
   // Rounded search pill. The glyph and the clear button are overlaid on the
   // input rather than given their own layout space, so the text area keeps the
@@ -409,8 +411,13 @@ export function ChatPage() {
     <ChatAgentFilter
       agents={c.agents}
       userId={c.user?.id}
-      selectedAgentId={agentFilterId}
-      onSelect={setAgentFilterId}
+      selectedAgentIds={agentFilterSet}
+      onToggle={(id) =>
+        setAgentFilterIds((prev) =>
+          prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+        )
+      }
+      onClear={() => setAgentFilterIds([])}
     />
   );
 
