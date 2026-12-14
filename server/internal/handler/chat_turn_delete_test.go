@@ -83,7 +83,17 @@ func seedTurnSession(t *testing.T, agentID, runtimeID, sessionID string) (taskID
 
 func deleteTurn(t *testing.T, sessionID, messageID string) *httptest.ResponseRecorder {
 	t.Helper()
+	return deleteTurnAs(t, sessionID, messageID, "")
+}
+
+// deleteTurnAs lets a case declare which actor source the request carries, so
+// the machine-credential backstop is exercised through the real handler.
+func deleteTurnAs(t *testing.T, sessionID, messageID, actorSource string) *httptest.ResponseRecorder {
+	t.Helper()
 	req := newRequest(http.MethodDelete, "/api/chat/sessions/"+sessionID+"/messages/"+messageID+"/turn", nil)
+	if actorSource != "" {
+		req.Header.Set("X-Actor-Source", actorSource)
+	}
 	// withURLParam builds a fresh route context per call, so both params are
 	// stamped at once.
 	rctx := chi.NewRouteContext()
@@ -268,5 +278,41 @@ func TestDeleteChatTurn_KeepsLaterFreshSession(t *testing.T) {
 	`, sessionID).Scan(&freshRetired)
 	if freshRetired != nil {
 		t.Fatalf("fresh session was retired: %q", *freshRetired)
+	}
+}
+
+func TestDeleteChatTurn_RefusesMachineCredentials(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	agentID := createHandlerTestAgent(t, "TurnDeleteMachineAgent", []byte("[]"))
+	runtimeID := handlerTestRuntimeID(t)
+	sessionID := createHandlerTestChatSession(t, agentID)
+	taskID, _ := seedTurnSession(t, agentID, runtimeID, sessionID)
+
+	var assistantID string
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT id FROM chat_message WHERE task_id = $1 AND role = 'assistant'
+	`, taskID).Scan(&assistantID); err != nil {
+		t.Fatalf("load assistant message: %v", err)
+	}
+
+	// A task token acts as the runtime owner, so the session gate alone would
+	// let an in-flight agent turn delete another turn. Both machine credential
+	// kinds must be refused before any row is touched.
+	for _, source := range []string{"task_token", "cloud_pat"} {
+		w := deleteTurnAs(t, sessionID, assistantID, source)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("actor source %q: expected 403, got %d: %s", source, w.Code, w.Body.String())
+		}
+	}
+	var remaining int
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT count(*) FROM chat_message WHERE task_id = $1
+	`, taskID).Scan(&remaining); err != nil {
+		t.Fatalf("count messages: %v", err)
+	}
+	if remaining == 0 {
+		t.Fatal("refused request still deleted the turn")
 	}
 }

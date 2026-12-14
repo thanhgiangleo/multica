@@ -37,6 +37,13 @@ type DeleteChatTurnResponse struct {
 // directory is refused: its transcript is still being written and its
 // session is the one that will answer the user's next message.
 func (h *Handler) DeleteChatTurn(w http.ResponseWriter, r *http.Request) {
+	// Backstop for the router's RequireHumanActor: a task token or cloud node
+	// PAT acts as the runtime owner, and deleting a turn rewrites the context
+	// the agent is given. Only a person may do it.
+	if IsMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return
+	}
 	userID, ok := requireUserID(w, r)
 	if !ok {
 		return
