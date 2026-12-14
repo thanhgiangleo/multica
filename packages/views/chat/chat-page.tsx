@@ -42,6 +42,7 @@ import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
 import { filterSessionsByQuery, useChatSessionSearch } from "./components/use-chat-session-search";
+import { ChatAgentFilter } from "./components/chat-agent-filter";
 import { useChatAnnotations } from "./components/use-chat-annotations";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
 import { OfflineBanner } from "./components/offline-banner";
@@ -345,11 +346,17 @@ export function ChatPage() {
   // matches the title / last message locally for an instant first paint.
   const [chatQuery, setChatQuery] = useState("");
   const chatSearch = useChatSessionSearch(chatQuery);
-  const isFiltering = chatQuery.trim() !== "";
-  const visibleSessions = useMemo(
-    () => filterSessionsByQuery(c.sessions, chatQuery, chatSearch.sessionIds),
-    [c.sessions, chatQuery, chatSearch.sessionIds],
-  );
+  // Client-side agent filter: narrows the list to the conversations of the
+  // selected agents (several at once). Empty = all agents. Independent of the
+  // transcript search — both apply.
+  const [agentFilterIds, setAgentFilterIds] = useState<string[]>([]);
+  const agentFilterSet = useMemo(() => new Set(agentFilterIds), [agentFilterIds]);
+  const isFiltering = chatQuery.trim() !== "" || agentFilterIds.length > 0;
+  const visibleSessions = useMemo(() => {
+    const byQuery = filterSessionsByQuery(c.sessions, chatQuery, chatSearch.sessionIds);
+    if (agentFilterIds.length === 0) return byQuery;
+    return byQuery.filter((session) => agentFilterSet.has(session.agent_id));
+  }, [c.sessions, chatQuery, chatSearch.sessionIds, agentFilterIds, agentFilterSet]);
 
   // Rounded search pill. The glyph and the clear button are overlaid on the
   // input rather than given their own layout space, so the text area keeps the
@@ -388,8 +395,9 @@ export function ChatPage() {
 
   // One status line above the list, most severe first. A failed or capped
   // transcript search must say so: the local fallback still filters, but the
-  // user has to know it is not the whole story.
-  const searchNotice = isFiltering
+  // user has to know it is not the whole story. Only the text search has a
+  // fetch to fail — the agent filter is purely local.
+  const searchNotice = chatQuery.trim() !== ""
     ? chatSearch.failed
       ? t(($) => $.page.search_failed)
       : chatSearch.truncated
@@ -398,6 +406,20 @@ export function ChatPage() {
           ? t(($) => $.page.search_searching)
           : null
     : null;
+
+  const agentFilterButton = (
+    <ChatAgentFilter
+      agents={c.agents}
+      userId={c.user?.id}
+      selectedAgentIds={agentFilterSet}
+      onToggle={(id) =>
+        setAgentFilterIds((prev) =>
+          prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+        )
+      }
+      onClear={() => setAgentFilterIds([])}
+    />
+  );
 
   // The title truncates before the pill collapses: PanelHeader gives the title
   // `min-w-0 flex-1` and this pill `min-w-0 flex-1`, so at a narrow column the
@@ -409,6 +431,7 @@ export function ChatPage() {
       leading={<CollapsedNavTrigger />}
       titleGrows={false}
     >
+      {agentFilterButton}
       {searchInput}
       {isCompact && <ChatUsageWidget compact />}
       {newChatButton}
