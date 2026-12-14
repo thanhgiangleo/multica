@@ -54,25 +54,6 @@ func (h *Handler) DeleteChatTurn(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	message, err := h.Queries.GetChatMessage(r.Context(), messageUUID)
-	if err != nil {
-		if isNotFound(err) {
-			writeError(w, http.StatusNotFound, "chat message not found")
-		} else {
-			writeError(w, http.StatusInternalServerError, "failed to load chat message")
-		}
-		return
-	}
-	if message.ChatSessionID != session.ID {
-		writeError(w, http.StatusNotFound, "chat message not found")
-		return
-	}
-	// A message that owns no task is not a turn: nothing executed for it, so
-	// there is no transcript and no session to retire.
-	if !message.TaskID.Valid {
-		writeError(w, http.StatusBadRequest, "message has no turn")
-		return
-	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
@@ -96,6 +77,30 @@ func (h *Handler) DeleteChatTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := qtx.GetAgentForClaimUpdate(r.Context(), session.AgentID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete chat turn")
+		return
+	}
+
+	// Read the message inside the transaction: a concurrent send can seal a
+	// trailing message to a new task, and the task this turn is deleted for
+	// must be the one the message owns now, not the one it owned when the
+	// request arrived.
+	message, err := qtx.GetChatMessage(r.Context(), messageUUID)
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusNotFound, "chat message not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load chat message")
+		}
+		return
+	}
+	if message.ChatSessionID != session.ID {
+		writeError(w, http.StatusNotFound, "chat message not found")
+		return
+	}
+	// A message that owns no task is not a turn: nothing executed for it, so
+	// there is no transcript and no session to retire.
+	if !message.TaskID.Valid {
+		writeError(w, http.StatusBadRequest, "message has no turn")
 		return
 	}
 

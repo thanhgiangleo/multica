@@ -877,8 +877,10 @@ WHERE chat_session_id = $1
 -- them. The turn's own session always counts. A later terminal task resumed a
 -- session that already carries the turn's lines (provider transcripts are
 -- append-only), so its session is retired too — except a task that asked for a
--- fresh session, whose transcript cannot contain those lines. COALESCE keeps a
--- retirement a previous run recorded first.
+-- fresh session, whose transcript cannot contain those lines. A task whose
+-- resume failed starts a new session too and cannot be told apart here; it is
+-- retired as well, which costs nothing because that session holds no earlier
+-- context. COALESCE keeps a retirement a previous run recorded first.
 UPDATE agent_task_queue AS t
 SET retired_session_id = COALESCE(t.retired_session_id, t.session_id)
 WHERE t.chat_session_id = $1

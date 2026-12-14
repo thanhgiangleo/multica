@@ -2918,6 +2918,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 						r.Post("/handle", h.HandleChatMessage)
 						r.Delete("/handle", h.UnhandleChatMessage)
 					})
+					// Remove one finished turn: its messages, that run's
+					// transcript, and the provider sessions it poisoned, so the
+					// next turn resumes the last healthy session instead of
+					// replaying a broken one. Human-only like triage: a
+					// task-token agent must not erase the context it was given.
+					r.With(handler.RequireHumanActor).Delete("/messages/{messageId}/turn", h.DeleteChatTurn)
 					// Deferred-cancellation draft restores (#5219):
 					// creator-only fetch + idempotent consume.
 					r.Get("/draft-restores", h.ListChatDraftRestores)
