@@ -516,8 +516,9 @@ export function useDeleteChatSession() {
 
 /**
  * Delete one finished chat turn — its messages and the provider context it
- * poisoned. Optimistically drops the turn's rows from every cached page and
- * rolls them back on failure, the way session deletion does.
+ * poisoned. The rows are not dropped optimistically: which ids disappear is
+ * the server's answer (the user row and the reply go together), so the pages
+ * are invalidated and refetched instead.
  */
 export function useDeleteChatTurn() {
   const qc = useQueryClient();

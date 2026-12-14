@@ -116,6 +116,14 @@ Conditions and periodic checks wait 24 hours by default, at most 7 days. If the 
 
 For ongoing schedules such as a daily report, use an [autopilot](/autopilots). Agents manage follow-ups with [`chat wakeup`](/cli#chat-wakeups).
 
+## Delete a turn
+
+When a reply fails in a way that would break the next one, delete the whole turn instead of retrying it: the bin button beside the failed reply. The turn's question, the failed reply, and that run's log are removed, and the next message starts from the last healthy state of the conversation instead of resuming the run that failed. A turn that is still queued or running can't be deleted.
+
+<Callout type="warning">
+Deleting a turn cannot be undone.
+</Callout>
+
 ## Organize the conversation list
 
 Conversations can be renamed, pinned, archived, and deleted:

@@ -139,6 +139,18 @@ func TestDeleteChatTurn_RemovesTurnAndRetiresSession(t *testing.T) {
 	if retired == nil || *retired != badSessionID {
 		t.Fatalf("poisoned session not retired: retired_session_id=%v, want %q", retired, badSessionID)
 	}
+	// The later healthy turn resumed bad-sess, so its context carries the
+	// poisoned lines and its session is retired as well — not just the
+	// deleted turn's own row.
+	var laterRetired *string
+	testPool.QueryRow(ctx, `
+		SELECT retired_session_id FROM agent_task_queue
+		WHERE chat_session_id = $1 AND session_id = 'later-sess'
+	`, sessionID).Scan(&laterRetired)
+	if laterRetired == nil || *laterRetired != "later-sess" {
+		t.Fatalf("later resumed session not retired: %v", laterRetired)
+	}
+
 	// And the session pointer must no longer name it, whatever it points at now.
 	var pointer string
 	if err := testPool.QueryRow(ctx, `SELECT COALESCE(session_id, '') FROM chat_session WHERE id = $1`, sessionID).Scan(&pointer); err != nil {
@@ -215,5 +227,46 @@ func TestDeleteChatTurn_RefusesMessageWithoutTurn(t *testing.T) {
 	w := deleteTurn(t, sessionID, messageID)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("DeleteChatTurn without a task: expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestDeleteChatTurn_KeepsLaterFreshSession(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	agentID := createHandlerTestAgent(t, "TurnDeleteFreshAgent", []byte("[]"))
+	runtimeID := handlerTestRuntimeID(t)
+	sessionID := createHandlerTestChatSession(t, agentID)
+
+	taskID, _ := seedTurnSession(t, agentID, runtimeID, sessionID)
+	// A turn after the poisoned one that explicitly started a fresh provider
+	// session: its transcript cannot contain the deleted lines, so retiring it
+	// would throw away healthy context for nothing.
+	dbfx.Exec(t, `
+		INSERT INTO agent_task_queue (
+			agent_id, runtime_id, chat_session_id, status, priority,
+			started_at, completed_at, session_id, work_dir, force_fresh_session
+		)
+		VALUES ($1, $2, $3, 'completed', 0, now(), now(), 'fresh-sess', '/turn-delete', true)
+	`, agentID, runtimeID, sessionID)
+
+	var assistantID string
+	if err := testPool.QueryRow(ctx, `
+		SELECT id FROM chat_message WHERE task_id = $1 AND role = 'assistant'
+	`, taskID).Scan(&assistantID); err != nil {
+		t.Fatalf("load assistant message: %v", err)
+	}
+	if w := deleteTurn(t, sessionID, assistantID); w.Code != http.StatusOK {
+		t.Fatalf("DeleteChatTurn: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var freshRetired *string
+	testPool.QueryRow(ctx, `
+		SELECT retired_session_id FROM agent_task_queue
+		WHERE chat_session_id = $1 AND session_id = 'fresh-sess'
+	`, sessionID).Scan(&freshRetired)
+	if freshRetired != nil {
+		t.Fatalf("fresh session was retired: %q", *freshRetired)
 	}
 }

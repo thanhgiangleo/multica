@@ -3938,7 +3938,13 @@ SET retired_session_id = COALESCE(t.retired_session_id, t.session_id)
 WHERE t.chat_session_id = $1
   AND t.status IN ('completed', 'failed', 'cancelled')
   AND t.session_id IS NOT NULL
-  AND (t.id = $2 OR t.created_at > (SELECT created_at FROM agent_task_queue WHERE id = $2))
+  AND (
+    t.id = $2
+    OR (
+      t.created_at > (SELECT created_at FROM agent_task_queue WHERE id = $2)
+      AND NOT t.force_fresh_session
+    )
+  )
 `
 
 type RetireChatTurnSessionsParams struct {
@@ -3947,9 +3953,11 @@ type RetireChatTurnSessionsParams struct {
 }
 
 // Marking the poisoned provider sessions so GetLastChatTaskSession skips
-// them. The turn's own session always counts; any LATER terminal task on the
-// chat resumed a session that already carries the turn's lines, so those are
-// retired too. COALESCE keeps a retirement a previous run recorded first.
+// them. The turn's own session always counts. A later terminal task resumed a
+// session that already carries the turn's lines (provider transcripts are
+// append-only), so its session is retired too — except a task that asked for a
+// fresh session, whose transcript cannot contain those lines. COALESCE keeps a
+// retirement a previous run recorded first.
 func (q *Queries) RetireChatTurnSessions(ctx context.Context, arg RetireChatTurnSessionsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, retireChatTurnSessions, arg.ChatSessionID, arg.ID)
 	if err != nil {
