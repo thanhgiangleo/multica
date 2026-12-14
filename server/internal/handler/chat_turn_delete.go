@@ -148,7 +148,7 @@ func (h *Handler) DeleteChatTurn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to delete chat turn")
 		return
 	}
-	if err := qtx.DeleteChatMessageUserStatesByMessageIDs(r.Context(), []pgtype.UUID{message.ID}); err != nil {
+	if err := qtx.DeleteChatMessageUserStatesByMessageIDs(r.Context(), messageIDs); err != nil {
 		slog.Error("delete chat turn: prune triage states failed", "chat_session_id", uuidToString(session.ID), "task_id", uuidToString(task.ID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to delete chat turn")
 		return
