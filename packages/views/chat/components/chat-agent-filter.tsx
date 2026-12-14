@@ -63,7 +63,7 @@ export function ChatAgentFilter({
       open={open}
       onOpenChange={setOpen}
       width="w-64"
-      align="end"
+      align="start"
       side="bottom"
       searchable
       searchPlaceholder={t(($) => $.window.agent_filter_placeholder)}

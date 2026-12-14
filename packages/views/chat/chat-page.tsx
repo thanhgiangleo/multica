@@ -407,7 +407,7 @@ export function ChatPage() {
 
   const agentFilterButton = (
     <ChatAgentFilter
-      agents={c.availableAgents}
+      agents={c.agents}
       userId={c.user?.id}
       selectedAgentId={agentFilterId}
       onSelect={setAgentFilterId}
