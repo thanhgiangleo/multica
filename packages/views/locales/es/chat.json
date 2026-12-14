@@ -11,7 +11,9 @@
     "search_searching": "Buscando mensajes…",
     "search_no_matches": "Ningún chat coincide con tu búsqueda",
     "search_failed": "No se pudo buscar en el historial — mostrando solo mensajes recientes",
-    "search_truncated": "Mostrando los primeros 250 mensajes coincidentes — refina la búsqueda"
+    "search_truncated": "Mostrando los primeros 250 mensajes coincidentes — refina la búsqueda",
+    "agent_filter_label": "Filtrar chats por agente",
+    "agent_filter_all": "Todos los agentes"
   },
   "fab": {
     "running": "Multica está trabajando...",

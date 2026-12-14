@@ -11,7 +11,9 @@
     "search_searching": "Recherche dans les messages…",
     "search_no_matches": "Aucune discussion ne correspond à votre recherche",
     "search_failed": "Impossible de parcourir l'historique — seuls les messages récents sont comparés",
-    "search_truncated": "Affichage des 250 premiers messages correspondants — précisez la recherche"
+    "search_truncated": "Affichage des 250 premiers messages correspondants — précisez la recherche",
+    "agent_filter_label": "Filtrer les discussions par agent",
+    "agent_filter_all": "Tous les agents"
   },
   "fab": {
     "running": "Multica travaille...",

@@ -673,6 +673,30 @@ function chatSearchHit(sessionId: string) {
   };
 }
 
+describe("ChatPage agent filter", () => {
+  it.each([DESKTOP, FOLD_INNER_PORTRAIT])("filters by agent at width %s without changing the open conversation", async (width) => {
+    layout.width = width;
+    availableAgentsRef.current = [agent, { ...agent, id: "agent-2", name: "Sigma", runtime_id: "", runtime_bound: false }];
+    sessionsRef.current = [
+      chatSession({ id: "s-one" }),
+      chatSession({ id: "s-two", agent_id: "agent-2" }),
+    ];
+    renderPage("");
+    fireEvent.click(screen.getByRole("button", { name: "Filter chats by agent" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sigma" }));
+
+    expect(screen.queryByText("s-one")).not.toBeInTheDocument();
+    expect(screen.getByText("s-two")).toBeInTheDocument();
+    expect(mockSetActiveSession).not.toHaveBeenCalled();
+    expect(mockStartNewChat).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter chats by agent" }));
+    fireEvent.click(await screen.findByRole("button", { name: "All agents" }));
+    expect(screen.getByText("s-one")).toBeInTheDocument();
+    expect(screen.getByText("s-two")).toBeInTheDocument();
+  });
+});
+
 describe("ChatPage chat search", () => {
   it("puts the search field in the list header beside the new-chat button", () => {
     renderPage("");

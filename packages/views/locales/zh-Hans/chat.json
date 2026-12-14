@@ -11,7 +11,9 @@
     "search_searching": "正在搜索消息...",
     "search_no_matches": "没有聊天与你的搜索匹配",
     "search_failed": "无法搜索消息历史 —— 仅匹配最近的消息",
-    "search_truncated": "仅显示前 250 条匹配消息 —— 请细化搜索"
+    "search_truncated": "仅显示前 250 条匹配消息 —— 请细化搜索",
+    "agent_filter_label": "按智能体筛选聊天",
+    "agent_filter_all": "全部智能体"
   },
   "fab": {
     "running": "Multica 正在工作...",
