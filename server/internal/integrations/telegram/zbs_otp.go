@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/auth"
 )
 
 // otpCommandName is the zbs admin command that discloses the newest still-valid
@@ -110,21 +111,34 @@ func (c *telegramChannel) interceptOTPCommand(ctx context.Context, m *Message) b
 	return true
 }
 
-// latestOTP returns the newest unused, unexpired verification code across all
-// accounts. ok=false means there is none.
+// latestOTP returns the newest unused, unexpired sign-in verification code
+// across all accounts. ok=false means there is none.
+//
+// Since migration 757 codes are stored only as keyed digests (code is empty), so
+// the plaintext is recomputed from code_hash with the server key. Legacy rows
+// that still carry a plaintext code are returned as-is. Account-deletion codes
+// are excluded: they are never meant to be disclosed through this command.
 func (c *telegramChannel) latestOTP(ctx context.Context) (email, code string, expiresAt time.Time, ok bool, err error) {
+	var codeHash string
 	row := c.pool.QueryRow(ctx, `
-		SELECT email, code, expires_at
+		SELECT email, code, code_hash, expires_at
 		FROM verification_code
-		WHERE used = false AND expires_at > now()
+		WHERE used = false AND expires_at > now() AND purpose = 'login'
 		ORDER BY created_at DESC
 		LIMIT 1`)
-	err = row.Scan(&email, &code, &expiresAt)
+	err = row.Scan(&email, &code, &codeHash, &expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", time.Time{}, false, nil
 	}
 	if err != nil {
 		return "", "", time.Time{}, false, err
+	}
+	if code == "" {
+		recovered, found := auth.RecoverLoginVerificationCode(email, codeHash)
+		if !found {
+			return "", "", time.Time{}, false, errors.New("verification code digest not recoverable")
+		}
+		code = recovered
 	}
 	return email, code, expiresAt, true, nil
 }
