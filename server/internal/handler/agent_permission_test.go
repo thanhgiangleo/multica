@@ -631,19 +631,33 @@ func createPermissionTestAdmin(t *testing.T, email string) string {
 	return userID
 }
 
+// reassignAgentOwner points an existing test agent at a different owner so a
+// test can exercise the owner-vs-admin agent rule (admin reach stops at the
+// owner role).
+func reassignAgentOwner(t *testing.T, agentID, ownerID string) {
+	t.Helper()
+	if _, err := testPool.Exec(context.Background(), `UPDATE agent SET owner_id = $1 WHERE id = $2`, ownerID, agentID); err != nil {
+		t.Fatalf("reassign agent owner: %v", err)
+	}
+}
+
 // TestUpdateAgent_AccessChangeIsOwnerOnly locks the interaction-bug fix
 // (separate PR): a workspace ADMIN who is NOT the agent owner may edit other
 // agent fields but must NOT change access — a real permission change returns an
 // explicit 403 (no more silent "bounce back"), while a no-op resubmit and
 // edits to other fields still succeed. The agent owner can change access.
+// The admin's reach applies to a member-owned agent; an owner's agent is
+// untouched by the admin entirely.
 func TestUpdateAgent_AccessChangeIsOwnerOnly(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
 	ctx := context.Background()
 
-	// Agent owned by testUserID, public_to workspace (createHandlerTestAgent).
+	// Agent owned by a plain member, public_to workspace.
+	memberID := createPermissionTestMember(t, "perm-access-member@multica.test")
 	agentID := createHandlerTestAgent(t, "owner-only-access-agent", nil)
+	reassignAgentOwner(t, agentID, memberID)
 	adminID := createPermissionTestAdmin(t, "perm-access-admin@multica.test")
 
 	put := func(actorID string, body map[string]any) int {
@@ -675,17 +689,28 @@ func TestUpdateAgent_AccessChangeIsOwnerOnly(t *testing.T) {
 		t.Errorf("admin no-op permission resubmit: expected 200, got %d", code)
 	}
 
-	// Admin editing a NON-permission field still works.
+	// Admin editing a NON-permission field still works (member-owned agent).
 	if code := put(adminID, map[string]any{"description": "renamed by admin"}); code != http.StatusOK {
 		t.Errorf("admin editing other fields: expected 200, got %d", code)
 	}
 
-	// The owner CAN change access.
-	if code := put(testUserID, map[string]any{"permission_mode": "private"}); code != http.StatusOK {
+	// The (member) owner CAN change access.
+	if code := put(memberID, map[string]any{"permission_mode": "private"}); code != http.StatusOK {
 		t.Errorf("owner access change: expected 200, got %d", code)
 	}
 	if n := invocationTargetCount(t, agentID); n != 0 {
 		t.Errorf("owner set private: expected 0 targets, got %d", n)
+	}
+
+	// Admin's reach stops at the owner role: an agent owned by the workspace
+	// owner (testUserID) is not editable by the admin at all.
+	ownerAgentID := createHandlerTestAgent(t, "owner-held-access-agent", nil)
+	rec = httptest.NewRecorder()
+	r = newRequestAs(adminID, "PUT", "/api/agents/"+ownerAgentID, map[string]any{"description": "admin must not touch owner's agent"})
+	r = withURLParam(r, "id", ownerAgentID)
+	testHandler.UpdateAgent(rec, r)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("admin editing owner's agent: expected 403, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -705,6 +730,9 @@ func TestUpdateAgent_LegacyVisibilityNoOpForMemberOnlyPublicTo(t *testing.T) {
 	agentID := createPublicToAgentWithTargets(t, "legacy-vis-member-only-agent", []map[string]any{
 		{"target_type": "member", "target_id": memberX},
 	})
+	// The agent is created by the workspace owner; point it at a plain member
+	// so the admin's (still valid) reach applies.
+	reassignAgentOwner(t, agentID, memberX)
 	adminID := createPermissionTestAdmin(t, "perm-legacyvis-admin@multica.test")
 
 	put := func(actorID string, body map[string]any) int {

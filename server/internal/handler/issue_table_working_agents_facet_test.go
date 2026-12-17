@@ -147,32 +147,44 @@ func TestIssueTableWorkingAgentsFacetVisibility(t *testing.T) {
 func TestIssueTableWorkingAgentsFacetMyRelations(t *testing.T) {
 	otherID := dbfx.User(t, "working facet other member", "working-facet-other@multica.test")
 	dbfx.Member(t, testWorkspaceID, otherID, "admin")
-	agentID := dbfx.Agent(t, "working facet my agent", "")
+	// Owned by testUserID, who is the workspace owner: an admin may not see it.
+	ownerAgentID := dbfx.Agent(t, "working facet my agent", "")
+	// Owned by a plain member: an admin still sees it.
+	plainMemberID := dbfx.User(t, "working facet plain member", "working-facet-plain@multica.test")
+	dbfx.Member(t, testWorkspaceID, plainMemberID, "member")
+	memberAgentID := dbfx.Agent(t, "working facet member agent", "", testutil.Cols{"owner_id": plainMemberID})
 	for _, cols := range []testutil.Cols{
 		{"creator_id": otherID, "assignee_type": "member", "assignee_id": testUserID},
 		{"creator_id": testUserID},
-		{"creator_id": otherID, "assignee_type": "agent", "assignee_id": agentID},
+		{"creator_id": otherID, "assignee_type": "agent", "assignee_id": ownerAgentID},
 		{"creator_id": otherID, "assignee_type": "member", "assignee_id": otherID},
 	} {
 		issueID := dbfx.Issue(t, "working facet my relation", cols)
-		dbfx.Task(t, agentID, testutil.Cols{"runtime_id": testRuntimeID, "issue_id": issueID, "status": "running"})
+		dbfx.Task(t, ownerAgentID, testutil.Cols{"runtime_id": testRuntimeID, "issue_id": issueID, "status": "running"})
+		dbfx.Task(t, memberAgentID, testutil.Cols{"runtime_id": testRuntimeID, "issue_id": issueID, "status": "running"})
 	}
 	for _, tc := range []struct {
 		userID   string
 		relation string
-		want     int64
+		owner    int64
+		member   int64
 	}{
-		{testUserID, "assigned", 1}, {testUserID, "created", 1},
-		{testUserID, "involved", 1}, {testUserID, "any", 3}, {testUserID, "", 3},
-		{otherID, "assigned", 1}, {otherID, "created", 3},
-		{otherID, "involved", 0}, {otherID, "any", 3},
+		{testUserID, "assigned", 1, 1}, {testUserID, "created", 1, 1},
+		{testUserID, "involved", 1, 1}, {testUserID, "any", 3, 3}, {testUserID, "", 3, 3},
+		// The workspace owner's agent is out of an admin's reach; a member's
+		// agent stays visible to it.
+		{otherID, "assigned", 0, 1}, {otherID, "created", 0, 3},
+		{otherID, "involved", 0, 0}, {otherID, "any", 0, 3},
 	} {
 		req := workingAgentsFacetRequest(map[string]any{"kind": "my", "relation": tc.relation}, nil)
 		req.Header.Set("X-User-ID", tc.userID)
 		got := workingAgentsFacetCounts(t, req)
 		want := map[string]int64{}
-		if tc.want > 0 {
-			want[agentID] = tc.want
+		if tc.owner > 0 {
+			want[ownerAgentID] = tc.owner
+		}
+		if tc.member > 0 {
+			want[memberAgentID] = tc.member
 		}
 		if !maps.Equal(got, want) {
 			t.Errorf("user %s relation %q: counts = %v, want %v", tc.userID, tc.relation, got, want)

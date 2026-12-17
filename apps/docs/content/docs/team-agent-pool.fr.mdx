@@ -48,13 +48,13 @@ Chaque agent a un propriétaire et un réglage d'accès. L'accès décide qui pe
 
 Quelques règles importantes pour une équipe :
 
-- Les `owner` et `admin` de l'espace de travail voient et gèrent tous les agents, mais leur rôle ne leur permet pas d'exécuter un agent auquel ils n'ont pas accès. Seul le propriétaire de l'agent peut modifier son accès.
+- Les `owner` de l'espace de travail voient et gèrent tous les agents, et les `admin` voient et gèrent tous les agents sauf ceux qu'a créés un `owner` de l'espace de travail. Aucun des deux rôles ne permet d'exécuter un agent auquel il n'a pas accès. Seul le propriétaire de l'agent peut modifier son accès.
 - Les invités ne peuvent ni exécuter ni @mentionner d'agents.
 - Le sélecteur d'assigné et le menu des @mentions ne listent que les agents que la personne peut exécuter.
 - Une squad n'élargit pas l'accès : pour assigner ou @mentionner une squad, il faut pouvoir exécuter son leader.
 - Retirer un membre efface les autorisations qu'il avait dans l'accès des autres agents.
-- Les identifiants placés dans les variables d'environnement d'un agent ne peuvent être affichés que par les `owner` et `admin` de l'espace de travail, et chaque lecture est journalisée. Voir [Variables d'environnement et identifiants](/agents-create#variables-denvironnement-et-identifiants).
-- Pour laisser l'équipe exécuter un agent partagé sans exposer les arguments de commande ni le contenu des fichiers dans ses journaux d'exécution, activez **Restreindre les détails des outils** dans **Paramètres → Accès → Journaux d'exécution** de l'agent afin que seuls le propriétaire de l'agent et les `owner` et `admin` de l'espace de travail voient les entrées et sorties d'outils. Voir [Permissions et accès](/agents#permissions-et-accès).
+- Les identifiants placés dans les variables d'environnement d'un agent ne peuvent être affichés que par les `owner` de l'espace de travail, ou par les `admin` ayant autorité sur cet agent (pas sur un agent d'un `owner`), et chaque lecture est journalisée. Voir [Variables d'environnement et identifiants](/agents-create#variables-denvironnement-et-identifiants).
+- Pour laisser l'équipe exécuter un agent partagé sans exposer les arguments de commande ni le contenu des fichiers dans ses journaux d'exécution, activez **Restreindre les détails des outils** dans **Paramètres → Accès → Journaux d'exécution** de l'agent afin que seuls le propriétaire de l'agent et les `owner` de l'espace de travail, ainsi que les `admin` ayant autorité sur cet agent, voient les entrées et sorties d'outils. Voir [Permissions et accès](/agents#permissions-et-accès).
 
 Les projets privés ajoutent une seconde limite. Un projet privé n'est visible que par les personnes de sa liste de membres, et une exécution d'agent ne le voit que si la personne qui l'a lancée et le propriétaire de l'agent figurent tous deux sur cette liste. Voir [Projets privés](/projects#private-projects).
 
