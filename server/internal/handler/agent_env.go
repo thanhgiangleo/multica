@@ -98,7 +98,7 @@ func (h *Handler) authorizeAgentEnv(w http.ResponseWriter, r *http.Request) (db.
 	if !ok {
 		return db.Agent{}, db.Member{}, false
 	}
-	if !canManageAgentEnv(agent, member) {
+	if !canManageAgentEnv(agent, member, h.adminBarredFromOwnerAgentFor(r.Context(), member, agent, workspaceID)) {
 		writeError(w, http.StatusForbidden, "only the agent owner or a workspace owner/admin can manage this agent's env")
 		return db.Agent{}, db.Member{}, false
 	}
@@ -118,12 +118,15 @@ func (h *Handler) authorizeAgentEnv(w http.ResponseWriter, r *http.Request) (db.
 // readable by anyone. member.UserID only exists after the membership
 // lookup succeeded, and the empty-owner guard below closes the case
 // from the other side as well.
-func canManageAgentEnv(agent db.Agent, member db.Member) bool {
-	if roleAllowed(member.Role, "owner", "admin") {
+func canManageAgentEnv(agent db.Agent, member db.Member, agentOwnerIsWorkspaceOwner bool) bool {
+	ownerID := uuidToString(agent.OwnerID)
+	if ownerID != "" && ownerID == uuidToString(member.UserID) {
 		return true
 	}
-	ownerID := uuidToString(agent.OwnerID)
-	return ownerID != "" && ownerID == uuidToString(member.UserID)
+	if adminBarredFromOwnerAgent(member.Role, agentOwnerIsWorkspaceOwner) {
+		return false
+	}
+	return roleAllowed(member.Role, "owner", "admin")
 }
 
 // GetAgentEnv returns the plaintext custom_env map for a single agent

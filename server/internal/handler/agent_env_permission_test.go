@@ -25,27 +25,30 @@ func TestCanManageAgentEnv_Pure(t *testing.T) {
 	orphaned := db.Agent{} // owner_id IS NULL
 
 	cases := []struct {
-		name   string
-		agent  db.Agent
-		userID string
-		role   string
-		want   bool
+		name              string
+		agent             db.Agent
+		userID            string
+		role              string
+		agentOwnerIsOwner bool
+		want              bool
 	}{
-		{"workspace owner, not agent owner", owned, otherUserID, "owner", true},
-		{"workspace admin, not agent owner", owned, otherUserID, "admin", true},
-		{"agent owner with member role", owned, ownerUserID, "member", true},
-		{"agent owner with admin role", owned, ownerUserID, "admin", true},
-		{"plain member, not agent owner", owned, otherUserID, "member", false},
-		{"plain member with no role string", owned, otherUserID, "", false},
-		{"null owner_id, plain member", orphaned, otherUserID, "member", false},
-		{"null owner_id, workspace admin", orphaned, otherUserID, "admin", true},
+		{"workspace owner, not agent owner", owned, otherUserID, "owner", false, true},
+		{"workspace admin, agent owner is a member", owned, otherUserID, "admin", false, true},
+		{"workspace admin, agent owner is an owner", owned, otherUserID, "admin", true, false},
+		{"agent owner with member role", owned, ownerUserID, "member", false, true},
+		{"agent owner with admin role", owned, ownerUserID, "admin", false, true},
+		{"agent owner who is a workspace owner", owned, ownerUserID, "owner", true, true},
+		{"plain member, not agent owner", owned, otherUserID, "member", false, false},
+		{"plain member with no role string", owned, otherUserID, "", false, false},
+		{"null owner_id, plain member", orphaned, otherUserID, "member", false, false},
+		{"null owner_id, workspace admin", orphaned, otherUserID, "admin", false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			member := db.Member{UserID: util.MustParseUUID(tc.userID), Role: tc.role}
-			if got := canManageAgentEnv(tc.agent, member); got != tc.want {
-				t.Fatalf("canManageAgentEnv(owner=%q, user=%s, role=%s) = %v; want %v",
-					uuidToString(tc.agent.OwnerID), tc.userID, tc.role, got, tc.want)
+			if got := canManageAgentEnv(tc.agent, member, tc.agentOwnerIsOwner); got != tc.want {
+				t.Fatalf("canManageAgentEnv(owner=%q, user=%s, role=%s, agentOwnerIsOwner=%v) = %v; want %v",
+					uuidToString(tc.agent.OwnerID), tc.userID, tc.role, tc.agentOwnerIsOwner, got, tc.want)
 			}
 		})
 	}

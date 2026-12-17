@@ -73,38 +73,74 @@ func TestLoadAgentRuntimeAvailability_PrivilegedViewerSkipsRuntimeQuery(t *testi
 
 // TestMemberAllowedToViewAgent_Pure exercises the pure predicate that drives
 // the private-agent VIEW gate. For a private agent it must allow:
-//   - workspace owner / admin (regardless of agent ownership)
+//   - workspace owner (regardless of agent ownership)
+//   - a workspace admin when the agent is not an owner's
 //   - the agent owner (regardless of role)
 //
-// And deny everyone else. This test runs without a database.
+// And deny everyone else, including a workspace admin for an agent owned by a
+// workspace owner. This test runs without a database.
 func TestMemberAllowedToViewAgent_Pure(t *testing.T) {
 	ownerUserID := "11111111-1111-1111-1111-111111111111"
 	otherUserID := "22222222-2222-2222-2222-222222222222"
+	thirdUserID := "33333333-3333-3333-3333-333333333333"
 
 	agent := db.Agent{
 		OwnerID:        util.MustParseUUID(ownerUserID),
 		PermissionMode: "private",
 	}
+	// The same workspace, where the agent's owner holds the owner role.
+	ownerHeld := map[string]struct{}{ownerUserID: {}}
+	// The same workspace, where the agent's owner is a plain member.
+	memberHeld := map[string]struct{}{thirdUserID: {}}
 
 	cases := []struct {
-		name   string
-		userID string
-		role   string
-		want   bool
+		name        string
+		userID      string
+		role        string
+		ownerUserID map[string]struct{}
+		want        bool
 	}{
-		{"workspace owner, not agent owner", otherUserID, "owner", true},
-		{"workspace admin, not agent owner", otherUserID, "admin", true},
-		{"agent owner with member role", ownerUserID, "member", true},
-		{"agent owner with admin role", ownerUserID, "admin", true},
-		{"plain member, not agent owner", otherUserID, "member", false},
-		{"plain member with no role string", otherUserID, "", false},
+		{"workspace owner, not agent owner", otherUserID, "owner", ownerHeld, true},
+		{"workspace admin, agent owner is a member", otherUserID, "admin", memberHeld, true},
+		{"workspace admin, agent owner is an owner", otherUserID, "admin", ownerHeld, false},
+		{"agent owner with member role", ownerUserID, "member", memberHeld, true},
+		{"agent owner with admin role", ownerUserID, "admin", memberHeld, true},
+		{"agent owner with owner role", ownerUserID, "owner", ownerHeld, true},
+		{"plain member, not agent owner", otherUserID, "member", memberHeld, false},
+		{"plain member with no role string", otherUserID, "", memberHeld, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := memberAllowedToViewAgent(agent, nil, tc.userID, tc.role)
+			got := memberAllowedToViewAgent(agent, nil, tc.userID, tc.role, tc.ownerUserID)
 			if got != tc.want {
 				t.Fatalf("memberAllowedToViewAgent(userID=%s, role=%s) = %v; want %v",
 					tc.userID, tc.role, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestAdminBarredFromOwnerAgent_Pure pins the "an admin's reach stops at the
+// owner role" predicate on its own: only an admin is barred, and only for an
+// agent whose owner holds the owner role.
+func TestAdminBarredFromOwnerAgent_Pure(t *testing.T) {
+	cases := []struct {
+		name              string
+		role              string
+		agentOwnerIsOwner bool
+		want              bool
+	}{
+		{"admin, owner's agent", "admin", true, true},
+		{"admin, member's agent", "admin", false, false},
+		{"owner, owner's agent", "owner", true, false},
+		{"owner, member's agent", "owner", false, false},
+		{"member, owner's agent", "member", true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := adminBarredFromOwnerAgent(tc.role, tc.agentOwnerIsOwner); got != tc.want {
+				t.Fatalf("adminBarredFromOwnerAgent(%q, %v) = %v; want %v",
+					tc.role, tc.agentOwnerIsOwner, got, tc.want)
 			}
 		})
 	}

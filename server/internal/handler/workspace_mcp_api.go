@@ -390,7 +390,8 @@ func (h *Handler) requireAgentMcpWriter(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return db.Agent{}, false
 	}
-	if !canViewAgentSecrets(agent, requestUserID(r), member.Role) {
+	ownerIsOwner := h.adminBarredFromOwnerAgentFor(r.Context(), member, agent, workspaceID)
+	if !canViewAgentSecrets(agent, requestUserID(r), member.Role, ownerIsOwner) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return db.Agent{}, false
 	}

@@ -1316,11 +1316,16 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load agent invocation targets")
 		return
 	}
+	ownerUserIDs, ok := h.workspaceOwnerUserIDs(r.Context(), workspaceID)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "failed to resolve workspace owners")
+		return
+	}
 	visible := make([]AgentResponse, 0, len(agents))
 	for _, a := range agents {
 		targets := targetsByAgent[uuidToString(a.ID)]
 		if actorType == "member" {
-			if !memberAllowedToViewAgent(a, targets, actorID, member.Role) {
+			if !memberAllowedToViewAgent(a, targets, actorID, member.Role, ownerUserIDs) {
 				continue
 			}
 		}
@@ -1340,7 +1345,8 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		// agent running under an owner's daemon could read other agents'
 		// MCP configs (which routinely embed third-party API tokens) — the
 		// same lateral-movement vector MUL-2600 closed for custom_env.
-		if actsAsAgent(r, actorType) || alwaysRedact || !canViewAgentSecrets(a, userID, member.Role) {
+		_, agentOwnerIsOwner := ownerUserIDs[uuidToString(a.OwnerID)]
+		if actsAsAgent(r, actorType) || alwaysRedact || !canViewAgentSecrets(a, userID, member.Role, agentOwnerIsOwner) {
 			redactMcpConfig(&resp)
 		}
 		// composio_toolkit_allowlist is owner-only — not because the slugs
@@ -1429,7 +1435,8 @@ func (h *Handler) redactAgentSecretsForViewer(r *http.Request, agent db.Agent, a
 	if actsAsAgent(r, actorType) || alwaysRedact {
 		redactMcpConfig(resp)
 	} else if member, ok := ctxMember(ctx); ok {
-		if !canViewAgentSecrets(agent, userID, member.Role) {
+		ownerIsOwner := h.adminBarredFromOwnerAgentFor(ctx, member, agent, uuidToString(agent.WorkspaceID))
+		if !canViewAgentSecrets(agent, userID, member.Role, ownerIsOwner) {
 			redactMcpConfig(resp)
 		}
 	}
@@ -1974,15 +1981,19 @@ func workspaceAlwaysRedactSecrets(settings []byte) bool {
 
 // canViewAgentSecrets checks whether the requesting user is allowed to
 // see the agent's secret-bearing fields (currently `mcp_config`). Only
-// the agent owner or workspace owner/admin qualify; for everyone else
-// the response is redacted. `custom_env` is no longer part of an agent
-// resource response (see MUL-2600), so this predicate is shared only by
-// the remaining mcp_config redaction path.
-func canViewAgentSecrets(agent db.Agent, userID string, memberRole string) bool {
-	if roleAllowed(memberRole, "owner", "admin") {
+// the agent owner, a workspace owner, or a workspace admin for an agent
+// that is not an owner's qualify; for everyone else the response is
+// redacted. `custom_env` is no longer part of an agent resource response
+// (see MUL-2600), so this predicate is shared only by the remaining
+// mcp_config redaction path.
+func canViewAgentSecrets(agent db.Agent, userID string, memberRole string, agentOwnerIsWorkspaceOwner bool) bool {
+	if uuidToString(agent.OwnerID) == userID {
 		return true
 	}
-	return uuidToString(agent.OwnerID) == userID
+	if adminBarredFromOwnerAgent(memberRole, agentOwnerIsWorkspaceOwner) {
+		return false
+	}
+	return roleAllowed(memberRole, "owner", "admin")
 }
 
 // broadcastAgentResponse strips secret-bearing fields from an
@@ -2115,18 +2126,26 @@ func redactAgentResponseForActor(resp *AgentResponse, r *http.Request, actorType
 }
 
 // canManageAgent checks whether the current user can update or archive an agent.
-// Only the agent owner or workspace owner/admin can manage any agent,
-// regardless of whether it is public or private.
+// The agent owner, a workspace owner, or a workspace admin can manage an agent,
+// regardless of whether it is public or private — except that an admin's reach
+// stops at the owner role: an agent belonging to a workspace owner is managed by
+// that owner alone.
 func (h *Handler) canManageAgent(w http.ResponseWriter, r *http.Request, agent db.Agent) bool {
 	wsID := uuidToString(agent.WorkspaceID)
 	member, ok := h.requireWorkspaceRole(w, r, wsID, "agent not found", "owner", "admin", "member")
 	if !ok {
 		return false
 	}
-	isAdmin := roleAllowed(member.Role, "owner", "admin")
 	isAgentOwner := h.requestIsUser(r, agent.OwnerID)
-	if !isAdmin && !isAgentOwner {
+	if isAgentOwner {
+		return true
+	}
+	if !roleAllowed(member.Role, "owner", "admin") {
 		writeError(w, http.StatusForbidden, "only the agent owner can manage this agent")
+		return false
+	}
+	if h.adminBarredFromOwnerAgentFor(r.Context(), member, agent, wsID) {
+		writeError(w, http.StatusForbidden, "only the agent owner can manage an agent owned by a workspace owner")
 		return false
 	}
 	return true

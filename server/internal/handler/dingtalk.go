@@ -115,9 +115,12 @@ func (h *Handler) dingtalkAgentVisibility(
 	if !loaded {
 		return nil, nil, false
 	}
+	// Only a plain member reaches this branch (owner/admin returned above), and
+	// the admin-vs-owner rule never applies to a plain member, so the owner
+	// set is never consulted here.
 	for _, agent := range agents {
 		agentID := uuidToString(agent.ID)
-		if memberAllowedToViewAgent(agent, targetsByAgent[agentID], userID, member.Role) {
+		if memberAllowedToViewAgent(agent, targetsByAgent[agentID], userID, member.Role, nil) {
 			visible[agentID] = struct{}{}
 		}
 	}

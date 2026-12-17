@@ -1521,7 +1521,8 @@ func (h *Handler) CanActFor(ctx context.Context, workspaceID, agentID, userID pg
 }
 
 // CanManageAgent applies canManageAgent's rule outside a request: the agent's
-// owner or a workspace owner/admin may edit it.
+// owner or a workspace owner/admin may edit it, except that an admin's reach
+// stops at the owner role.
 func (h *Handler) CanManageAgent(ctx context.Context, workspaceID, agentID, userID pgtype.UUID) bool {
 	if !userID.Valid {
 		return false
@@ -1534,7 +1535,13 @@ func (h *Handler) CanManageAgent(ctx context.Context, workspaceID, agentID, user
 	if err != nil || !roleAllowed(member.Role, "owner", "admin", "member") {
 		return false
 	}
-	return roleAllowed(member.Role, "owner", "admin") || agent.OwnerID == userID
+	if agent.OwnerID == userID {
+		return true
+	}
+	if h.adminBarredFromOwnerAgentFor(ctx, member, agent, uuidToString(workspaceID)) {
+		return false
+	}
+	return roleAllowed(member.Role, "owner", "admin")
 }
 
 // ResumeAfterDecision implements connectedapps.Resumer: a run on the issue,

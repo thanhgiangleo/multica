@@ -131,7 +131,10 @@ func (h *Handler) invokeAgentDecision(ctx context.Context, agent db.Agent, actor
 // Rules:
 //   - agent actors always pass (A2A collaboration + inspection preserved).
 //   - the agent owner always passes.
-//   - workspace owner/admin pass (governance / inventory visibility retained).
+//   - a workspace owner passes (governance / inventory visibility retained).
+//   - a workspace admin passes unless the agent belongs to a workspace owner:
+//     the admin's reach stops at the owner role, so an owner's own agents are
+//     neither visible nor manageable to an admin.
 //   - a regular member passes for a public_to agent only when they hit a
 //     workspace or member target; private agents stay owner+admin only.
 func (h *Handler) canAccessPrivateAgent(ctx context.Context, agent db.Agent, actorType, actorID, workspaceID string) bool {
@@ -145,6 +148,9 @@ func (h *Handler) canAccessPrivateAgent(ctx context.Context, agent db.Agent, act
 	if err != nil {
 		return false
 	}
+	if member.Role == "admin" && h.adminBarredFromOwnerAgentFor(ctx, member, agent, workspaceID) {
+		return false
+	}
 	if roleAllowed(member.Role, "owner", "admin") {
 		return true
 	}
@@ -156,6 +162,50 @@ func (h *Handler) canAccessPrivateAgent(ctx context.Context, agent db.Agent, act
 		return false
 	}
 	return memberHitsInvocationTargets(targets, actorID)
+}
+
+// adminBarredFromOwnerAgent is the pure half of the "an admin's reach stops at
+// the owner role" rule: a workspace admin may neither see nor manage an agent
+// that belongs to a workspace owner. Member- and admin-owned agents stay inside
+// the admin's reach, and a workspace owner keeps full reach over every agent.
+func adminBarredFromOwnerAgent(viewerRole string, agentOwnerIsWorkspaceOwner bool) bool {
+	return viewerRole == "admin" && agentOwnerIsWorkspaceOwner
+}
+
+// adminBarredFromOwnerAgentFor resolves the agent owner's workspace role and
+// applies adminBarredFromOwnerAgent. A NULL owner, or one who is no longer a
+// member, is not a workspace owner: the agent stays inside the admin's reach,
+// which is the pre-existing behaviour for orphaned agents.
+func (h *Handler) adminBarredFromOwnerAgentFor(ctx context.Context, member db.Member, agent db.Agent, workspaceID string) bool {
+	if member.Role != "admin" {
+		return false
+	}
+	owner, err := h.getWorkspaceMember(ctx, uuidToString(agent.OwnerID), workspaceID)
+	if err != nil {
+		return false
+	}
+	return adminBarredFromOwnerAgent(member.Role, owner.Role == "owner")
+}
+
+// workspaceOwnerUserIDs returns the user ids of every workspace owner, so a list
+// path can answer "does this agent belong to an owner?" without one query per
+// agent. Returns false on error.
+func (h *Handler) workspaceOwnerUserIDs(ctx context.Context, workspaceID string) (map[string]struct{}, bool) {
+	wsUUID, err := util.ParseUUID(workspaceID)
+	if err != nil {
+		return nil, false
+	}
+	members, err := h.Queries.ListMembers(ctx, wsUUID)
+	if err != nil {
+		return nil, false
+	}
+	owners := make(map[string]struct{})
+	for _, m := range members {
+		if m.Role == "owner" {
+			owners[uuidToString(m.UserID)] = struct{}{}
+		}
+	}
+	return owners, true
 }
 
 // memberHitsInvocationTargets is the pure predicate deciding whether a regular
@@ -178,14 +228,24 @@ func memberHitsInvocationTargets(targets []db.AgentInvocationTarget, userID stri
 
 // memberAllowedToViewAgent is the ListAgents / aggregation filter predicate.
 // Caller supplies the agent's already-batch-loaded invocation targets so the
-// list endpoint avoids an N+1. Workspace owner/admin and the agent owner see
-// everything; a regular member sees a public_to agent only when on its
-// allow-list, and never sees other members' private agents.
-func memberAllowedToViewAgent(agent db.Agent, targets []db.AgentInvocationTarget, userID, role string) bool {
-	if roleAllowed(role, "owner", "admin") {
+// list endpoint avoids an N+1, and the set of workspace owner user ids so the
+// admin-vs-owner rule needs no per-agent query. Workspace owner, and a workspace
+// admin for an agent that is not an owner's, and the agent owner see everything;
+// a regular member sees a public_to agent only when on its allow-list, and never
+// sees other members' private agents.
+func memberAllowedToViewAgent(agent db.Agent, targets []db.AgentInvocationTarget, userID, role string, ownerUserIDs map[string]struct{}) bool {
+	if roleAllowed(role, "owner") {
 		return true
 	}
+	// The agent owner always sees their own agent, whatever their role.
 	if uuidToString(agent.OwnerID) == userID {
+		return true
+	}
+	_, agentOwnerIsWorkspaceOwner := ownerUserIDs[uuidToString(agent.OwnerID)]
+	if adminBarredFromOwnerAgent(role, agentOwnerIsWorkspaceOwner) {
+		return false
+	}
+	if role == "admin" {
 		return true
 	}
 	if agent.PermissionMode != "public_to" {
@@ -346,10 +406,14 @@ func (h *Handler) accessibleAgentIDs(ctx context.Context, workspaceID, actorType
 	if !ok {
 		return nil, false
 	}
+	ownerUserIDs, ok := h.workspaceOwnerUserIDs(ctx, workspaceID)
+	if !ok {
+		return nil, false
+	}
 	allowed := make(map[string]struct{}, len(agents))
 	for _, a := range agents {
 		if actorType == "member" {
-			if !memberAllowedToViewAgent(a, targetsByAgent[uuidToString(a.ID)], actorID, role) {
+			if !memberAllowedToViewAgent(a, targetsByAgent[uuidToString(a.ID)], actorID, role, ownerUserIDs) {
 				continue
 			}
 		}
@@ -382,8 +446,9 @@ func (h *Handler) accessibleAgentIDs(ctx context.Context, workspaceID, actorType
 //
 // Because of (1) this always reads the agent table, but the per-agent
 // invocation-target lookup is skipped for actors who see every user agent
-// (agent actors, workspace owner/admin) since nothing there can change their
-// answer.
+// (agent actors, workspace owner) since nothing there can change their
+// answer. A workspace admin is still judged: an owner's agents are restricted
+// for it.
 func (h *Handler) restrictedAgentIDs(ctx context.Context, workspaceID, actorType, actorID, role string) (map[string]struct{}, bool) {
 	wsUUID, err := util.ParseUUID(workspaceID)
 	if err != nil {
@@ -395,11 +460,15 @@ func (h *Handler) restrictedAgentIDs(ctx context.Context, workspaceID, actorType
 	}
 
 	// Whether per-agent visibility can restrict anything for this actor at all.
-	judgeUserAgents := actorType == "member" && !roleAllowed(role, "owner", "admin")
+	judgeUserAgents := actorType == "member" && !roleAllowed(role, "owner")
 	var targetsByAgent map[string][]db.AgentInvocationTarget
+	var ownerUserIDs map[string]struct{}
 	if judgeUserAgents {
 		var ok bool
 		if targetsByAgent, ok = h.loadInvocationTargetsByAgent(ctx, agents); !ok {
+			return nil, false
+		}
+		if ownerUserIDs, ok = h.workspaceOwnerUserIDs(ctx, workspaceID); !ok {
 			return nil, false
 		}
 	}
@@ -408,7 +477,7 @@ func (h *Handler) restrictedAgentIDs(ctx context.Context, workspaceID, actorType
 	for _, a := range agents {
 		if a.Kind == "user" {
 			if !judgeUserAgents ||
-				memberAllowedToViewAgent(a, targetsByAgent[uuidToString(a.ID)], actorID, role) {
+				memberAllowedToViewAgent(a, targetsByAgent[uuidToString(a.ID)], actorID, role, ownerUserIDs) {
 				continue
 			}
 		}
