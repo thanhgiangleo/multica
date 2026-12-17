@@ -106,7 +106,7 @@ O **Acesso** decide quais membros podem executar este agente (atribuir, menciona
 
 ![Configurações de acesso: Somente eu, Todo o espaço de trabalho, Pessoas específicas](/images/docs/agent-access-settings.webp)
 
-Somente o proprietário do agente pode alterar o Acesso; administradores do espaço de trabalho não podem. Usuários `owner` e `admin` do espaço de trabalho podem gerenciar o restante da configuração, mas não podem usar a função administrativa para executar agentes aos quais não têm acesso concedido.
+Somente o proprietário do agente pode alterar o Acesso; administradores do espaço de trabalho não podem. Usuários `owner` do espaço de trabalho podem gerenciar o restante da configuração em todos os agentes, e usuários `admin` podem gerenciá-la em todos os agentes **exceto os criados por um `owner` do espaço de trabalho**. Nenhum dos dois papéis pode usar seu papel para executar agentes aos quais não tem acesso concedido.
 
 Depois de criar o agente, o proprietário do agente ou um membro do espaço de trabalho com a função `owner` ou `admin` pode ativar **Restringir detalhes de ferramentas** em **Configurações → Acesso → Logs de execução**. Com essa opção ativada, apenas essas pessoas podem ver as entradas e saídas das ferramentas nos logs de execução. Os demais continuam vendo os nomes das ferramentas, a duração de cada chamada, o raciocínio e as respostas. Consulte [Permissões e acesso](/agents#permissions-and-access).
 
@@ -131,7 +131,7 @@ Editar a configuração não altera execuções já em andamento. Execuções po
 Variáveis de ambiente são adequadas para credenciais de privilégio limitado de que o agente precisa em tempo de execução, como uma chave de API somente leitura ou um token de escopo único.
 
 <Callout type="warning">
-**Os valores de `custom_env` são armazenados no banco de dados do servidor do Multica** (criptografados em repouso com AES-256-GCM quando a criptografia AWS KMS via `MULTICA_DATA_KEY_KMS_KEY_ID` está configurada; em texto simples por padrão em instâncias self-hosted) — eles não são dados que "ficam apenas nesta máquina". Os endpoints de listagem e detalhes de agentes nunca retornam valores de variáveis de ambiente, apenas uma contagem opaca; somente o proprietário do agente e `owner` e `admin` do espaço de trabalho (apenas membros humanos) podem desbloquear e modificar valores, e toda leitura ou alteração gera um registro de auditoria. Agentes em execução e credenciais de máquina não podem chamar os endpoints de variáveis de ambiente.
+**Os valores de `custom_env` são armazenados no banco de dados do servidor do Multica** (criptografados em repouso com AES-256-GCM quando a criptografia AWS KMS via `MULTICA_DATA_KEY_KMS_KEY_ID` está configurada; em texto simples por padrão em instâncias self-hosted) — eles não são dados que "ficam apenas nesta máquina". Os endpoints de listagem e detalhes de agentes nunca retornam valores de variáveis de ambiente, apenas uma contagem opaca; somente o proprietário do agente, um `owner` do espaço de trabalho ou um `admin` do espaço de trabalho com alcance sobre o agente (o alcance de um `admin` termina no papel de owner — consulte [Permissões e acesso](/agents#permissions-and-access)) (apenas membros humanos) podem desbloquear e modificar valores, e toda leitura ou alteração gera um registro de auditoria. Agentes em execução e credenciais de máquina não podem chamar os endpoints de variáveis de ambiente.
 </Callout>
 
 Não use senhas de administrador de banco de dados de produção nem outras credenciais de alto valor e longa duração.

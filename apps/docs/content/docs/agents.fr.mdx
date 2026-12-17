@@ -60,19 +60,19 @@ Les nouveaux agents sont par défaut en **Moi uniquement**. La démo ci-dessous 
 <AgentAccessDemo />
 
 <Callout type="info">
-Les `owner` et les `admin` de l'espace de travail peuvent voir et gérer tous les agents, mais ne peuvent pas contourner l'Accès pour exécuter l'agent « Moi uniquement » de quelqu'un d'autre.
+Les `owner` de l'espace de travail peuvent voir et gérer tous les agents, et les `admin` peuvent voir et gérer tous les agents **sauf ceux qu'a créés un `owner` de l'espace de travail** — la portée des `admin` s'arrête au rôle owner. Aucun des deux rôles ne peut contourner l'Accès pour exécuter un agent dont il n'a pas l'autorisation.
 </Callout>
 
 Les autres opérations se répartissent ainsi :
 
 | Opération | Qui peut |
 |---|---|
-| Voir l'agent dans la liste et les sélecteurs | Le propriétaire de l'agent, les `owner` et `admin` de l'espace de travail, et les membres autorisés par l'Accès |
-| Modifier sa configuration | Le propriétaire de l'agent, les `owner` et `admin` de l'espace de travail |
+| Voir l'agent dans la liste et les sélecteurs | Le propriétaire de l'agent, les `owner` et `admin` de l'espace de travail (sauf si l'agent appartient à un `owner`), et les membres autorisés par l'Accès |
+| Modifier sa configuration | Le propriétaire de l'agent, les `owner` et `admin` de l'espace de travail (sauf si l'agent appartient à un `owner`) |
 | Modifier l'Accès | Le propriétaire de l'agent uniquement |
-| Modifier **Restreindre les détails des outils** | Le propriétaire de l'agent et les `owner` et `admin` de l'espace de travail (membres humains uniquement) |
+| Modifier **Restreindre les détails des outils** | Le propriétaire de l'agent et les `owner` et `admin` de l'espace de travail (sauf si l'agent appartient à un `owner` ; membres humains uniquement) |
 
-Pour laisser l'équipe exécuter un agent sans exposer les entrées et sorties d'outils dans ses journaux d'exécution, activez **Restreindre les détails des outils** dans **Paramètres → Accès → Journaux d'exécution**. Lorsque l'option est active, le serveur retire les entrées et sorties d'outils (`details_hidden: true`) pour toute personne autre que le propriétaire de l'agent et les `owner` et `admin` de l'espace de travail — y compris les autres membres et les agents ou scripts utilisant des identifiants machine. Tous les autres voient toujours quels outils ont été lancés, leur durée, ainsi que le raisonnement et les réponses de l'agent. Seul un membre humain autorisé à gérer l'agent peut modifier ce réglage ; les agents et identifiants machine ne le peuvent pas.
+Pour laisser l'équipe exécuter un agent sans exposer les entrées et sorties d'outils dans ses journaux d'exécution, activez **Restreindre les détails des outils** dans **Paramètres → Accès → Journaux d'exécution**. Lorsque l'option est active, le serveur retire les entrées et sorties d'outils (`details_hidden: true`) pour toute personne autre que le propriétaire de l'agent et les `owner` et `admin` de l'espace de travail ayant autorité sur l'agent — y compris les autres membres et les agents ou scripts utilisant des identifiants machine. Tous les autres voient toujours quels outils ont été lancés, leur durée, ainsi que le raisonnement et les réponses de l'agent. Seul un membre humain autorisé à gérer l'agent peut modifier ce réglage ; les agents et identifiants machine ne le peuvent pas.
 
 Les éléments de configuration susceptibles de contenir des identifiants, comme les variables d'environnement et MCP, obéissent à des règles de lecture plus strictes : voir [Créer et configurer un agent](/agents-create#variables-denvironnement-et-identifiants).
 
@@ -93,7 +93,7 @@ Les agents que vous n'utilisez plus peuvent être archivés. Un agent archivé n
 L'archivage annule toutes les exécutions non terminées de l'agent, y compris celles en file d'attente et en cours.
 </Callout>
 
-Le propriétaire de l'agent ainsi que les `owner` et les `admin` de l'espace de travail peuvent archiver ou restaurer un agent.
+Le propriétaire de l'agent et les `owner` de l'espace de travail peuvent archiver ou restaurer n'importe quel agent ; un `admin` le peut aussi, sauf si l'agent appartient à un `owner` de l'espace de travail.
 
 ## Étapes suivantes
 

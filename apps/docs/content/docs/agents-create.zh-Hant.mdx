@@ -106,7 +106,7 @@ Access 決定哪些成員可以執行這名 AI 代理（分配、@提及或對�
 
 ![Access 設定：僅自己、整個工作區、指定成員三檔](/images/docs/agent-access-settings.webp)
 
-只有 AI 代理 owner 可以修改 Access，工作區管理員也不行。工作區 `owner` 和 `admin` 可以管理其他配置，但不能借管理員身份執行未授權的 AI 代理。
+只有 AI 代理 owner 可以修改 Access，工作區管理員也不行。工作區 `owner` 可以管理所有 AI 代理的其餘配置；`admin` 也可以管理所有 AI 代理的其餘配置，**但工作區 `owner` 建立的除外**。兩種角色都不能借自己的角色執行未授權的 AI 代理。
 
 建立完成後，還可在 **設定 → 訪問權限 → 執行紀錄** 中開啟 **限制查看工具詳情**（AI 代理 owner 與工作區 `owner`、`admin` 均可修改），讓工具輸入與輸出僅對他們可見，其他成員仍可看到工具名稱、耗時、思考和回覆。見[權限與 Access](/agents#權限與-access)。
 
@@ -131,7 +131,7 @@ Access 決定哪些成員可以執行這名 AI 代理（分配、@提及或對�
 環境變數適合放這名 AI 代理執行時需要的有限權限憑據，例如只讀 API key 或單一 scope 的 token。
 
 <Callout type="warning">
-**`custom_env` 的值儲存在 Multica 伺服器的資料庫中**（配置 `MULTICA_DATA_KEY_KMS_KEY_ID` 啟用 AWS KMS 加密時按 AES-256-GCM 靜態加密，自託管預設明文儲存），不屬於"只留在本機"的資料。agent list/get 介面不返回任何 env 值，只返回鍵的數量；只有 AI 代理所有者以及工作區 `owner`、`admin`（僅限人類成員）可以解鎖和修改，並且每次讀取或修改都會留下審計記錄。執行中的 AI 代理和機器憑據不能呼叫環境變數管理介面。
+**`custom_env` 的值儲存在 Multica 伺服器的資料庫中**（配置 `MULTICA_DATA_KEY_KMS_KEY_ID` 啟用 AWS KMS 加密時按 AES-256-GCM 靜態加密，自託管預設明文儲存），不屬於"只留在本機"的資料。agent list/get 介面不返回任何 env 值，只返回鍵的數量；只有 AI 代理所有者、工作區 `owner`，或對該 AI 代理有權限的工作區 `admin`（admin 的權限範圍止步於 owner 角色——見[權限與 Access](/agents#權限與-access)）（僅限人類成員）可以解鎖和修改，並且每次讀取或修改都會留下審計記錄。執行中的 AI 代理和機器憑據不能呼叫環境變數管理介面。
 </Callout>
 
 不要使用生產資料庫的管理員密碼或其他高價值長期憑據。
