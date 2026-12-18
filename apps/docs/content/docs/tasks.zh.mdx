@@ -76,6 +76,8 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 
 ![执行记录：状态时间轴、智能体总结与逐条工具调用](/images/docs/task-transcript.webp)
 
+运行时报告后，活动运行行和转录标题中，智能体名称旁的标签显示最近的模型和配置的思考强度。模型前缀会省略，完整名称保留在提示中。已确认的回退会被标记。虚线边框表示只知道配置模型，尚未观测到实际模型。标签是最近一次观测，不是模型切换历史。
+
 <Callout type="warning">
 修改任务的负责人或状态不会停止已经开始的运行，要中断就在执行日志中停止对应的运行。删除任务时，关联的活动运行会一并取消。
 </Callout>
