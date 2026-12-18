@@ -9758,6 +9758,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			liveUsage.Store(entries)
 		}
 	}
+	observeModelRoute, stopModelRoute := d.startModelRouteFlush(ctx, task.ID, agent.ModelRoute{Model: model, Requested: model, Thinking: thinkingLevel, Source: agent.ModelRouteSourceConfigured}, taskLog)
+	execOpts.OnModelRoute = observeModelRoute
+	defer stopModelRoute()
 	stopUsageFlush := d.startUsageFlush(ctx, task.ID, &liveUsage, taskLog)
 	defer stopUsageFlush()
 	// MUL-9427: forward the account's rate-limit state the CLI reports, so the
