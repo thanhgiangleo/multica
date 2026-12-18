@@ -7,6 +7,7 @@ import type { AgentAvailability } from "@multica/core/agents";
 import type { ChatPendingTask, TaskMessagePayload } from "@multica/core/types";
 import { formatElapsedSecs } from "../lib/format";
 import { useT } from "../../i18n";
+import { ModelRouteChip } from "../../common/task-transcript/model-route-chip";
 
 interface Props {
   /** Server-authoritative pending-task snapshot (`created_at` anchors the timer). */
@@ -208,19 +209,21 @@ export function TaskStatusPill({
   );
 
   return (
-    <div
-      className="flex items-center gap-1.5 px-1 text-caption text-muted-foreground"
-      aria-live="polite"
-    >
-      {!stage.static && (
-        <MulticaIcon mode="think" size={16} />
-      )}
-      <span className="truncate">
-        <ShimmerText active={!stage.static}>
-          {stage.label}
-        </ShimmerText>
-        <span className="opacity-70 tabular-nums"> · {formatElapsedSecs(elapsedSecs)}</span>
-      </span>
+    // The chip sits outside the live region so a route change is not announced
+    // like a status change, and wraps under the status on a narrow screen.
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-1 text-caption text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-1.5" aria-live="polite">
+        {!stage.static && (
+          <MulticaIcon mode="think" size={16} />
+        )}
+        <span className="truncate">
+          <ShimmerText active={!stage.static}>
+            {stage.label}
+          </ShimmerText>
+          <span className="opacity-70 tabular-nums"> · {formatElapsedSecs(elapsedSecs)}</span>
+        </span>
+      </div>
+      {status === "running" && <ModelRouteChip route={pendingTask.model_route} />}
     </div>
   );
 }

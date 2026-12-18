@@ -3024,6 +3024,7 @@ SELECT
     -- StatusPill can say why it is not moving. Stale on any other status; the
     -- renderer reads it only for the waiting one.
     task.wait_reason,
+    task.zbs_model_route,
     message.id AS message_id,
     COALESCE(message.content, '')::text AS content,
     COALESCE(message.message_kind, 'message')::text AS message_kind,
@@ -3052,14 +3053,15 @@ ORDER BY
 `
 
 type ListPendingChatTasksForSessionRow struct {
-	ID          pgtype.UUID        `json:"id"`
-	Status      string             `json:"status"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	WaitReason  pgtype.Text        `json:"wait_reason"`
-	MessageID   pgtype.UUID        `json:"message_id"`
-	Content     string             `json:"content"`
-	MessageKind string             `json:"message_kind"`
-	WakeupID    pgtype.UUID        `json:"wakeup_id"`
+	ID            pgtype.UUID        `json:"id"`
+	Status        string             `json:"status"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	WaitReason    pgtype.Text        `json:"wait_reason"`
+	ZbsModelRoute []byte             `json:"zbs_model_route"`
+	MessageID     pgtype.UUID        `json:"message_id"`
+	Content       string             `json:"content"`
+	MessageKind   string             `json:"message_kind"`
+	WakeupID      pgtype.UUID        `json:"wakeup_id"`
 }
 
 // Returns a claimed task first, then a deferred retry, followed by prioritized
@@ -3084,6 +3086,7 @@ func (q *Queries) ListPendingChatTasksForSession(ctx context.Context, chatSessio
 			&i.Status,
 			&i.CreatedAt,
 			&i.WaitReason,
+			&i.ZbsModelRoute,
 			&i.MessageID,
 			&i.Content,
 			&i.MessageKind,

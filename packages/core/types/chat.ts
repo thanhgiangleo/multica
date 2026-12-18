@@ -1,4 +1,4 @@
-import type { AgentTask } from "./agent";
+import type { AgentTask, TaskModelRoute } from "./agent";
 
 /** A user's pinned "quick agent" for the Chat list top bar. */
 export interface ChatPinnedAgent {
@@ -362,6 +362,8 @@ export interface ChatPendingTask {
    * servers predating the field, which renders as the bare waiting label.
    */
   wait_reason?: string;
+  /** Model the runtime last reported serving this turn; absent until one reports. */
+  model_route?: TaskModelRoute;
   /** Explicit capability gate; absent on servers predating follow-up queues. */
   supports_queue?: boolean;
   /** This caller can add text to the exact running turn; absent on older servers. */
