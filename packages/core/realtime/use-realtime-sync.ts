@@ -1268,6 +1268,10 @@ export function useRealtimeSync(
       // aggregates and only refreshes per-agent run history beside the issue
       // runs and usage above.
       if (msg.type === "task:usage") {
+        const routePayload = msg.payload as { chat_session_id?: string };
+        if (routePayload.chat_session_id) {
+          qc.invalidateQueries({ queryKey: chatKeys.pendingTask(routePayload.chat_session_id) });
+        }
         const wsId = getCurrentWsId();
         if (wsId) debouncedRefresh("task-usage", () => {
           qc.invalidateQueries({ queryKey: agentTasksKeys.all(wsId) });

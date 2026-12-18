@@ -19,6 +19,7 @@ import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
+import { ModelRouteChip } from "../../common/task-transcript/model-route-chip";
 import { AgentTranscriptDialog, StepBody } from "../../common/task-transcript/agent-transcript-dialog";
 import { buildTimeline } from "../../common/task-transcript/build-timeline";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
@@ -229,7 +230,8 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   // Before the agent session starts there is no transcript to open.
   const hasTranscript = !PRE_RUN_STATUSES.includes(task.status);
   if (presentation === "header" && showCommentRunInHeader(run)) {
-    return <span className="inline-flex shrink-0" data-comment-actions data-run-id={task.id}>
+    return <span className="inline-flex shrink-0 items-center" data-comment-actions data-run-id={task.id}>
+      {active && <ModelRouteChip route={task.model_route} compact />}
       {fullLogButton}
       {transcript}
     </span>;
@@ -250,6 +252,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
             <TooltipContent side="top">{new Date(task.completed_at).toLocaleString(locale)}</TooltipContent>
           </Tooltip>}
         </>}
+        {active && <ModelRouteChip route={task.model_route} compact />}
         <span className={cn("flex min-w-0 items-center gap-1.5 whitespace-nowrap",
           outcomeIsContent ? "text-body text-foreground" : "max-w-[50%] shrink-0 text-label text-muted-foreground",
           showProgress && "sr-only")}

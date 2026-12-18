@@ -2544,7 +2544,17 @@ const TaskUsageSchema = z.object({
   credits_micros: z.number().optional().catch(undefined),
 }).loose();
 
+export const TaskModelRouteSchema = z.object({
+  model: z.string().min(1),
+  requested: z.string().optional(),
+  thinking: z.string().optional(),
+  fallback: z.boolean().default(false),
+  fallback_source: z.string().optional(),
+  source: z.string().default("configured"),
+});
+
 export const AgentTaskSchema = z.object({
+  model_route: TaskModelRouteSchema.optional().catch(undefined),
   wakeup_id: z.string().optional().catch(undefined),
   cancelled_by_comment_change: z.boolean().optional().catch(undefined),
   cancelled_by: TaskCancellationActorSchema.optional().catch(undefined),

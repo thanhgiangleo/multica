@@ -188,6 +188,15 @@ type ExecOptions struct {
 	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
 	// NOT block.
 	OnRateLimits func(RateLimitSnapshot)
+	// OnModelRoute optionally receives which model is answering the run each
+	// time the backend reports that it changed (the proxy served another
+	// deployment, or the agent switched to its fallback provider). Every call
+	// carries the full current route, so the latest call supersedes earlier
+	// ones. Backends that cannot tell which model answered never call it.
+	//
+	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
+	// NOT block.
+	OnModelRoute func(ModelRoute)
 	// WarmPoolBriefHash optionally fingerprints the workdir runtime brief
 	// (AGENTS.md / CLAUDE.md) for warm session pool invalidation. When the brief
 	// changes between turns (e.g. edited persona, skills, or workspace context),

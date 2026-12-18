@@ -827,6 +827,8 @@
     "failed_indicator": "失敗"
   },
   "transcript": {
+    "model_fallback": "回退",
+    "model_configured_only": "設定模型；尚未回報實際模型",
     "dialog_title": "AI 代理執行記錄",
     "status_running": "進行中",
     "status_completed": "已完成",

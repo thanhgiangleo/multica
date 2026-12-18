@@ -610,7 +610,8 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			default:
 			}
 		},
-		onUsage: opts.OnUsage,
+		onUsage:      opts.OnUsage,
+		onModelRoute: opts.OnModelRoute,
 	}
 	supplements.client = c
 
@@ -1202,6 +1203,9 @@ type hermesClient struct {
 	// onUsage mirrors the run's cumulative usage to the daemon while the turn is
 	// live (agent.ExecOptions.OnUsage). Nil means the caller does not meter live.
 	onUsage func(map[string]TokenUsage)
+	// onModelRoute reports which model is answering while the turn is live
+	// (agent.ExecOptions.OnModelRoute). Nil means the caller does not show it.
+	onModelRoute func(ModelRoute)
 	// usageModel is the model id the terminal usage map is keyed by, captured
 	// once the session handshake settles so a mid-run snapshot lands on the same
 	// (provider, model) row the terminal report writes instead of a second one.
@@ -2494,6 +2498,11 @@ func (c *hermesClient) handleUsageUpdate(data json.RawMessage) {
 	}
 	if err := json.Unmarshal(data, &msg); err != nil {
 		return
+	}
+	if c.onModelRoute != nil {
+		if route, ok := parseACPModelRouteFromMeta(msg.Meta); ok {
+			c.onModelRoute(route)
+		}
 	}
 	c.mergeUsage(parseACPTokenUsageSnapshot(msg.Usage).
 		withFallback(parseACPTokenUsageSnapshotFromMeta(msg.Meta)))

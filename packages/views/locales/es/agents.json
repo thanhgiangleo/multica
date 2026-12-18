@@ -826,6 +826,8 @@
     "failed_indicator": "Fallida"
   },
   "transcript": {
+    "model_fallback": "Alternativo",
+    "model_configured_only": "Modelo configurado; modelo real no informado",
     "dialog_title": "Transcripción de ejecución del agente",
     "status_running": "En ejecución",
     "status_completed": "Completada",

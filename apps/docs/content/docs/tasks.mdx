@@ -76,6 +76,8 @@ The diagram below maps every state transition in a run's lifecycle, including th
 
 ![Run record: status timeline, agent summary, and individual tool calls](/images/docs/task-transcript.webp)
 
+When the runtime reports it, a chip beside the agent name in the active inline run and transcript header shows the latest model and configured thinking effort. Model prefixes are shortened; the tooltip retains the full name. Confirmed runtime or proxy fallback is marked **Fallback**. A dashed border means only the configured model is known, not an observed serving model. The chip is a latest observation, not a history of model switches.
+
 <Callout type="warning">
 Changing an issue's assignee or status does not stop a run that has already started; to interrupt one, stop it in the execution log. Deleting an issue cancels its active runs.
 </Callout>
