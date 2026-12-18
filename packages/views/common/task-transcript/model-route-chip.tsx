@@ -10,7 +10,7 @@ export function shortModelName(model: string): string {
   return model.split("/").filter(Boolean).at(-1) ?? model;
 }
 
-export function ModelRouteChip({ route, compact = false }: { route: AgentTask["model_route"]; compact?: boolean }) {
+export function ModelRouteChip({ route, className }: { route: AgentTask["model_route"]; className?: string }) {
   const { t } = useT("agents");
   if (!route?.model) return null;
   const label = `${shortModelName(route.model)} · ${route.thinking || "?"}`;
@@ -20,10 +20,10 @@ export function ModelRouteChip({ route, compact = false }: { route: AgentTask["m
       className={cn("inline-flex min-w-0 max-w-64 shrink items-center gap-1 rounded-full border px-2 py-0.5 text-caption text-foreground",
         route.fallback && "border-warning/50 bg-warning/15 text-foreground",
         configured && "border-dashed",
-        compact && "@max-[32rem]/run:max-w-6 @max-[32rem]/run:px-1")} />}>
+        className)} />}>
       <Brain aria-hidden className="size-3 shrink-0" />
-      <span className={cn("truncate", compact && "@max-[32rem]/run:hidden")}>{label}</span>
-      {route.fallback && <span className={cn("shrink-0 font-medium uppercase", compact && "@max-[32rem]/run:hidden")}>{t(($) => $.transcript.model_fallback)}</span>}
+      <span className="truncate">{label}</span>
+      {route.fallback && <span className="shrink-0 font-medium uppercase">{t(($) => $.transcript.model_fallback)}</span>}
     </TooltipTrigger>
     <TooltipContent className="max-w-80 flex-col items-start break-all">
       <span>{route.model}</span>

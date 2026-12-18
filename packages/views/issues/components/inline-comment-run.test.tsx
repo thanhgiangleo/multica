@@ -53,6 +53,49 @@ function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" 
   return { client, rerender: (current: AgentTask, reply = hasReply) => rendered.rerender(view(current, reply)) };
 }
 
+describe("model route chip placement", () => {
+  const route = { model: "openai/cc/claude-sonnet-5-5", thinking: "high", fallback: false, source: "reported" };
+  const chips = () => document.querySelectorAll("[data-model-route]");
+
+  it("keeps one chip in the run row and one on its own line for narrow containers", () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
+    setup(task({ model_route: route }));
+    expect(chips()).toHaveLength(2);
+    const [inRow, below] = Array.from(chips());
+    if (!inRow || !below) throw new Error("expected two chips");
+    expect(inRow.closest("[data-run-summary-row]")).not.toBeNull();
+    expect(inRow.className).toContain("@max-[32rem]/run:hidden");
+    expect(below.closest("[data-model-route-row]")).not.toBeNull();
+    expect(below.closest("[data-run-summary-row]")).toBeNull();
+    expect(screen.getAllByText("claude-sonnet-5-5 · high")).toHaveLength(2);
+  });
+
+  it("shows nothing for a finished run or one with no report", () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
+    setup(task({ status: "completed", completed_at: "2026-09-07T00:01:00Z", model_route: route }));
+    expect(chips()).toHaveLength(0);
+    cleanup();
+    setup(task());
+    expect(chips()).toHaveLength(0);
+    expect(document.querySelector("[data-model-route-row]")).toBeNull();
+  });
+
+  it("moves the header chip below the header on phones once the agent has replied", () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const current = task({ model_route: route });
+    renderWithI18n(<TooltipProvider><QueryClientProvider client={client}>
+      <PlacedInlineCommentRun run={{ task: current, commentId: "comment", hasReply: true }} presentation="header" />
+      <PlacedInlineCommentRun run={{ task: current, commentId: "comment", hasReply: true }} />
+    </QueryClientProvider></TooltipProvider>);
+    const header = document.querySelector("[data-comment-actions] [data-model-route]");
+    expect(header?.className).toContain("max-md:hidden");
+    const phone = document.querySelector("[data-model-route-row]");
+    expect(phone?.className).toContain("md:hidden");
+    expect(phone?.querySelector("[data-model-route]")).not.toBeNull();
+  });
+});
+
 describe("InlineCommentRun", () => {
   it("shows a clipped tool name and its summary when the activity step is focused", async () => {
     const tool = "mcp__company-knowledge-base__search_documents_with_filters";

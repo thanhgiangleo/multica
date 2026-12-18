@@ -64,7 +64,11 @@ export function PlacedInlineCommentRun({ presentation = "inline", ...props }: Pa
   // A live reply compacts its run into the comment header.
   const inHeader = showCommentRunInHeader(props.run);
   if (presentation === "inline" && inHeader && props.run.task.status === "running") {
-    return <ReplyRunPendingCall task={props.run.task} />;
+    // The header is one line, so on phones its chip moves down here.
+    return <>
+      {props.run.task.model_route?.model && <div className="flex min-w-0 py-1 md:hidden" data-model-route-row><ModelRouteChip route={props.run.task.model_route} /></div>}
+      <ReplyRunPendingCall task={props.run.task} />
+    </>;
   }
   if ((presentation === "header") !== inHeader) return null;
   return <InlineCommentRun {...props} presentation={presentation} />;
@@ -231,7 +235,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const hasTranscript = !PRE_RUN_STATUSES.includes(task.status);
   if (presentation === "header" && showCommentRunInHeader(run)) {
     return <span className="inline-flex shrink-0 items-center" data-comment-actions data-run-id={task.id}>
-      {active && <ModelRouteChip route={task.model_route} compact />}
+      {active && <ModelRouteChip route={task.model_route} className="max-md:hidden" />}
       {fullLogButton}
       {transcript}
     </span>;
@@ -252,7 +256,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
             <TooltipContent side="top">{new Date(task.completed_at).toLocaleString(locale)}</TooltipContent>
           </Tooltip>}
         </>}
-        {active && <ModelRouteChip route={task.model_route} compact />}
+        {active && <ModelRouteChip route={task.model_route} className="@max-[32rem]/run:hidden" />}
         <span className={cn("flex min-w-0 items-center gap-1.5 whitespace-nowrap",
           outcomeIsContent ? "text-body text-foreground" : "max-w-[50%] shrink-0 text-label text-muted-foreground",
           showProgress && "sr-only")}
@@ -293,6 +297,9 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
           <RotateCcw /><span className={cn(showIdentity && "@max-[32rem]/run:sr-only")}>{t(($) => $.execution_log.retry_task_tooltip)}</span>
         </Button>}
       </div>
+      {active && task.model_route?.model && <div className={cn("hidden min-w-0 pt-0.5 @max-[32rem]/run:flex", showIdentity && "pl-8")} data-model-route-row>
+        <ModelRouteChip route={task.model_route} />
+      </div>}
       <div className={cn(showIdentity && "pl-8")}>
         {replyTo}
         {output && <div className="mt-2 text-body" data-find-unit={runOutputKey(task.id)}><ReadonlyContent content={redactSecrets(output)} /></div>}
