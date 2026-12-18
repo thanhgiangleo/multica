@@ -320,7 +320,17 @@ export interface TaskCancellationActor {
   name?: string;
 }
 
+export interface TaskModelRoute {
+  model: string;
+  requested?: string;
+  thinking?: string;
+  fallback: boolean;
+  fallback_source?: string;
+  source: string;
+}
+
 export interface AgentTask {
+  model_route?: TaskModelRoute;
   /** Owning issue labels supplied by subtree execution-history reads. */
   issue_identifier?: string;
   issue_title?: string;

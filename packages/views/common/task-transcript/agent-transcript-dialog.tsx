@@ -103,6 +103,7 @@ import {
 import { buildRunOutcome } from "./run-outcome";
 import { RunTimeline } from "./run-timeline";
 import { ContextReceiptButton } from "./context-receipt";
+import { ModelRouteChip } from "./model-route-chip";
 import {
   base64ByteLength,
   readImageResult,
@@ -992,7 +993,7 @@ export function AgentTranscriptDialog({
             it, why it exists, how long it took and what it cost. Diagnostics
             stay in the ⓘ popover. */}
         <div className="border-b px-4 py-3 shrink-0">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             {statusBadge}
             {/* Primary identity: the agent that ran this. It is the one
                 foreground entity — avatar + medium weight. */}
@@ -1008,6 +1009,7 @@ export function AgentTranscriptDialog({
                 {agentName || agentInfo?.name || ""}
               </span>
             </div>
+            <ModelRouteChip route={task.model_route} />
             {/* Provenance, one muted secondary unit set apart from the agent:
                 who triggered the run and how — reads as "<person> · <how>",
                 not three peer entities. The person's avatar is dropped here so

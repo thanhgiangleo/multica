@@ -686,6 +686,8 @@
     "failed_indicator": "실패"
   },
   "transcript": {
+    "model_fallback": "폴백",
+    "model_configured_only": "설정된 모델: 실제 모델은 아직 보고되지 않음",
     "dialog_title": "에이전트 실행 트랜스크립트",
     "status_running": "실행 중",
     "status_completed": "완료됨",

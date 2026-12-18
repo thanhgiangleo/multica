@@ -851,6 +851,8 @@
     "failed_indicator": "En échec"
   },
   "transcript": {
+    "model_fallback": "Secours",
+    "model_configured_only": "Modèle configuré ; modèle réel non communiqué",
     "dialog_title": "Transcription d'exécution de l'agent",
     "status_running": "En cours",
     "status_completed": "Terminée",

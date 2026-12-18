@@ -851,6 +851,8 @@
     "failed_indicator": "Failed"
   },
   "transcript": {
+    "model_fallback": "Fallback",
+    "model_configured_only": "Configured model; actual model not reported",
     "dialog_title": "Agent execution transcript",
     "status_running": "Running",
     "status_completed": "Completed",

@@ -899,6 +899,8 @@
     "failed_indicator": "Ошибка"
   },
   "transcript": {
+    "model_fallback": "Резерв",
+    "model_configured_only": "Настроенная модель; фактическая модель не указана",
     "dialog_title": "Протокол выполнения агента",
     "status_running": "Выполняется",
     "status_completed": "Завершено",
