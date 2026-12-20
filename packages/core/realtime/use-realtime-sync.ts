@@ -1271,6 +1271,8 @@ export function useRealtimeSync(
         const routePayload = msg.payload as { chat_session_id?: string };
         if (routePayload.chat_session_id) {
           qc.invalidateQueries({ queryKey: chatKeys.pendingTask(routePayload.chat_session_id) });
+          qc.invalidateQueries({ queryKey: chatKeys.messages(routePayload.chat_session_id) });
+          qc.invalidateQueries({ queryKey: chatKeys.messagesPage(routePayload.chat_session_id) });
         }
         const wsId = getCurrentWsId();
         if (wsId) debouncedRefresh("task-usage", () => {

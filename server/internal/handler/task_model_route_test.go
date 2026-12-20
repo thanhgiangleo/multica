@@ -76,6 +76,8 @@ func TestReportTaskModelRoute_RejectsInvalidBodies(t *testing.T) {
 		"unknown source":     agent.ModelRoute{Model: "m", Source: "guess"},
 		"unknown fallback":   agent.ModelRoute{Model: "m", Source: agent.ModelRouteSourceReported, FallbackSource: "other"},
 		"negative fallbacks": agent.ModelRoute{Model: "m", Source: agent.ModelRouteSourceReported, AttemptedFallbacks: -1},
+		"oversized response": agent.ModelRoute{Model: "m", Source: "reported", ResponseModel: strings.Repeat("x", 257)},
+		"unknown evidence":   agent.ModelRoute{Model: "m", Source: "reported", Evidence: "guess"},
 		"not an object":      "not an object",
 	} {
 		t.Run(name, func(t *testing.T) {

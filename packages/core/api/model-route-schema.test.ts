@@ -1,7 +1,15 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
 import { promotePendingChatTask } from "../chat/pending";
-import { AgentTaskSchema, ChatPendingTaskSchema } from "./schemas";
+import { AgentTaskSchema, ChatPendingTaskSchema, ChatMessageSchema } from "./schemas";
+
+it("retains response evidence on a completed chat reply", () => {
+  const route = { model: "provider/model-b", requested: "alias", response_model: "provider/model-b", evidence: "response", thinking: "high", source: "reported", fallback: false };
+  const reply = { id: "m", chat_session_id: "s", role: "assistant", content: "done", model_route: route };
+  expect(ChatMessageSchema.parse(reply).model_route).toEqual(route);
+  expect(AgentTaskSchema.parse({ id: "t", model_route: route }).model_route).toEqual(route);
+  expect(ChatMessageSchema.parse({ ...reply, model_route: { model: 7 } }).model_route).toBeUndefined();
+});
 
 const task = { id: "task", model_route: { model: "claude-sonnet-5-5", thinking: "high", fallback: false, source: "reported" } };
 it("preserves model observations at the API boundary", () => {

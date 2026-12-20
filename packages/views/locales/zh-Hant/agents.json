@@ -828,6 +828,11 @@
   },
   "transcript": {
     "model_fallback": "回退",
+    "model_requested_thinking": "請求的思考級別",
+    "model_requested": "請求的模型",
+    "model_response": "回應中的模型",
+    "model_evidence": "依據",
+    "model_unknown": "未回報",
     "model_configured_only": "設定模型；尚未回報實際模型",
     "dialog_title": "AI 代理執行記錄",
     "status_running": "進行中",

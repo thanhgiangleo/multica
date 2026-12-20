@@ -20,6 +20,12 @@ it("renders the latest model and thinking, updating when a fallback arrives", ()
   expect(screen.queryByText("claude-sonnet-5-5 · high")).toBeNull();
 });
 
+it("does not show a question mark as a thinking level when none was reported", () => {
+  renderWithI18n(<ModelRouteChip route={{model: "alias", fallback: false, source: "configured"}} />);
+  expect(screen.getByLabelText("alias")).toBeTruthy();
+  expect(screen.queryByText("alias · ?")).toBeNull();
+});
+
 it("does not invent a chip when no observation exists", () => {
   const { container } = renderWithI18n(<ModelRouteChip route={undefined} />);
   expect(container.querySelector("[data-model-route]")).toBeNull();

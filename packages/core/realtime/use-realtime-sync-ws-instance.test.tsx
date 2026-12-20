@@ -712,6 +712,17 @@ describe("useRealtimeSync — live usage", () => {
     for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
   });
 
+  it("refreshes persisted chat replies when model evidence arrives after completion", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const keys = [chatKeys.messages("session-1"), chatKeys.messagesPage("session-1"), chatKeys.pendingTask("session-1")];
+    for (const key of keys) qc.setQueryData(key, []);
+    onAny({ type: "task:usage", payload: { task_id: "task-1", chat_session_id: "session-1" } } as never);
+    for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
   it("leaves working-agent membership and lifecycle aggregates alone", async () => {
     vi.useFakeTimers();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });

@@ -687,6 +687,11 @@
   },
   "transcript": {
     "model_fallback": "フォールバック",
+    "model_requested_thinking": "要求した思考レベル",
+    "model_requested": "要求したモデル",
+    "model_response": "レスポンスのモデル",
+    "model_evidence": "根拠",
+    "model_unknown": "未報告",
     "model_configured_only": "設定モデル：実際のモデルは未報告",
     "dialog_title": "エージェント実行トランスクリプト",
     "status_running": "実行中",

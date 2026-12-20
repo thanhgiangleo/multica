@@ -181,6 +181,7 @@ export interface HasPendingChatTasksResponse {
 }
 
 export interface ChatMessage {
+  model_route?: TaskModelRoute;
   id: string;
   chat_session_id: string;
   role: "user" | "assistant";

@@ -889,6 +889,20 @@ describe("ChatMessageList quick actions skeleton", () => {
   });
 });
 
+describe("ChatMessageList reply model evidence", () => {
+  it("keeps the response model under a completed reply after reload", () => {
+    render(<I18nProvider locale="en" resources={TEST_RESOURCES}><TooltipProvider>
+      <QueryClientProvider client={new QueryClient()}><ChatMessageList
+        messages={[{ id: "model-reply", chat_session_id: "s", role: "assistant", content: "Done.", task_id: TASK_ID,
+          created_at: new Date().toISOString(), elapsed_ms: 1000,
+          model_route: { model: "provider/model-b", requested: "alias", response_model: "provider/model-b", evidence: "response", thinking: "high", fallback: false, source: "reported" } }]}
+        pendingTask={null} availability="online" /></QueryClientProvider>
+    </TooltipProvider></I18nProvider>);
+    expect(screen.getByText("model-b · high")).toBeInTheDocument();
+    expect(screen.getByText("Done.")).toBeInTheDocument();
+  });
+});
+
 describe("ChatMessageList reply timing caption", () => {
   // Built from local components so the caption is stable in any host timezone;
   // the matcher tolerates the hour's leading zero differing between Node and

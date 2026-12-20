@@ -31,6 +31,12 @@ func TestParseACPModelRouteFromMeta(t *testing.T) {
 		},
 		{name: "negative fallback count is clamped", meta: `{"hermes":{"route":{"model":"m","attemptedFallbacks":-3}}}`, want: ModelRoute{Model: "m", Source: ModelRouteSourceReported}, wantOK: true},
 		{name: "configuration is not observation", meta: `{"hermes":{"route":{"model":"alias","source":"configured"}}}`, want: ModelRoute{Model: "alias", Source: ModelRouteSourceConfigured}, wantOK: true},
+		{
+			name:   "response evidence survives ACP parsing",
+			meta:   `{"hermes":{"route":{"model":"provider/model-b","requested":"alias","responseModel":"provider/model-b","evidence":"response","source":"reported","thinking":"high"}}}`,
+			want:   ModelRoute{Model: "provider/model-b", Requested: "alias", ResponseModel: "provider/model-b", Evidence: "response", Source: ModelRouteSourceReported, Thinking: "high"},
+			wantOK: true,
+		},
 		{name: "usage only, no route", meta: `{"usage":{"inputTokens":1}}`},
 		{name: "route without a model", meta: `{"hermes":{"route":{"thinking":"high"}}}`},
 		{name: "null route", meta: `{"hermes":{"route":null}}`},

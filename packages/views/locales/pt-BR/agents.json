@@ -852,6 +852,11 @@
   },
   "transcript": {
     "model_fallback": "Alternativo",
+    "model_requested_thinking": "Raciocínio solicitado",
+    "model_requested": "Modelo solicitado",
+    "model_response": "Modelo da resposta",
+    "model_evidence": "Evidência",
+    "model_unknown": "Não informado",
     "model_configured_only": "Modelo configurado; modelo real não informado",
     "dialog_title": "Transcrição de execução do agente",
     "status_running": "Em execução",

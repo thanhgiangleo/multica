@@ -941,6 +941,16 @@ SELECT id FROM chat_message
 WHERE chat_session_id = $1
   AND task_id = $2;
 
+-- name: ListChatMessageModelRoutes :many
+SELECT message.id AS message_id, task.zbs_model_route
+FROM chat_message AS message
+JOIN agent_task_queue AS task ON task.id = message.task_id
+  AND task.chat_session_id = message.chat_session_id
+WHERE message.chat_session_id = $1
+  AND message.id = ANY($2::uuid[])
+  AND message.role = 'assistant'
+  AND task.zbs_model_route IS NOT NULL;
+
 -- name: ListChatMessages :many
 -- IMPORTANT: the visible-head selector below is also used by
 -- ListChatMessagesForLegacyTask, ListChatMessagesPage,

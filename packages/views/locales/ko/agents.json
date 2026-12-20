@@ -687,6 +687,11 @@
   },
   "transcript": {
     "model_fallback": "폴백",
+    "model_requested_thinking": "요청한 사고 수준",
+    "model_requested": "요청한 모델",
+    "model_response": "응답 모델",
+    "model_evidence": "근거",
+    "model_unknown": "보고되지 않음",
     "model_configured_only": "설정된 모델: 실제 모델은 아직 보고되지 않음",
     "dialog_title": "에이전트 실행 트랜스크립트",
     "status_running": "실행 중",

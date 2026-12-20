@@ -2397,6 +2397,47 @@ func (q *Queries) ListChatInputMessages(ctx context.Context, taskID pgtype.UUID)
 	return items, nil
 }
 
+const listChatMessageModelRoutes = `-- name: ListChatMessageModelRoutes :many
+SELECT message.id AS message_id, task.zbs_model_route
+FROM chat_message AS message
+JOIN agent_task_queue AS task ON task.id = message.task_id
+  AND task.chat_session_id = message.chat_session_id
+WHERE message.chat_session_id = $1
+  AND message.id = ANY($2::uuid[])
+  AND message.role = 'assistant'
+  AND task.zbs_model_route IS NOT NULL
+`
+
+type ListChatMessageModelRoutesParams struct {
+	ChatSessionID pgtype.UUID   `json:"chat_session_id"`
+	Column2       []pgtype.UUID `json:"column_2"`
+}
+
+type ListChatMessageModelRoutesRow struct {
+	MessageID     pgtype.UUID `json:"message_id"`
+	ZbsModelRoute []byte      `json:"zbs_model_route"`
+}
+
+func (q *Queries) ListChatMessageModelRoutes(ctx context.Context, arg ListChatMessageModelRoutesParams) ([]ListChatMessageModelRoutesRow, error) {
+	rows, err := q.db.Query(ctx, listChatMessageModelRoutes, arg.ChatSessionID, arg.Column2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatMessageModelRoutesRow{}
+	for rows.Next() {
+		var i ListChatMessageModelRoutesRow
+		if err := rows.Scan(&i.MessageID, &i.ZbsModelRoute); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChatMessageStatesBySession = `-- name: ListChatMessageStatesBySession :many
 SELECT chat_message_id, user_id, workspace_id, chat_session_id, flagged_at, handled_at, revision, updated_at FROM chat_message_user_state
 WHERE user_id = $1 AND chat_session_id = $2
