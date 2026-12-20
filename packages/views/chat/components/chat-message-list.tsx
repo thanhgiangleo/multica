@@ -69,6 +69,7 @@ import { buildTimeline } from "../../common/task-transcript";
 import { readCommandInput, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
 import { OnboardingStarterCards } from "./onboarding-starter-cards";
 import { TaskStatusPill } from "./task-status-pill";
+import { ModelRouteChip } from "../../common/task-transcript/model-route-chip";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { FOLLOW_EDGE_THRESHOLD } from "../../common/task-transcript/transcript-follow";
 import { LIVE_END_ROW_ATTR, useStickToBottom } from "./stick-to-bottom";
@@ -1251,9 +1252,10 @@ function MessageFooter({
   const hasTriageSession = useHasTriageSession();
   const showTriage = !isPending && hasTriageSession;
   const timeLabel = formatMessageTime(message.created_at, locale);
-  if (message.elapsed_ms == null && !showCopy && !showTriage && !timeLabel) return null;
+  if (message.elapsed_ms == null && !showCopy && !showTriage && !timeLabel && !message.model_route) return null;
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-1.5">
+      {!isPending && message.model_route && <ModelRouteChip route={message.model_route} />}
       {triageState?.flagged && !triageState.handled && <TriageFlagChip />}
       {message.elapsed_ms != null ? (
         <ElapsedCaption

@@ -13,7 +13,7 @@ export function shortModelName(model: string): string {
 export function ModelRouteChip({ route, className }: { route: AgentTask["model_route"]; className?: string }) {
   const { t } = useT("agents");
   if (!route?.model) return null;
-  const label = `${shortModelName(route.model)} · ${route.thinking || "?"}`;
+  const label = `${shortModelName(route.model)}${route.thinking ? ` · ${route.thinking}` : ""}`;
   const configured = route.source !== "reported";
   return <Tooltip>
     <TooltipTrigger render={<span tabIndex={0} aria-label={label} data-model-route
@@ -27,8 +27,10 @@ export function ModelRouteChip({ route, className }: { route: AgentTask["model_r
     </TooltipTrigger>
     <TooltipContent className="max-w-80 flex-col items-start break-all">
       <span>{route.model}</span>
-      <span>{t(($) => $.creation_studio.thinking_label)}: {route.thinking || "?"}</span>
-      {route.requested && <span>{route.requested}</span>}
+      <span>{t(($) => $.transcript.model_requested_thinking)}: {route.thinking || t(($) => $.transcript.model_unknown)}</span>
+      {route.requested && <span>{t(($) => $.transcript.model_requested)}: {route.requested}</span>}
+      {route.response_model && <span>{t(($) => $.transcript.model_response)}: {route.response_model}</span>}
+      {route.evidence && <span>{t(($) => $.transcript.model_evidence)}: {route.evidence}</span>}
       {configured && <span>{t(($) => $.transcript.model_configured_only)}</span>}
       {route.fallback && <span>{t(($) => $.transcript.model_fallback)}: {route.fallback_source}</span>}
     </TooltipContent>

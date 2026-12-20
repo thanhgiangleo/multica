@@ -1154,7 +1154,19 @@ const ChatQuickActionSchema = z.object({
   primary: z.boolean().optional(),
 }).loose();
 
+export const TaskModelRouteSchema = z.object({
+  model: z.string().min(1),
+  response_model: z.string().optional().catch(undefined),
+  evidence: z.enum(["header", "response", "alias"]).optional().catch(undefined),
+  requested: z.string().optional(),
+  thinking: z.string().optional(),
+  fallback: z.boolean().default(false),
+  fallback_source: z.string().optional(),
+  source: z.string().default("configured"),
+});
+
 export const ChatMessageSchema = z.object({
+  model_route: TaskModelRouteSchema.optional().catch(undefined),
   id: z.string(),
   chat_session_id: z.string(),
   role: z.enum(["user", "assistant"]).catch("assistant"),
@@ -2543,15 +2555,6 @@ const TaskUsageSchema = z.object({
   cost_usd_ticks: z.number().optional(),
   credits_micros: z.number().optional().catch(undefined),
 }).loose();
-
-export const TaskModelRouteSchema = z.object({
-  model: z.string().min(1),
-  requested: z.string().optional(),
-  thinking: z.string().optional(),
-  fallback: z.boolean().default(false),
-  fallback_source: z.string().optional(),
-  source: z.string().default("configured"),
-});
 
 export const AgentTaskSchema = z.object({
   model_route: TaskModelRouteSchema.optional().catch(undefined),

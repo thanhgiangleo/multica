@@ -900,6 +900,11 @@
   },
   "transcript": {
     "model_fallback": "Резерв",
+    "model_requested_thinking": "Запрошенный уровень рассуждения",
+    "model_requested": "Запрошенная модель",
+    "model_response": "Модель в ответе",
+    "model_evidence": "Источник",
+    "model_unknown": "Не сообщено",
     "model_configured_only": "Настроенная модель; фактическая модель не указана",
     "dialog_title": "Протокол выполнения агента",
     "status_running": "Выполняется",

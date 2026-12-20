@@ -828,6 +828,11 @@
   },
   "transcript": {
     "model_fallback": "回退",
+    "model_requested_thinking": "请求的思考级别",
+    "model_requested": "请求的模型",
+    "model_response": "响应中的模型",
+    "model_evidence": "依据",
+    "model_unknown": "未报告",
     "model_configured_only": "配置模型；尚未报告实际模型",
     "dialog_title": "智能体执行记录",
     "status_running": "进行中",

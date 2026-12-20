@@ -78,6 +78,8 @@ O diagrama abaixo mapeia todas as transições de estado no ciclo de vida de uma
 
 Quando o runtime informa, um indicador ao lado do agente na execução ativa e no cabeçalho da transcrição mostra o modelo mais recente e o esforço de raciocínio configurado. Prefixos são abreviados; o nome completo fica na dica. Um fallback confirmado é sinalizado. A borda tracejada indica que apenas o modelo configurado é conhecido. O indicador mostra a última observação, não um histórico de trocas.
 
+Após a resposta do chat, o indicador permanece abaixo dela, inclusive ao recarregar. A dica distingue o modelo solicitado, o modelo nos metadados da resposta e a evidência (cabeçalho ou resposta). Repetir o alias solicitado não confirma o modelo upstream. O raciocínio indica o esforço solicitado, não a execução interna do provedor; um esforço desconhecido é omitido.
+
 <Callout type="warning">
 Alterar o responsável ou o status de uma tarefa não interrompe uma execução que já começou; para interrompê-la, pare-a no registro de execução. Excluir uma tarefa cancela suas execuções ativas.
 </Callout>

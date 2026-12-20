@@ -23,6 +23,8 @@ const (
 type ModelRoute struct {
 	Model              string `json:"model"`
 	Requested          string `json:"requested,omitempty"`
+	ResponseModel      string `json:"response_model,omitempty"`
+	Evidence           string `json:"evidence,omitempty"`
 	Thinking           string `json:"thinking,omitempty"`
 	Fallback           bool   `json:"fallback"`
 	FallbackSource     string `json:"fallback_source,omitempty"`
@@ -44,6 +46,8 @@ func parseACPModelRouteFromMeta(meta json.RawMessage) (ModelRoute, bool) {
 				Model              string `json:"model"`
 				Source             string `json:"source"`
 				Requested          string `json:"requested"`
+				ResponseModel      string `json:"responseModel"`
+				Evidence           string `json:"evidence"`
 				Thinking           string `json:"thinking"`
 				Fallback           bool   `json:"fallback"`
 				FallbackSource     string `json:"fallbackSource"`
@@ -66,6 +70,8 @@ func parseACPModelRouteFromMeta(meta json.RawMessage) (ModelRoute, bool) {
 	return ModelRoute{
 		Model:              model,
 		Requested:          strings.TrimSpace(r.Requested),
+		ResponseModel:      strings.TrimSpace(r.ResponseModel),
+		Evidence:           strings.TrimSpace(r.Evidence),
 		Thinking:           strings.TrimSpace(r.Thinking),
 		Fallback:           r.Fallback,
 		FallbackSource:     strings.TrimSpace(r.FallbackSource),

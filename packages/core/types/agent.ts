@@ -321,6 +321,8 @@ export interface TaskCancellationActor {
 }
 
 export interface TaskModelRoute {
+  response_model?: string;
+  evidence?: "header" | "response" | "alias";
   model: string;
   requested?: string;
   thinking?: string;

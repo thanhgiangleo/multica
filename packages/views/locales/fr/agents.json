@@ -852,6 +852,11 @@
   },
   "transcript": {
     "model_fallback": "Secours",
+    "model_requested_thinking": "Réflexion demandée",
+    "model_requested": "Modèle demandé",
+    "model_response": "Modèle de la réponse",
+    "model_evidence": "Source",
+    "model_unknown": "Non communiqué",
     "model_configured_only": "Modèle configuré ; modèle réel non communiqué",
     "dialog_title": "Transcription d'exécution de l'agent",
     "status_running": "En cours",
