@@ -85,6 +85,15 @@ The agent list shows two kinds of status side by side:
 
 "Offline" does not mean the agent was deleted. Already-enqueued runs wait for the runtime to recover; only "archived" means it can no longer take new work.
 
+### Diagnose and restore a connection
+
+Hermes, Claude and Codex runtimes report their own health from the machine they run on.
+
+- **Check connection** probes DNS, the Multica server and the agent CLI, and names the first step that failed — DNS resolution, an unreachable or rejecting server, or a missing CLI.
+- **Restore connection** is offered only while the runtime is offline. It re-registers the runtime on its host, which can briefly reconnect other agents on the same machine.
+
+A restore is reported as restored only after the runtime's next heartbeat, so a queued request never reads as a fix that did not happen. If the host cannot reach the Multica server at all, the daemon never receives the request and it expires as "daemon unreachable".
+
 ## Archive and restore
 
 Agents you no longer use can be archived. An archived agent no longer appears in pickers and can't be assigned or @-mentioned; its history is preserved and it can be restored later.

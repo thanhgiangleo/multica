@@ -1087,5 +1087,40 @@
   "lifecycle": {
     "danger_zone": "위험 영역",
     "restore_label": "에이전트 복원"
+  },
+  "connection": {
+    "check": "연결 점검",
+    "recover": "연결 복구",
+    "title": "연결",
+    "check_description": "이 런타임을 호스팅하는 머신에서 DNS, Multica 서버, 에이전트 CLI를 점검합니다.",
+    "recover_description": "호스트에서 이 런타임을 다시 등록합니다. 같은 머신의 다른 에이전트가 잠시 재연결될 수 있습니다.",
+    "recover_offline_only": "런타임이 오프라인일 때만 사용할 수 있습니다.",
+    "waiting_for_daemon": "데몬 응답을 기다리는 중…",
+    "check_running": "점검을 실행하는 중…",
+    "waiting_heartbeat": "런타임 응답을 기다리는 중…",
+    "completed": "연결이 복구되었습니다.",
+    "check_passed": "모든 점검을 통과했습니다.",
+    "failed": "복구에 실패했습니다.",
+    "check_failed": "점검에 실패했습니다.",
+    "queue_failed": "요청을 대기열에 넣지 못했습니다. 다시 시도하세요.",
+    "step": {
+      "dns": "DNS 조회",
+      "multica": "Multica 서버",
+      "cli": "에이전트 CLI",
+      "reconnect": "런타임 다시 등록"
+    },
+    "code": {
+      "dns_failed": "호스트가 서버 이름을 확인하지 못했습니다",
+      "connect_failed": "호스트가 서버에 연결하지 못했습니다",
+      "tls_failed": "서버 인증서가 거부되었습니다",
+      "auth_failed": "데몬 자격 증명이 거부되었습니다",
+      "server_failed": "서버가 오류를 반환했습니다",
+      "cli_unavailable": "에이전트 CLI가 없거나 실행할 수 없습니다",
+      "runtime_busy": "런타임이 사용 중입니다",
+      "reconnect_failed": "런타임 다시 등록에 실패했습니다",
+      "heartbeat_missing": "요청이 만료되기 전에 하트비트가 오지 않았습니다",
+      "runtime_changed": "요청 중에 런타임이 변경되었습니다",
+      "daemon_unreachable": "데몬이 제시간에 응답하지 않았습니다"
+    }
   }
 }

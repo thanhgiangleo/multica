@@ -1087,5 +1087,40 @@
   "lifecycle": {
     "danger_zone": "危険な操作",
     "restore_label": "エージェントを復元"
+  },
+  "connection": {
+    "check": "接続を点検",
+    "recover": "接続を復旧",
+    "title": "接続",
+    "check_description": "このランタイムをホストするマシンから DNS、Multica サーバー、エージェント CLI を検査します。",
+    "recover_description": "ホスト上でこのランタイムを再登録します。同じマシン上の他のエージェントが一時的に再接続することがあります。",
+    "recover_offline_only": "ランタイムがオフラインのときのみ利用できます。",
+    "waiting_for_daemon": "デーモンの応答を待っています…",
+    "check_running": "検査を実行しています…",
+    "waiting_heartbeat": "ランタイムの応答を待っています…",
+    "completed": "接続を復旧しました。",
+    "check_passed": "すべての検査に合格しました。",
+    "failed": "復旧に失敗しました。",
+    "check_failed": "検査に失敗しました。",
+    "queue_failed": "リクエストをキューに入れられませんでした。もう一度お試しください。",
+    "step": {
+      "dns": "DNS 解決",
+      "multica": "Multica サーバー",
+      "cli": "エージェント CLI",
+      "reconnect": "ランタイムの再登録"
+    },
+    "code": {
+      "dns_failed": "ホストがサーバー名を解決できませんでした",
+      "connect_failed": "ホストがサーバーに到達できませんでした",
+      "tls_failed": "サーバー証明書が拒否されました",
+      "auth_failed": "デーモンの認証情報が拒否されました",
+      "server_failed": "サーバーがエラーを返しました",
+      "cli_unavailable": "エージェント CLI が見つからないか実行できません",
+      "runtime_busy": "ランタイムがビジーです",
+      "reconnect_failed": "ランタイムの再登録に失敗しました",
+      "heartbeat_missing": "リクエストの期限までにハートビートが届きませんでした",
+      "runtime_changed": "リクエスト中にランタイムが変わりました",
+      "daemon_unreachable": "デーモンが時間内に応答しませんでした"
+    }
   }
 }

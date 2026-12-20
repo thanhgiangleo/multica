@@ -1118,5 +1118,40 @@
   "lifecycle": {
     "danger_zone": "Zona de perigo",
     "restore_label": "Restaurar agente"
+  },
+  "connection": {
+    "check": "Verificar conexão",
+    "recover": "Restaurar conexão",
+    "title": "Conexão",
+    "check_description": "Verifica DNS, o servidor Multica e a CLI do agente a partir da máquina que hospeda este runtime.",
+    "recover_description": "Registra novamente este runtime no host. Outros agentes na mesma máquina podem reconectar brevemente.",
+    "recover_offline_only": "Disponível apenas enquanto o runtime está offline.",
+    "waiting_for_daemon": "Aguardando o daemon…",
+    "check_running": "Executando as verificações…",
+    "waiting_heartbeat": "Aguardando a resposta do runtime…",
+    "completed": "Conexão restaurada.",
+    "check_passed": "Todas as verificações passaram.",
+    "failed": "A recuperação falhou.",
+    "check_failed": "Uma verificação falhou.",
+    "queue_failed": "Não foi possível enfileirar a solicitação. Tente novamente.",
+    "step": {
+      "dns": "Resolução DNS",
+      "multica": "Servidor Multica",
+      "cli": "CLI do agente",
+      "reconnect": "Registrar o runtime novamente"
+    },
+    "code": {
+      "dns_failed": "o host não conseguiu resolver o nome do servidor",
+      "connect_failed": "o host não conseguiu alcançar o servidor",
+      "tls_failed": "o certificado do servidor foi rejeitado",
+      "auth_failed": "a credencial do daemon foi rejeitada",
+      "server_failed": "o servidor respondeu com erro",
+      "cli_unavailable": "a CLI do agente está ausente ou não pode ser executada",
+      "runtime_busy": "o runtime está ocupado",
+      "reconnect_failed": "o registro do runtime falhou",
+      "heartbeat_missing": "nenhum heartbeat chegou antes da solicitação expirar",
+      "runtime_changed": "o runtime mudou durante a solicitação",
+      "daemon_unreachable": "o daemon não respondeu a tempo"
+    }
   }
 }

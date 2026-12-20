@@ -1165,6 +1165,31 @@ export const TaskModelRouteSchema = z.object({
   source: z.string().default("configured"),
 });
 
+// A queued connection diagnosis or recovery, as claimed and reported by the
+// daemon that owns the runtime. Steps degrade independently so one malformed
+// entry never hides the rest of the report.
+export const AgentConnectionStepSchema = z.object({
+  name: z.string().catch(""),
+  status: z.string().catch("skipped"),
+  code: z.string().optional().catch(undefined),
+});
+
+export const AgentConnectionSchema = z.object({
+  id: z.string().catch(""),
+  agent_id: z.string().catch(""),
+  runtime_id: z.string().catch(""),
+  provider: z.string().catch(""),
+  action: z.enum(["check", "recover"]).catch("check"),
+  status: z
+    .enum(["pending", "running", "verifying", "completed", "failed"])
+    .catch("failed"),
+  steps: z.array(AgentConnectionStepSchema).catch([]),
+  code: z.string().optional().catch(undefined),
+  created_at: z.string().catch(""),
+  updated_at: z.string().catch(""),
+  expires_at: z.string().catch(""),
+});
+
 export const ChatMessageSchema = z.object({
   model_route: TaskModelRouteSchema.optional().catch(undefined),
   id: z.string(),
