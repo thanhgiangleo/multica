@@ -85,6 +85,15 @@ A lista de agentes exibe dois tipos de status lado a lado:
 
 "Offline" não significa que o agente foi excluído. Execuções já enfileiradas aguardam a recuperação do runtime; apenas "arquivado" significa que ele não pode mais receber novo trabalho.
 
+### Diagnosticar e restaurar uma conexão
+
+Runtimes Hermes, Claude e Codex relatam a própria saúde a partir da máquina em que são executados.
+
+- **Verificar conexão** verifica DNS, o servidor Multica e a CLI do agente, e indica a primeira etapa que falhou — resolução DNS, servidor inacessível ou com erro, ou CLI ausente.
+- **Restaurar conexão** só é oferecido enquanto o runtime está offline. Ele registra o runtime novamente no host, o que pode reconectar brevemente outros agentes na mesma máquina.
+
+A restauração só é reportada como concluída após o próximo heartbeat do runtime, então uma solicitação na fila nunca aparece como uma correção que não aconteceu.
+
 ## Arquivar e restaurar
 
 Agentes que você não usa mais podem ser arquivados. Um agente arquivado deixa de aparecer nos seletores e não pode ser atribuído nem mencionado com `@`; seu histórico é preservado e ele pode ser restaurado mais tarde.

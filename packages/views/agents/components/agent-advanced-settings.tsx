@@ -31,6 +31,7 @@ import { AgentAppsTab } from "./tabs/agent-apps-tab";
 import { QoderAgentTab } from "./tabs/qoder-agent-tab";
 import { RuntimeConfigTab } from "./tabs/runtime-config-tab";
 import { AgentLifecycleSection } from "./agent-lifecycle-section";
+import { AgentConnectionSection } from "./agent-connection-section";
 import { AgentDetailInspector } from "./agent-detail-inspector";
 import { AgentAccessSettings } from "./agent-access-settings";
 import { useT } from "../../i18n";
@@ -270,13 +271,20 @@ export function AgentAdvancedSettings({
                       canEdit={canEdit}
                       onUpdate={onUpdate}
                       footer={
-                        lifecycle ? (
-                          <AgentLifecycleSection
-                            archived={!!agent.archived_at}
-                            onArchive={lifecycle.onArchive}
-                            onRestore={lifecycle.onRestore}
+                        <>
+                          <AgentConnectionSection
+                            agentId={agent.id}
+                            runtime={runtime ?? null}
+                            canEdit={canEdit}
                           />
-                        ) : null
+                          {lifecycle ? (
+                            <AgentLifecycleSection
+                              archived={!!agent.archived_at}
+                              onArchive={lifecycle.onArchive}
+                              onRestore={lifecycle.onRestore}
+                            />
+                          ) : null}
+                        </>
                       }
                     />
                   )}

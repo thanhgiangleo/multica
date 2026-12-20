@@ -85,6 +85,15 @@ La liste des agents affiche deux types de statut côte à côte :
 
 « Hors ligne » ne signifie pas que l'agent a été supprimé. Les exécutions déjà en file d'attente attendent le rétablissement du runtime ; seul « archivé » signifie qu'il ne peut plus recevoir de nouveau travail.
 
+### Diagnostiquer et rétablir une connexion
+
+Les runtimes Hermes, Claude et Codex signalent leur état depuis la machine où ils s'exécutent.
+
+- **Vérifier la connexion** sonde le DNS, le serveur Multica et la CLI de l'agent, et nomme la première étape en échec — résolution DNS, serveur injoignable ou en erreur, ou CLI absente.
+- **Restaurer la connexion** n'est proposé que lorsque le runtime est hors ligne. Cela réenregistre le runtime sur son hôte et peut reconnecter brièvement d'autres agents de la même machine.
+
+Une restauration n'est annoncée comme rétablie qu'après le battement de cœur suivant du runtime : une demande en file n'est jamais présentée comme un correctif qui n'a pas eu lieu.
+
 ## Archiver et restaurer
 
 Les agents que vous n'utilisez plus peuvent être archivés. Un agent archivé n'apparaît plus dans les sélecteurs et ne peut plus être assigné ni @mentionné ; son historique est conservé et il peut être restauré plus tard.

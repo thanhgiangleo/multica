@@ -1087,5 +1087,40 @@
   "lifecycle": {
     "danger_zone": "危险操作",
     "restore_label": "恢复智能体"
+  },
+  "connection": {
+    "check": "检查连接",
+    "recover": "恢复连接",
+    "title": "连接",
+    "check_description": "从托管该 runtime 的机器上检查 DNS、Multica 服务器和 Agent CLI。",
+    "recover_description": "在该主机上重新注册此 runtime。同一台机器上的其他 Agent 可能会短暂重连。",
+    "recover_offline_only": "仅在 runtime 离线时可用。",
+    "waiting_for_daemon": "正在等待守护进程处理...",
+    "check_running": "正在执行检查...",
+    "waiting_heartbeat": "正在等待 runtime 上报...",
+    "completed": "连接已恢复。",
+    "check_passed": "所有检查均通过。",
+    "failed": "恢复失败。",
+    "check_failed": "检查失败。",
+    "queue_failed": "无法将请求加入队列，请重试。",
+    "step": {
+      "dns": "DNS 解析",
+      "multica": "Multica 服务器",
+      "cli": "Agent CLI",
+      "reconnect": "重新注册 runtime"
+    },
+    "code": {
+      "dns_failed": "主机无法解析服务器名称",
+      "connect_failed": "主机无法连接到服务器",
+      "tls_failed": "服务器证书被拒绝",
+      "auth_failed": "守护进程凭据被拒绝",
+      "server_failed": "服务器返回错误",
+      "cli_unavailable": "Agent CLI 缺失或无法运行",
+      "runtime_busy": "runtime 正忙",
+      "reconnect_failed": "重新注册 runtime 失败",
+      "heartbeat_missing": "请求过期前未收到心跳",
+      "runtime_changed": "请求执行期间 runtime 发生了变化",
+      "daemon_unreachable": "守护进程未及时响应"
+    }
   }
 }

@@ -1087,5 +1087,40 @@
   "lifecycle": {
     "danger_zone": "危險操作",
     "restore_label": "恢復 AI 代理"
+  },
+  "connection": {
+    "check": "檢查連線",
+    "recover": "恢復連線",
+    "title": "連線",
+    "check_description": "從託管此 runtime 的機器上檢查 DNS、Multica 伺服器與 Agent CLI。",
+    "recover_description": "在該主機上重新註冊此 runtime。同一台機器上的其他 Agent 可能會短暫重新連線。",
+    "recover_offline_only": "僅在 runtime 離線時可用。",
+    "waiting_for_daemon": "正在等待守護程序處理…",
+    "check_running": "正在執行檢查…",
+    "waiting_heartbeat": "正在等待 runtime 回報…",
+    "completed": "連線已恢復。",
+    "check_passed": "所有檢查均通過。",
+    "failed": "恢復失敗。",
+    "check_failed": "檢查失敗。",
+    "queue_failed": "無法將請求加入佇列，請再試一次。",
+    "step": {
+      "dns": "DNS 解析",
+      "multica": "Multica 伺服器",
+      "cli": "Agent CLI",
+      "reconnect": "重新註冊 runtime"
+    },
+    "code": {
+      "dns_failed": "主機無法解析伺服器名稱",
+      "connect_failed": "主機無法連線到伺服器",
+      "tls_failed": "伺服器憑證被拒絕",
+      "auth_failed": "守護程序憑證被拒絕",
+      "server_failed": "伺服器回傳錯誤",
+      "cli_unavailable": "Agent CLI 缺少或無法執行",
+      "runtime_busy": "runtime 忙碌中",
+      "reconnect_failed": "重新註冊 runtime 失敗",
+      "heartbeat_missing": "請求逾期前未收到心跳",
+      "runtime_changed": "請求執行期間 runtime 已變更",
+      "daemon_unreachable": "守護程序未及時回應"
+    }
   }
 }

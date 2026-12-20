@@ -74,6 +74,8 @@ import type {
   AgentBuilderSessionSummary,
   StoredAgentDraft,
   UpdateAgentRequest,
+  AgentConnection,
+  AgentConnectionAction,
   AgentEnvResponse,
   UpdateAgentEnvRequest,
   AgentTask,
@@ -437,6 +439,7 @@ import {
   SearchChatMessagesResponseSchema,
   RuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
+  AgentConnectionSchema,
   ActiveRuntimeUpdateResponseSchema,
   SearchIssuesResponseSchema,
   ProjectSchema,
@@ -2574,6 +2577,40 @@ export class ApiClient {
 
   async archiveAgent(id: string): Promise<Agent> {
     return this.fetch(`/api/agents/${id}/archive`, { method: "POST" });
+  }
+
+  /**
+   * Latest connection diagnosis/recovery for a built-in local runtime.
+   * Returns null when nothing was ever requested.
+   */
+  async getAgentConnection(id: string): Promise<AgentConnection | null> {
+    const raw = await this.fetch<unknown>(`/api/agents/${id}/connection`);
+    return parseWithFallback<AgentConnection | null>(
+      raw,
+      AgentConnectionSchema.nullable(),
+      null,
+      { endpoint: "GET /api/agents/{id}/connection" },
+    );
+  }
+
+  /**
+   * Queues a check or recovery. The daemon on the runtime's host performs the
+   * work; recovery is refused by the server while the runtime is healthy.
+   */
+  async requestAgentConnection(
+    id: string,
+    action: AgentConnectionAction,
+  ): Promise<AgentConnection | null> {
+    const raw = await this.fetch<unknown>(`/api/agents/${id}/connection`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    });
+    return parseWithFallback<AgentConnection | null>(
+      raw,
+      AgentConnectionSchema.nullable(),
+      null,
+      { endpoint: "POST /api/agents/{id}/connection" },
+    );
   }
 
   /**

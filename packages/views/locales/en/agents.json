@@ -1118,5 +1118,40 @@
   "lifecycle": {
     "danger_zone": "Danger zone",
     "restore_label": "Restore agent"
+  },
+  "connection": {
+    "check": "Check connection",
+    "recover": "Restore connection",
+    "title": "Connection",
+    "check_description": "Probe DNS, the Multica server and the agent CLI from the machine that hosts this runtime.",
+    "recover_description": "Re-register this runtime on its host. Other agents on the same machine may briefly reconnect.",
+    "recover_offline_only": "Available only while the runtime is offline.",
+    "waiting_for_daemon": "Waiting for the daemon to pick this up...",
+    "check_running": "Running the checks...",
+    "waiting_heartbeat": "Waiting for the runtime to report back...",
+    "completed": "Connection restored.",
+    "check_passed": "All checks passed.",
+    "failed": "Recovery failed.",
+    "check_failed": "A check failed.",
+    "queue_failed": "Could not queue the request. Try again.",
+    "step": {
+      "dns": "DNS lookup",
+      "multica": "Multica server",
+      "cli": "Agent CLI",
+      "reconnect": "Re-register runtime"
+    },
+    "code": {
+      "dns_failed": "the host could not resolve the server name",
+      "connect_failed": "the host could not reach the server",
+      "tls_failed": "the server certificate was rejected",
+      "auth_failed": "the daemon credential was rejected",
+      "server_failed": "the server answered with an error",
+      "cli_unavailable": "the agent CLI is missing or not runnable",
+      "runtime_busy": "the runtime is busy",
+      "reconnect_failed": "re-registering the runtime failed",
+      "heartbeat_missing": "no heartbeat arrived before the request expired",
+      "runtime_changed": "the runtime changed while the request was running",
+      "daemon_unreachable": "the daemon did not answer in time"
+    }
   }
 }

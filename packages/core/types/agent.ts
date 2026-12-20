@@ -106,6 +106,37 @@ export interface RuntimeDevice {
 
 export type AgentRuntime = RuntimeDevice;
 
+// Connection diagnosis for built-in local runtimes (Hermes, Claude, Codex).
+// The daemon reports which step first broke the path so the UI can name the
+// cause instead of a generic "offline".
+export type AgentConnectionAction = "check" | "recover";
+export type AgentConnectionStatus =
+  | "pending"
+  | "running"
+  | "verifying"
+  | "completed"
+  | "failed";
+export type AgentConnectionStepName = "dns" | "multica" | "cli" | "reconnect";
+export type AgentConnectionStepState = "passed" | "failed" | "skipped";
+export interface AgentConnectionStep {
+  name: AgentConnectionStepName;
+  status: AgentConnectionStepState;
+  code?: string;
+}
+export interface AgentConnection {
+  id: string;
+  agent_id: string;
+  runtime_id: string;
+  provider: string;
+  action: AgentConnectionAction;
+  status: AgentConnectionStatus;
+  steps: AgentConnectionStep[];
+  code?: string;
+  created_at: string;
+  updated_at: string;
+  expires_at: string;
+}
+
 // Custom runtime profiles (MUL-3284)
 //
 // A RuntimeProfile is a workspace-level *definition* of a custom runtime

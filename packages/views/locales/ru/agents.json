@@ -1180,5 +1180,40 @@
   "lifecycle": {
     "danger_zone": "Опасная зона",
     "restore_label": "Восстановить агента"
+  },
+  "connection": {
+    "check": "Проверить подключение",
+    "recover": "Восстановить подключение",
+    "title": "Подключение",
+    "check_description": "Проверяет DNS, сервер Multica и CLI агента с машины, на которой размещён этот runtime.",
+    "recover_description": "Повторно регистрирует этот runtime на его хосте. Другие агенты на той же машине могут ненадолго переподключиться.",
+    "recover_offline_only": "Доступно только когда runtime офлайн.",
+    "waiting_for_daemon": "Ожидание ответа демона…",
+    "check_running": "Выполняются проверки…",
+    "waiting_heartbeat": "Ожидание ответа от runtime…",
+    "completed": "Подключение восстановлено.",
+    "check_passed": "Все проверки пройдены.",
+    "failed": "Восстановление не удалось.",
+    "check_failed": "Проверка не пройдена.",
+    "queue_failed": "Не удалось поставить запрос в очередь. Повторите попытку.",
+    "step": {
+      "dns": "Разрешение DNS",
+      "multica": "Сервер Multica",
+      "cli": "CLI агента",
+      "reconnect": "Повторная регистрация runtime"
+    },
+    "code": {
+      "dns_failed": "хост не смог разрешить имя сервера",
+      "connect_failed": "хост не смог подключиться к серверу",
+      "tls_failed": "сертификат сервера отклонён",
+      "auth_failed": "учётные данные демона отклонены",
+      "server_failed": "сервер вернул ошибку",
+      "cli_unavailable": "CLI агента отсутствует или не запускается",
+      "runtime_busy": "runtime занят",
+      "reconnect_failed": "не удалось повторно зарегистрировать runtime",
+      "heartbeat_missing": "heartbeat не пришёл до истечения запроса",
+      "runtime_changed": "runtime изменился во время запроса",
+      "daemon_unreachable": "демон не ответил вовремя"
+    }
   }
 }
