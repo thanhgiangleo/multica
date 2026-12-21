@@ -78,7 +78,7 @@ function LiveTerminal({ workspaceId, label }: { workspaceId: string; label: stri
       };
       try {
         const { ticket } = await api.createTerminalTicket(workspaceId);
-        if (disposed) return cleanup();
+        if (disposed) return;
         if (!ticket) throw new Error("no ticket");
         const url = new URL(terminalUrlFromCollabUrl(collabUrl));
         url.searchParams.set("workspace_id", workspaceId);
@@ -86,11 +86,13 @@ function LiveTerminal({ workspaceId, label }: { workspaceId: string; label: stri
         ws = new WebSocket(url.toString());
         ws.binaryType = "arraybuffer";
         ws.onopen = () => {
+          if (disposed) return;
           setPhase("connected");
           onResize();
           term.focus();
         };
         ws.onmessage = (event) => {
+          if (disposed) return;
           if (typeof event.data === "string") {
             try {
               const msg = JSON.parse(event.data) as { type?: string; message?: string };
@@ -107,7 +109,9 @@ function LiveTerminal({ workspaceId, label }: { workspaceId: string; label: stri
       } catch {
         if (!disposed) setPhase("error");
       }
-    })();
+    })().catch(() => {
+      if (!disposed) setPhase("error");
+    });
     return () => { disposed = true; cleanup(); };
   }, [workspaceId, collabUrl, attempt]);
 
@@ -118,9 +122,9 @@ function LiveTerminal({ workspaceId, label }: { workspaceId: string; label: stri
 
   return (
     <div className="space-y-3 rounded-lg border bg-muted/30 p-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium">{label}</span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span role="status" className="text-sm text-muted-foreground">{t(($) => $.terminal_live.status[phase])}</span>
           <Button
             variant={selectMode ? "default" : "outline"}
@@ -130,9 +134,9 @@ function LiveTerminal({ workspaceId, label }: { workspaceId: string; label: stri
           >
             {t(($) => $.terminal_live.select_text)}
           </Button>
-          {(phase === "closed" || phase === "error") && (
-            <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>{t(($) => $.terminal_live.reconnect)}</Button>
-          )}
+          <Button type="button" variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>
+            {t(($) => $.terminal_live.reconnect)}
+          </Button>
         </div>
       </div>
       <div ref={hostRef} aria-label={t(($) => $.terminal_preview.output)} className="h-[calc(100vh-18rem)] min-h-64 overflow-hidden rounded-md border bg-black p-2" />
