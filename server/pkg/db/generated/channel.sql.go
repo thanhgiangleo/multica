@@ -455,6 +455,10 @@ cleared_outbound_cards AS (
 cleared_task_deliveries AS (
     DELETE FROM channel_task_delivery AS delivery
     WHERE delivery.installation_id = $1
+      -- A guest run's row is its authorization fence: without it the run is
+      -- treated as a member's.
+      AND delivery.zbs_guest_shadow_user_id IS NULL
+      AND delivery.zbs_guest_grant_generation IS NULL
     RETURNING delivery.task_id
 ),
 cleared_outbound_messages AS (
@@ -553,6 +557,15 @@ cleared_inbound_dedup AS (
 cleared_task_deliveries AS (
     DELETE FROM channel_task_delivery AS delivery
     WHERE delivery.installation_id IN (SELECT id FROM previous)
+      AND delivery.zbs_guest_shadow_user_id IS NULL
+      AND delivery.zbs_guest_grant_generation IS NULL
+),
+detached_guest_deliveries AS (
+    UPDATE channel_task_delivery AS delivery
+    SET channel_message_id = NULL
+    WHERE delivery.installation_id IN (SELECT id FROM previous)
+      AND (delivery.zbs_guest_shadow_user_id IS NOT NULL
+        OR delivery.zbs_guest_grant_generation IS NOT NULL)
 )
 UPDATE channel_reply_delivery AS reply
 SET phase = 'settled',
@@ -586,6 +599,8 @@ type ClearPreviousBotMessageStateParams struct {
 // Multica chat. A queued task delivery is deleted, as on the other channels'
 // bot swap. User and chat bindings stay, because Telegram user and chat ids are
 // the same for every bot.
+// A guest run's row is its authorization fence, so it stays; only the previous
+// bot's message number goes.
 func (q *Queries) ClearPreviousBotMessageState(ctx context.Context, arg ClearPreviousBotMessageStateParams) error {
 	_, err := q.db.Exec(ctx, clearPreviousBotMessageState,
 		arg.WorkspaceID,

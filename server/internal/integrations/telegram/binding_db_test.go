@@ -126,6 +126,8 @@ func TestRedeemAndBindCannotTakeAnotherUsersTelegramID(t *testing.T) {
 		(SELECT agent_id FROM channel_installation WHERE id = $1)`, uuidString(b.installationID))
 	b.fx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id)
 		SELECT agent_id, 'member', $2::uuid FROM channel_installation WHERE id = $1`, uuidString(b.installationID), other)
+	// No foreign key removes the grant with the fixture's agent.
+	t.Cleanup(func() { b.fx.Exec(t, `DELETE FROM agent_invocation_target WHERE target_id = $1`, other) })
 	raw := b.mint(t, "1003")
 	if _, err := b.svc.RedeemAndBind(context.Background(), raw, mustUUID(t, other)); !errors.Is(err, ErrBindingAlreadyAssigned) {
 		t.Fatalf("second user err = %v", err)

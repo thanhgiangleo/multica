@@ -257,7 +257,7 @@ func inboundFromUpdates(items []Update, botID int64, botUsername string, recent 
 	quotesPart := !external && addressed && m.Quote != nil && m.Quote.IsManual && strings.TrimSpace(m.Quote.Text) != ""
 	hasSelectedContext := quotesMessage || quotesPart
 	if quotesPart {
-		agentText = prependBlock("<quoted_part>\n"+m.Quote.Text+"\n</quoted_part>", agentText)
+		agentText = prependBlock("<quoted_part>\n"+redactGuestPairSecrets(m.Quote.Text)+"\n</quoted_part>", agentText)
 	}
 	fromQuote := ""
 	if quotesMessage {

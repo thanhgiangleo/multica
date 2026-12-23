@@ -207,7 +207,31 @@ func TestZaloBotSwapClearsOldBindingsButTokenRotationKeepsThem(t *testing.T) {
 			}
 		}
 	}
+	// A guest run is still queued. Its delivery row is the only record that the
+	// run is a guest's, so the swap keeps it while member routes go.
+	guestTask := parseTestUUID(t, uuid.NewString())
+	for _, d := range []struct {
+		task  pgtype.UUID
+		guest bool
+	}{{guestTask, true}, {parseTestUUID(t, uuid.NewString()), false}} {
+		if _, err := pool.Exec(ctx, `INSERT INTO channel_task_delivery
+			(task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type, route_revision,
+			 zbs_guest_shadow_user_id, zbs_guest_grant_generation)
+			VALUES ($1, $2, $3, 'zalo', 'old-bot-user', 'p2p', 1,
+			 CASE WHEN $4 THEN gen_random_uuid() END, CASE WHEN $4 THEN 1 END)`,
+			d.task, parseTestUUID(t, uuid.NewString()), first.ID, d.guest); err != nil {
+			t.Fatalf("queue delivery before swap: %v", err)
+		}
+	}
 	swapped := install("zalo-test-"+uuid.NewString(), "different")
+	var kept int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE task_id = $2) * 10 + count(*)
+		FROM channel_task_delivery WHERE installation_id = $1`, first.ID, guestTask).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept != 11 {
+		t.Fatalf("deliveries after bot change = %d, want only the guest's (11)", kept)
+	}
 	if swapped.ID != first.ID || !errors.Is(readBinding(), pgx.ErrNoRows) {
 		t.Fatal("new bot inherited old bot user binding")
 	}

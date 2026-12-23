@@ -280,6 +280,10 @@ cleared_outbound_cards AS (
 cleared_task_deliveries AS (
     DELETE FROM channel_task_delivery AS delivery
     WHERE delivery.installation_id = @installation_id
+      -- A guest run's row is its authorization fence: without it the run is
+      -- treated as a member's.
+      AND delivery.zbs_guest_shadow_user_id IS NULL
+      AND delivery.zbs_guest_grant_generation IS NULL
     RETURNING delivery.task_id
 ),
 cleared_outbound_messages AS (
@@ -339,6 +343,17 @@ cleared_inbound_dedup AS (
 cleared_task_deliveries AS (
     DELETE FROM channel_task_delivery AS delivery
     WHERE delivery.installation_id IN (SELECT id FROM previous)
+      AND delivery.zbs_guest_shadow_user_id IS NULL
+      AND delivery.zbs_guest_grant_generation IS NULL
+),
+-- A guest run's row is its authorization fence, so it stays; only the previous
+-- bot's message number goes.
+detached_guest_deliveries AS (
+    UPDATE channel_task_delivery AS delivery
+    SET channel_message_id = NULL
+    WHERE delivery.installation_id IN (SELECT id FROM previous)
+      AND (delivery.zbs_guest_shadow_user_id IS NOT NULL
+        OR delivery.zbs_guest_grant_generation IS NOT NULL)
 )
 UPDATE channel_reply_delivery AS reply
 SET phase = 'settled',

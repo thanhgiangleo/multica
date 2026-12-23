@@ -728,7 +728,7 @@ export function ChatPage() {
       scopeLabel={tIssues(($) => $.peek.conversation_scope)}
     >
       <ChatPeekScope sessionId={c.activeSessionId} messages={c.messages} />
-      <ImageReplyContext value={c.activeAgent && canSend ? { ...reply, agent: c.activeAgent.name } : null}>
+      <ImageReplyContext value={c.activeAgent && canSend && !c.isReadOnly ? { ...reply, agent: c.activeAgent.name } : null}>
         {conversation}
       </ImageReplyContext>
     </IssuePeekHost>

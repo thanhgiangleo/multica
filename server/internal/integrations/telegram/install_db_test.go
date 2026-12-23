@@ -35,6 +35,11 @@ func TestRegisterADifferentBotForgetsProcessedMessages(t *testing.T) {
 			r.bind(t, r.instID, r.member, "42")
 			// A reply is still streaming into the old bot's message 6.
 			_, task := r.conversation(t, "42")
+			// And a guest's run is still queued. Its delivery row is the only
+			// record that the run is a guest's, so a swap must keep it.
+			_, guestTask := r.conversation(t, "43")
+			r.fx.Exec(t, `UPDATE channel_task_delivery SET channel_message_id = '6',
+				zbs_guest_shadow_user_id = $2, zbs_guest_grant_generation = 1 WHERE task_id = $1`, guestTask, r.member)
 			// Another agent's bot has processed a message with the same key.
 			other := newResolverFixture(t)
 			for _, f := range []resolverFixture{r.resolverFixture, other} {
@@ -89,6 +94,15 @@ func TestRegisterADifferentBotForgetsProcessedMessages(t *testing.T) {
 			_, err = r.q.GetChannelTaskDelivery(ctx, resolverUUID(t, task))
 			if gone := errors.Is(err, pgx.ErrNoRows); gone != tc.swap || (err != nil && !gone) {
 				t.Errorf("task delivery after register: err = %v, want removed = %v", err, tc.swap)
+			}
+			guest, err := r.q.GetChannelTaskDelivery(ctx, resolverUUID(t, guestTask))
+			if err != nil {
+				t.Fatalf("guest delivery after register: %v", err)
+			}
+			// The old bot's message number means nothing to a different bot.
+			if !guest.GuestGrantGeneration.Valid || guest.ChannelMessageID.Valid == tc.swap {
+				t.Errorf("guest delivery after register: generation %v message %v, want fence kept and message cleared = %v",
+					guest.GuestGrantGeneration.Valid, guest.ChannelMessageID, tc.swap)
 			}
 			reply, err := r.q.GetChannelReplyDelivery(ctx, resolverUUID(t, task))
 			if err != nil {

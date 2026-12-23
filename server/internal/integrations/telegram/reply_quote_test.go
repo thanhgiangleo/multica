@@ -4,6 +4,7 @@ package telegram
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -204,5 +205,18 @@ func TestInboundUnaddressedReplyToAnotherChatStaysUnaddressed(t *testing.T) {
 	msg, ok := inboundFromUpdate(Update{UpdateID: 1, Message: &m}, 42, "my_bot")
 	if !ok || msg.AddressedToBot || msg.Text != "why?" {
 		t.Errorf("ok=%v addressed=%v text=%q, want an unaddressed message as typed", ok, msg.AddressedToBot, msg.Text)
+	}
+}
+
+// A passage picked out of a message reaches the transcript and the agent like
+// any other text, so a pairing code in it is redacted too.
+func TestInboundSelectedQuoteRedactsGuestPairingCode(t *testing.T) {
+	code := strings.Repeat("Ab3_", 10) + "xyz"
+	text, _, _ := inboundFromJSON(t, `{"message_id":9,"from":{"id":7,"first_name":"Ada"},"chat":{"id":-100200,"type":"supergroup"},`+
+		`"text":"@my_bot what is this",`+
+		`"reply_to_message":{"message_id":3,"from":{"id":8,"first_name":"Bob"},"chat":{"id":-100200,"type":"supergroup"},"text":"here: `+code+`"},`+
+		`"quote":{"text":"here: `+code+`","position":0,"is_manual":true}}`)
+	if strings.Contains(text, code) || !strings.Contains(text, "<quoted_part>\nhere: "+guestPairRedaction) {
+		t.Fatalf("text = %q", text)
 	}
 }

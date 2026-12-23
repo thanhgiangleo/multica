@@ -142,7 +142,7 @@ func (d *Daemon) diagnoseConnectionFrom(ctx context.Context, provider, host stri
 	if err == nil && d.client.token != "" {
 		req.Header.Set("Authorization", "Bearer "+d.client.token)
 	}
-	resp, doErr := (&http.Client{Timeout: connectionProbeTimeout}).Do(req)
+	resp, doErr := (&http.Client{Timeout: connectionProbeTimeout, Transport: newAPITransport()}).Do(req)
 	cancel()
 	if doErr != nil {
 		var certErr *tls.CertificateVerificationError
