@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -57,6 +58,8 @@ type Outbound struct {
 	// progress is how much of a run's tool calls a chat is shown. Set before
 	// Register and not changed after.
 	progress ProgressMode
+	// appURL is the web app address references in a reply link to.
+	appURL string
 	// heartbeat is how long to wait before moving the clock under a list of
 	// steps. A field so a test need not wait out the real cadence.
 	heartbeat func(chatID int64, quiet time.Duration) time.Duration
@@ -93,6 +96,7 @@ type Outbound struct {
 type outboundQueries interface {
 	GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error)
 	GetChannelInstallation(ctx context.Context, arg db.GetChannelInstallationParams) (db.ChannelInstallation, error)
+	GetWorkspace(ctx context.Context, id pgtype.UUID) (db.Workspace, error)
 	ListTaskReplyFragments(ctx context.Context, taskID pgtype.UUID) ([]db.ListTaskReplyFragmentsRow, error)
 	// ListAttachmentsByChatMessage is the files the agent bound to its reply,
 	// read by the attachment hop (outbound_media.go).
@@ -183,7 +187,7 @@ type terminalReply struct {
 	initialized       bool
 	target            *replyTarget
 	schedule          *chatSchedule
-	chunks            []string
+	parts             []replyPart
 	chunkIndex        int
 	streamedMessageID int64
 	placeholderEdited bool
@@ -196,9 +200,9 @@ type terminalReply struct {
 	turnResolved      bool
 	lease             *deliveryLease
 	// remnant is the steps a turn that ends without an answer left on screen.
-	remnant           *streamRemnant
-	acquireAttempts   int
-	editAttempts      int
+	remnant         *streamRemnant
+	acquireAttempts int
+	editAttempts    int
 	// guestCheckAttempts counts consecutive guest-grant lookups that failed
 	// with an error (not a definite inactive grant) for this reply.
 	guestCheckAttempts int
@@ -407,7 +411,7 @@ func (o *Outbound) WaitWithTimeout(timeout time.Duration) bool {
 // errors.
 func (o *Outbound) handleTaskMessage(e events.Event) {
 	payload, ok := e.Payload.(protocol.TaskMessagePayload)
-	if !ok {
+	if !ok || !isChatRun(e) {
 		return
 	}
 	// A chat is not one of the people the agent shows its tool details to,
@@ -1174,8 +1178,8 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 	if reply.kind == terminalKindNotice {
 		return terminalRequestResult{retryAt: o.now()}
 	}
-	reply.chunks = chunkMessage(chatDoneContent(reply.event.Payload), maxMessageUnits)
-	if len(reply.chunks) == 0 {
+	reply.parts = o.replyParts(ctx, reply.event.WorkspaceID, chatDoneContent(reply.event.Payload))
+	if len(reply.parts) == 0 {
 		o.settleDelivery(ctx, lease, "empty_reply")
 		return terminalRequestResult{done: true}
 	}
@@ -1183,8 +1187,8 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 	// gives the turn something to edit and delivers none of the final answer.
 	if sent := lease.chunksSent(); sent > 0 {
 		reply.placeholderEdited = reply.streamedMessageID != 0
-		reply.chunkIndex = min(sent, len(reply.chunks))
-		if reply.chunkIndex == len(reply.chunks) {
+		reply.chunkIndex = min(sent, len(reply.parts))
+		if reply.chunkIndex == len(reply.parts) {
 			o.settleDelivery(ctx, lease, "delivered")
 			return terminalRequestResult{done: true}
 		}
@@ -1210,11 +1214,13 @@ func (o *Outbound) retryDeliveryAcquire(reply *terminalReply, budget int) (time.
 func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *terminalReply, schedule *chatSchedule) terminalRequestResult {
 	params := editMessageTextParams{
 		ChatID: reply.target.chatID, MessageID: reply.streamedMessageID,
-		Text: formatHTML(reply.chunks[0]), ParseMode: "HTML",
+		Text: formatHTML(reply.parts[0].text), ParseMode: "HTML",
+		LinkPreviewOptions: reply.parts[0].preview,
 	}
 	if reply.plainTextEdit {
-		params.Text = reply.chunks[0]
+		params.Text = reply.parts[0].plain
 		params.ParseMode = ""
+		params.LinkPreviewOptions = nil
 	}
 	err := api.EditMessageText(ctx, params)
 	if retry, ok := retryAfter(err); ok {
@@ -1259,7 +1265,7 @@ func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *te
 	schedule.lastEdit = o.now()
 	schedule.setBackoffTill(time.Time{})
 	o.recordSend(ctx, reply.lease, false, reply.streamedMessageID, reply.chunkIndex, nil)
-	if reply.chunkIndex == len(reply.chunks) {
+	if reply.chunkIndex == len(reply.parts) {
 		o.settleDelivery(ctx, reply.lease, "delivered")
 		o.deliverAttachments(ctx, reply)
 		return terminalRequestResult{done: true}
@@ -1272,17 +1278,19 @@ func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *te
 // another process continues after this part rather than repeating it — and a
 // part whose result was lost stops delivery instead of being sent twice.
 func (o *Outbound) sendReplyChunk(ctx context.Context, api *botAPI, reply *terminalReply, schedule *chatSchedule) terminalRequestResult {
-	chunk := reply.chunks[reply.chunkIndex]
+	part := reply.parts[reply.chunkIndex]
 	params := sendMessageParams{
-		ChatID: reply.target.chatID, Text: formatHTML(chunk), ParseMode: "HTML",
-		MessageThreadID: reply.target.threadID,
+		ChatID: reply.target.chatID, Text: formatHTML(part.text), ParseMode: "HTML",
+		MessageThreadID:    reply.target.threadID,
+		LinkPreviewOptions: part.preview,
 	}
 	if reply.chunkIndex == 0 {
 		params.ReplyParameters = optionalReplyParameters(reply.target.replyTo)
 	}
 	if reply.plainTextFallback {
-		params.Text = chunk
+		params.Text = part.plain
 		params.ParseMode = ""
+		params.LinkPreviewOptions = nil
 	}
 	if !o.claimSend(ctx, reply.lease) {
 		// Either the turn moved on, or an earlier send is still unaccounted
@@ -1314,7 +1322,7 @@ func (o *Outbound) sendReplyChunk(ctx context.Context, api *botAPI, reply *termi
 	reply.plainTextFallback = false
 	schedule.lastEdit = o.now()
 	schedule.setBackoffTill(time.Time{})
-	if reply.chunkIndex == len(reply.chunks) {
+	if reply.chunkIndex == len(reply.parts) {
 		o.settleDelivery(ctx, reply.lease, "delivered")
 		// The text is in the chat; the files the agent bound to it follow as
 		// their own messages, off this worker.
@@ -1345,6 +1353,9 @@ func (o *Outbound) cleanupTerminalReply(reply *terminalReply) {
 // Telegram, often on another replica — held the turn at that instant, leaving
 // the placeholder as the last thing the user ever saw.
 func (o *Outbound) handleTaskFailed(e events.Event) {
+	if !isChatRun(e) {
+		return
+	}
 	if taskFailureRetryPending(e.Payload) {
 		// The platform runs this turn again under a new task id. Nothing to
 		// close and nothing to say: the turn keeps its placeholder, and the
@@ -1462,6 +1473,9 @@ func (o *Outbound) editNoticeOntoPlaceholder(ctx context.Context, api *botAPI, r
 // synthetic notice is worse than keeping it — but closes the reply so a text
 // frame still in flight cannot open a second message beside it.
 func (o *Outbound) handleTaskCancelled(e events.Event) {
+	if !isChatRun(e) {
+		return
+	}
 	o.enqueueTerminal(e, terminalKindClose, "cancelled", o.takeStream(e))
 }
 
@@ -1785,19 +1799,19 @@ func (o *Outbound) resolveTarget(ctx context.Context, e events.Event, _ bool) (*
 	}
 	chatID, threadID, replyTo := outboundTarget(binding)
 	return &replyTarget{
-		streamKey:             util.UUIDToString(taskID),
-		botKey:                util.UUIDToString(binding.InstallationID),
-		chatID:                chatID,
-		threadID:              threadID,
-		replyTo:               replyTo,
-		botToken:              token,
-		private:               delivery.ChatType == string(channel.ChatTypeP2P),
-		taskID:                taskID,
-		bindingID:             delivery.BindingID,
-		installationID:        binding.InstallationID,
-		channelChatID:         delivery.ChannelChatID,
-		guestShadowUserID:     delivery.GuestShadowUserID,
-		guestGrantGeneration:  delivery.GuestGrantGeneration.Int64,
+		streamKey:            util.UUIDToString(taskID),
+		botKey:               util.UUIDToString(binding.InstallationID),
+		chatID:               chatID,
+		threadID:             threadID,
+		replyTo:              replyTo,
+		botToken:             token,
+		private:              delivery.ChatType == string(channel.ChatTypeP2P),
+		taskID:               taskID,
+		bindingID:            delivery.BindingID,
+		installationID:       binding.InstallationID,
+		channelChatID:        delivery.ChannelChatID,
+		guestShadowUserID:    delivery.GuestShadowUserID,
+		guestGrantGeneration: delivery.GuestGrantGeneration.Int64,
 	}, guestErr
 }
 
@@ -1842,7 +1856,9 @@ func outboundTarget(b db.ChannelChatSessionBinding) (chatID, threadID, replyTo i
 	if b.LastThreadID.Valid {
 		threadID, _ = strconv.ParseInt(b.LastThreadID.String, 10, 64)
 	}
-	if b.LastMessageID.Valid {
+	// A trigger from before the chat changed its id names some other message,
+	// or none, in the chat the reply goes to.
+	if chat, _, keyed := strings.Cut(b.LastMessageID.String, ":"); b.LastMessageID.Valid && (!keyed || chat == raw) {
 		replyTo = parseMessageRef(b.LastMessageID.String)
 	}
 	return chatID, threadID, replyTo
@@ -1854,6 +1870,12 @@ func optionalReplyParameters(messageID int64) *replyParameters {
 	}
 	return &replyParameters{MessageID: messageID, AllowSendingWithoutReply: true}
 }
+
+// isChatRun reports whether the run an event is about belongs to a Chat. The
+// bus carries every run on the server, and one that works on an issue never
+// answers a Telegram message. EventTaskProgress does not name the Chat, so it
+// cannot be asked this.
+func isChatRun(e events.Event) bool { return e.ChatSessionID != "" }
 
 // eventTaskID extracts the task id from the event envelope or payload.
 func eventTaskID(e events.Event) (pgtype.UUID, bool) {

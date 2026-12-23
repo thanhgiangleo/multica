@@ -24,7 +24,10 @@ export type ChatMessageKind =
   | "no_response"
   | "onboarding_kickoff"
   | "onboarding_opening"
-  | "wakeup";
+  | "wakeup"
+  | "project_notice"
+  | "project_kickoff"
+  | "project_checkin";
 
 /**
  * A concise follow-up offered by an assistant reply. `label` is rendered in
@@ -152,6 +155,8 @@ export interface ChatSession {
   /** True when the user has pinned this chat to the top of the list.
    *  Optional so older clients / non-list payloads stay valid. */
   pinned?: boolean;
+  /** True when this session is a Project workbench's canonical 1:1 Lead chat. */
+  is_project_main?: boolean;
   /** Present for Chats created by an external Channel. Historical Chats keep
    *  their source even after a newer route generation becomes current. */
   channel_source?: ChatChannelSource;
@@ -241,7 +246,14 @@ export interface ChatMessagesPage {
   next_cursor?: ChatMessagesCursor | null;
 }
 
+export interface ChatSendOptions {
+  queue?: boolean;
+  /** Ordinary steering follows earlier automatic queues, unlike a one-shot override. */
+  preserveOrder?: boolean;
+}
+
 export interface SendChatMessageResponse {
+  queue_after_task_id?: string;
   /** Accepted into the running reply without creating another turn. */
   steered?: boolean;
   message_created_at?: string;
@@ -336,10 +348,13 @@ export interface ChatDraftRestoresResponse {
  * so the timer survives refresh / reopen without "resetting to 0s".
  */
 export interface ChatQueuedTask {
+  /** Automatic queue batch, scoped to the turn it must not overtake. */
+  queue_after_task_id?: string;
   task_id: string;
   status: string;
   created_at: string;
   message_id?: string;
+  message_kind?: ChatMessageKind;
   content?: string;
   /** Set when a chat wakeup started this turn; `content` is then empty. */
   wakeup_id?: string;
@@ -396,6 +411,21 @@ export type ChatWakeupStatus =
   | "cancelled"
   | "failed";
 
+export interface ChatWakeupIssueProgress {
+  issue_id: string;
+  identifier: string;
+  title: string;
+  status: string;
+  satisfied: boolean;
+  blocked?: boolean;
+}
+
+export interface ChatWakeupProgress {
+  ready: number;
+  total: number;
+  items: ChatWakeupIssueProgress[];
+}
+
 /**
  * A promise an agent made in a chat to come back and report: when a condition
  * holds ("condition"), at a time ("at"), or on periodic checks ("check"). Every
@@ -412,6 +442,7 @@ export interface ChatWakeup {
   instruction: string;
   kind: ChatWakeupKind;
   condition?: Record<string, unknown> | null;
+  progress?: ChatWakeupProgress | null;
   interval_seconds: number | null;
   fire_at: string | null;
   next_eval_at: string;

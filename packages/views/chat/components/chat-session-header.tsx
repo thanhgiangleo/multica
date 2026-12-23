@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, ArchiveRestore, Download, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { Archive, ArchiveRestore, Download, MoreHorizontal, PanelRight, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
 import { ChannelSourceBadge, isChannelSessionUndeletable } from "../../zbs/chat"; // zbs
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -37,6 +37,9 @@ import { useT } from "../../i18n";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ChatUsageWidget } from "./chat-usage-widget";
 import { ChatTriageHeaderChip } from "./message-triage";
+import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { ChatPreviewDockContext } from "../../editor/preview-dock";
+import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
 import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 import { useExportChatSession } from "./use-export-chat-session";
 
@@ -314,6 +317,7 @@ export function ChatSessionHeader({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
+          <ChatSidebarToggle />
           </div>
         }
       />
@@ -336,5 +340,31 @@ export function ChatSessionHeader({
         </AlertDialogContent>
       </AlertDialog>
     </>
+  );
+}
+
+function ChatSidebarToggle() {
+  const dock = use(ChatPreviewDockContext);
+  return dock && (dock.active || dock.hasDetails) ? (
+    <SidebarButton collapsed={dock.collapsed} onToggle={dock.toggle} />
+  ) : null;
+}
+
+function SidebarButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+  const { t } = useT("issues");
+  const ref = useRef<HTMLButtonElement>(null);
+  useRightSidebarShortcut(ref, onToggle);
+  return (
+    <IconButton
+      ref={ref}
+      label={t(($) => $.detail.sidebar_tooltip)}
+      shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
+      tooltipSide="bottom"
+      variant={collapsed ? "ghost" : "secondary"}
+      aria-expanded={!collapsed}
+      onClick={onToggle}
+    >
+      <PanelRight />
+    </IconButton>
   );
 }

@@ -27,6 +27,9 @@ const session = (workspaceId: string): ChatSession => ({
   title: `Chat in ${workspaceId}`,
   status: "active",
   has_unread: false,
+  // zbs: parsed sessions always carry these defaults.
+  open_count: 0,
+  read_only: false,
   created_at: "2026-11-05T00:00:00Z",
   updated_at: "2026-11-05T00:00:00Z",
 });

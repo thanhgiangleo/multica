@@ -34,6 +34,7 @@ import {
   ChatMessageSkeleton,
   type ChatMessageEnterTransition,
 } from "./components/chat-message-list";
+import { hasOrderedFollowUps } from "@multica/core/chat/pending";
 import { ChatInput } from "./components/chat-input";
 import { ChatQueue } from "./components/chat-queue";
 import { ChatWakeupStrip, useChatWakeups } from "./components/chat-wakeups";
@@ -75,6 +76,9 @@ function HighlightingListBody({ query, children }: { query: string; children: Re
   );
 }
 import { CollapsibleSlot } from "./components/collapsible-slot";
+import { ImageReplyContext, ReplyComposer, useImageReply } from "../editor/image-reply";
+import { IssuePeekHost } from "../issues/components/issue-peek";
+import { ChatPeekScope } from "./components/chat-peek-scope";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -97,6 +101,7 @@ import { CollapsibleSlot } from "./components/collapsible-slot";
  */
 export function ChatPage() {
   const { t } = useT("chat");
+  const { t: tIssues } = useT("issues");
   const { pathname, searchParams, push, replace } = useNavigation();
   const workspaceSlug = useRequiredWorkspaceSlug();
   const wsPaths = useWorkspacePaths();
@@ -545,6 +550,8 @@ export function ChatPage() {
           ? "animate-chat-enter-prev"
           : "animate-chat-enter-fade"
       : undefined;
+  const reply = useImageReply();
+  const canSend = !c.isSessionArchived && !c.isAgentArchived && !c.isAgentAccessRevoked && c.isAgentRuntimeBound;
   const conversation = (
     <div className="flex flex-1 flex-col min-h-0 @container">
       <ChatTriageJumpProvider sessionId={c.activeSessionId}>
@@ -653,9 +660,7 @@ export function ChatPage() {
         {statusBanner}
       </CollapsibleSlot>
 
-      <div className="px-4">
-        <ChatAppRequests sessionId={c.activeSessionId} />
-      </div>
+      <ChatAppRequests sessionId={c.activeSessionId} />
 
       <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
         <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={wakeups} />
@@ -672,40 +677,61 @@ export function ChatPage() {
         onClear={c.handleClearQueuedTasks}
       />}
 
-      {!c.isReadOnly && <ChatInput
-        onSend={c.handleSend}
-        restoreDraftRequest={c.restoreDraftRequest}
-        conversationStarterRequest={c.conversationStarterRequest}
-        onConversationStarterApplied={c.handleConversationStarterApplied}
-        draftInsertRequest={c.draftInsertRequest}
-        onDraftInsertApplied={c.handleDraftInsertApplied}
-        onRestoreDraftApplied={c.handleRestoreDraftApplied}
-        uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
-        onStop={c.handleStop}
-        isRunning={!!c.pendingTaskId}
-        allowSubmitWhileRunning={c.pendingTask?.supports_queue === true}
-        canSteerWhileRunning={c.pendingTask?.can_supplement}
-        disabled={
-          c.isSessionArchived ||
-          c.isAgentArchived ||
-          c.isAgentAccessRevoked ||
-          !c.isAgentRuntimeBound
-        }
-        noAgent={c.noAgent}
-        agentArchived={c.isAgentArchived}
-        agentAccessRevoked={c.isAgentAccessRevoked}
-        agentRuntimeRequired={!c.isAgentRuntimeBound}
-        agentName={c.activeAgent?.name}
-        projects={c.projects}
-        projectId={c.activeProjectId}
-        projectContextUnsupported={c.projectContextUnsupported}
-        onProjectChange={changeProjectContext}
-        isProjectUpdating={c.isProjectUpdating}
-        focusRequest={c.focusInputRequest}
-        annotations={annotations}
-      />}
+      {!c.isReadOnly && (
+      <ReplyComposer reply={reply}>
+        <ChatInput
+          onSend={async (...args) => {
+            const close = reply.dismiss.current;
+            const accepted = await c.handleSend(...args);
+            if (accepted) close?.();
+            return accepted;
+          }}
+          restoreDraftRequest={c.restoreDraftRequest}
+          conversationStarterRequest={c.conversationStarterRequest}
+          onConversationStarterApplied={c.handleConversationStarterApplied}
+          draftInsertRequest={c.draftInsertRequest}
+          onDraftInsertApplied={c.handleDraftInsertApplied}
+          onRestoreDraftApplied={c.handleRestoreDraftApplied}
+          uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
+          onStop={c.handleStop}
+          isRunning={!!c.pendingTaskId}
+          allowSubmitWhileRunning={c.pendingTask?.supports_queue === true}
+          canSteerWhileRunning={c.pendingTask?.can_supplement}
+          hasOrderedFollowUps={hasOrderedFollowUps(c.pendingTask)}
+          disabled={!canSend}
+          noAgent={c.noAgent}
+          agentArchived={c.isAgentArchived}
+          agentAccessRevoked={c.isAgentAccessRevoked}
+          agentRuntimeRequired={!c.isAgentRuntimeBound}
+          agentName={c.activeAgent?.name}
+          slashSkills={c.slashSkills}
+          projects={c.projects}
+          projectId={c.activeProjectId}
+          projectContextUnsupported={c.projectContextUnsupported}
+          onProjectChange={changeProjectContext}
+          isProjectUpdating={c.isProjectUpdating}
+          focusRequest={c.focusInputRequest}
+          annotations={annotations}
+        />
+      </ReplyComposer>
+      )}
       </ChatTriageJumpProvider>
     </div>
+  );
+
+  // Shift+Click on an issue mention, or Preview on its hover card, opens the
+  // issue beside the conversation; the conversation narrows so both stay
+  // whole. On a phone there is no room for two columns, so it floats instead.
+  const conversationWithPeek = (
+    <IssuePeekHost
+      layout={isCompact ? "float" : "dock"}
+      scopeLabel={tIssues(($) => $.peek.conversation_scope)}
+    >
+      <ChatPeekScope sessionId={c.activeSessionId} messages={c.messages} />
+      <ImageReplyContext value={c.activeAgent && canSend ? { ...reply, agent: c.activeAgent.name } : null}>
+        {conversation}
+      </ImageReplyContext>
+    </IssuePeekHost>
   );
 
   // -- Compact: list / conversation toggle -----------------------------------
@@ -728,7 +754,7 @@ export function ChatPage() {
               </Button>
             </div>
           )}
-          {conversation}
+          {conversationWithPeek}
         </div>
       );
     }
@@ -758,7 +784,7 @@ export function ChatPage() {
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
         {listCollapsed && !c.currentSession && <PageHeader>{newChatButton}</PageHeader>}
         {hasTarget ? (
-          conversation
+          conversationWithPeek
         ) : noAgentPage ? (
           noAgentState
         ) : (

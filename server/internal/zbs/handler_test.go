@@ -77,7 +77,6 @@ func TestMain(m *testing.M) {
 	// they're asserting. Tests that exercise rate limiting deliberately
 	// swap in a tight limiter with t.Cleanup; this generous default keeps
 	// the rest of the suite hermetic.
-	testHandler.WebhookRateLimiter = handler.NewMemoryWebhookRateLimiter(handler.WebhookRateLimit{Limit: 1_000_000, Window: time.Minute})
 	testHandler.WebhookIPRateLimiter = handler.NewMemoryWebhookIPRateLimiter(handler.WebhookRateLimit{Limit: 1_000_000, Window: time.Minute})
 	testHandler.WebhookAbsoluteIPRateLimiter = handler.NewMemoryWebhookAbsoluteIPRateLimiter(handler.WebhookRateLimit{Limit: 1_000_000, Window: time.Minute})
 	testHandler.InvitationRateLimiters = handler.NewMemoryInvitationRateLimiters(handler.InvitationRateLimits{
