@@ -211,10 +211,11 @@ const PAGINATION = {
 function renderListView(
   issues: Issue[] = ISSUES,
   visibleStatuses: IssueStatus[] = ["todo"],
-  onMoveIssue = vi.fn(),
+  onMoveIssue: ((...args: any[]) => void) | undefined = vi.fn(),
   statuses: IssueStatusEntry[] = [],
   scrollAdapter: ScrollRestorationAdapter = { get: () => undefined },
   onCreateIssue?: (defaults: IssueCreateDefaults) => void,
+  compact = false,
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -229,6 +230,7 @@ function renderListView(
               issues={issues}
               visibleStatuses={visibleStatuses}
               statusPagination={PAGINATION}
+              compact={compact}
               onMoveIssue={onMoveIssue}
               onCreateIssue={onCreateIssue}
             />
@@ -315,6 +317,35 @@ describe("ListView status header collapse", () => {
     expect(mockViewState.listCollapsedStatuses).toEqual(["todo"]);
   });
 
+  it("keeps collapsed non-empty groups visible in compact mode even when their rows are unloaded (MUL-11612)", async () => {
+    const user = userEvent.setup();
+    mockViewState.listCollapsedStatuses = ["todo"];
+    const { container } = renderListView(
+      [],
+      ["backlog", "todo", "cancelled"],
+      vi.fn(),
+      [],
+      { get: () => undefined },
+      undefined,
+      true,
+    );
+
+    // `backlog` has total 0 so compact mode hides it; `todo` (collapsed, 0 loaded rows,
+    // total 2) and `cancelled` (total 1) stay rendered by server facet totals.
+    const headers = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-slot="issue-group-header"]'),
+    ).map((el) => el.dataset.status);
+    expect(headers).toEqual(["todo", "cancelled"]);
+
+    // Clicking the collapsed `todo` header expands it without toggling hidden `backlog`.
+    const todoTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-status="todo"] button[aria-expanded]',
+    );
+    expect(todoTrigger).toHaveAttribute("aria-expanded", "false");
+    await user.click(todoTrigger!);
+    expect(mockViewState.listCollapsedStatuses).toEqual([]);
+  });
+
   it("still collapses after a drag is cancelled instead of dropped", async () => {
     const user = userEvent.setup();
     renderListView();
@@ -345,6 +376,28 @@ describe("ListView status header collapse", () => {
     await user.click(screen.getByRole("button", { name: enIssues.list.add_issue_tooltip }));
 
     expect(onCreateIssue).toHaveBeenCalledWith({ status: "todo" });
+  });
+
+  it("backs the sticky status group header with an opaque page-canvas wrapper while keeping theme hooks on the header", () => {
+    const { container } = renderListView();
+
+    const header = container.querySelector('[data-slot="issue-group-header"]');
+    expect(header).toHaveAttribute("data-mc", "issue-group-header");
+    expect(header).toHaveAttribute("data-status", "todo");
+    expect(header).toHaveClass("bg-issue-group-header", "rounded-issue-group-header");
+    expect(header).not.toHaveClass("sticky");
+    expect(header?.parentElement).toHaveClass("sticky", "top-0", "z-10", "bg-page-canvas");
+  });
+
+  it.each([
+    { label: "draggable", onMoveIssue: vi.fn() },
+    { label: "read-only", onMoveIssue: undefined },
+  ])("reserves vertical scrollbar gutter without blocking horizontal scroll in $label mode", ({ onMoveIssue }) => {
+    const { container } = renderListView(ISSUES, ["todo"], onMoveIssue);
+
+    const scroller = container.querySelector<HTMLElement>('[data-tab-scroll-root="list"]');
+    expect(scroller).toHaveClass("overflow-y-auto", "scrollbar-gutter-panel");
+    expect(scroller).not.toHaveClass("overflow-x-hidden");
   });
 });
 

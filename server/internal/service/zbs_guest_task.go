@@ -216,17 +216,22 @@ func (s *TaskService) EnqueuePreparedGuestChannelChatTaskInTx(
 // them, and retry, delegation and wakeup chains inherit the guest originator,
 // so the guard runs for every overlay. Fail closed when the originator cannot
 // be checked.
-func (s *TaskService) originatorMayUseOverlay(ctx context.Context, originatorUserID pgtype.UUID, agent db.Agent) bool {
+func (s *TaskService) originatorMayUseOverlay(ctx context.Context, qtx *db.Queries, originatorUserID pgtype.UUID, agent db.Agent) bool {
 	if !originatorUserID.Valid {
 		return true
 	}
-	if s.Queries == nil {
+	// Callers holding a transaction pass it: taking a second pool connection
+	// there deadlocks once the pool is exhausted.
+	if qtx == nil {
+		qtx = s.Queries
+	}
+	if qtx == nil {
 		// Only unit-test wiring constructs a service without a DB. The seal
 		// below still refuses to persist plaintext, so do not drop the overlay
 		// just because the shadow verdict is uncheckable here.
 		return true
 	}
-	originator, err := s.Queries.GetUser(ctx, originatorUserID)
+	originator, err := qtx.GetUser(ctx, originatorUserID)
 	if err != nil {
 		slog.Warn("runtime mcp overlay: load originator failed; task will run without composio overlay",
 			"originator_user_id", util.UUIDToString(originatorUserID),

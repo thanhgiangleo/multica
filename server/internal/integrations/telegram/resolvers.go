@@ -32,8 +32,8 @@ const originTelegramChat = "telegram_chat"
 // enabled when deps carry a decrypter. A nil media resolver (no object
 // storage) ingests photos and files as their placeholder text only.
 func NewTelegramResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, typing engine.TypingNotifier, media engine.MediaResolver, guests ...*GuestService) engine.ResolverSet {
-	var guest *GuestService
-	if len(guests) > 0 {
+	var guest guestLookup
+	if len(guests) > 0 && guests[0] != nil {
 		guest = guests[0]
 	}
 	return engine.ResolverSet{
@@ -130,6 +130,32 @@ func (r *installationResolver) ResolveInstallation(ctx context.Context, msg chan
 		Active:          inst.Status == "active",
 		Platform:        inst,
 	}, nil
+}
+
+// ---- chat id change ----
+
+// ChatMover moves the conversation a bot has in one chat to another chat id.
+type ChatMover func(ctx context.Context, botID, fromChatID, toChatID string) error
+
+// NewChatMover builds the ChatMover on the channel_* tables.
+func NewChatMover(q *db.Queries) ChatMover {
+	return func(ctx context.Context, botID, fromChatID, toChatID string) error {
+		inst, err := q.GetChannelInstallationByAppID(ctx, db.GetChannelInstallationByAppIDParams{
+			ChannelType: string(TypeTelegram), AppID: botID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("telegram: move chat: %w", err)
+		}
+		if _, err := q.MoveChannelChat(ctx, db.MoveChannelChatParams{
+			InstallationID: inst.ID, OldChatID: fromChatID, NewChatID: toChatID,
+		}); err != nil {
+			return fmt.Errorf("telegram: move chat: %w", err)
+		}
+		return nil
+	}
 }
 
 // ---- identity ----
@@ -276,13 +302,19 @@ func (r *sessionBinder) AppendMessage(ctx context.Context, p engine.AppendParams
 }
 
 func (r *sessionBinder) BindMedia(ctx context.Context, p engine.BindMediaParams) (engine.BindMediaResult, error) {
+	// The issue fields carry /issue's files onto the issue it created; without
+	// them they bind to the chat message only.
 	in := engine.BindMediaInput{
-		MessageID:    p.MessageID,
-		SessionID:    p.SessionID,
-		WorkspaceID:  p.WorkspaceID,
-		Sender:       p.Sender,
-		MediaRefs:    p.MediaRefs,
-		UploaderType: p.UploaderType,
+		MessageID:            p.MessageID,
+		SessionID:            p.SessionID,
+		WorkspaceID:          p.WorkspaceID,
+		Sender:               p.Sender,
+		IssueID:              p.IssueID,
+		IssueDescriptionBase: p.IssueDescriptionBase,
+		IssueCommandText:     p.IssueCommandText,
+		Body:                 p.Body,
+		MediaRefs:            p.MediaRefs,
+		UploaderType:         p.UploaderType,
 	}
 	if richer, ok := r.session.(interface {
 		BindMediaRefsWithResult(context.Context, engine.BindMediaInput) (engine.BindMediaResult, error)

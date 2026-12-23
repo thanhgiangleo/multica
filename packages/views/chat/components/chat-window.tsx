@@ -3,10 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Loader2, Square, X, Download } from "@multica/ui/icons";
+import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Square, X, Download } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import {
   Popover,
@@ -54,6 +55,7 @@ import { ChatWindowMessages } from "./chat-window-messages";
 import { ChannelReadOnlyBanner } from "../../zbs/chat"; // zbs
 import { ChatTriageBar, ChatTriageHeaderChip, ChatTriageJumpProvider } from "./message-triage"; // zbs
 import { useExportChatSession } from "./use-export-chat-session";
+import { hasOrderedFollowUps } from "@multica/core/chat/pending";
 import { ChatInput } from "./chat-input";
 import { useChatAnnotations } from "./use-chat-annotations";
 import { ChatQueue } from "./chat-queue";
@@ -176,7 +178,7 @@ export function ChatWindow() {
     "absolute z-50 flex flex-col overflow-hidden bg-surface-raised @container",
     isMobile
       ? "inset-x-0"
-      : "rounded-xl shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
+      : "rounded-xl shadow-floating ring-1 ring-floating-border",
   );
   // Soft keyboards shrink only the *visual* viewport — the layout viewport
   // (and this panel's bottom-anchored parent) keeps its full height, so
@@ -185,13 +187,15 @@ export function ChatWindow() {
   // instead. While the keyboard is up, pin the panel to the visual
   // viewport: bottom glued to its bottom edge (occludedBottom tracks any
   // pan), height/maxHeight bounded by the visible strip, so the composer
-  // rides the keyboard's top edge.
+  // rides the keyboard's top edge. Both are measured against the content
+  // card the panel is positioned in, which the app shell keeps inside the
+  // safe area.
   //
   // Every branch writes the SAME style keys with explicit values: motion.div
   // applies styles imperatively and never unsets a key that merely
   // disappears from the style prop, so a conditional spread here would
   // leave the keyboard geometry stuck on the DOM after the keyboard closes.
-  const keyboard = useVisualViewportKeyboard();
+  const keyboard = useVisualViewportKeyboard(windowRef);
   const anchorRight = useChatWindowAnchor(windowRef, isOpen, renderWidth, isDragging);
   const containerStyle: React.CSSProperties = {
     transformOrigin: "bottom right",
@@ -453,9 +457,7 @@ export function ChatWindow() {
         {statusBanner}
       </CollapsibleSlot>
 
-      <div className="px-4">
-        <ChatAppRequests sessionId={activeSessionId} />
-      </div>
+      <ChatAppRequests sessionId={activeSessionId} />
 
       <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
         <ChatWakeupStrip sessionId={activeSessionId} wakeups={wakeups} />
@@ -489,6 +491,7 @@ export function ChatWindow() {
         isRunning={!!pendingTaskId}
         allowSubmitWhileRunning={pendingTask?.supports_queue === true}
         canSteerWhileRunning={pendingTask?.can_supplement}
+        hasOrderedFollowUps={hasOrderedFollowUps(pendingTask)}
         disabled={
           c.isSessionArchived ||
           c.isAgentArchived ||
@@ -500,6 +503,7 @@ export function ChatWindow() {
         agentAccessRevoked={c.isAgentAccessRevoked}
         agentRuntimeRequired={!c.isAgentRuntimeBound}
         agentName={activeAgent?.name}
+        slashSkills={c.slashSkills}
         projects={c.projects}
         projectId={c.activeProjectId}
         onProjectChange={c.handleProjectChange}
@@ -581,19 +585,21 @@ export function AgentDropdown({
       triggerRender={
         <button
           type="button"
-          className="flex items-center gap-1.5 rounded-md px-1.5 py-1 -ml-1 cursor-pointer outline-none transition-colors hover:bg-accent aria-expanded:bg-accent"
+          className="flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 py-1 cursor-pointer outline-none transition-colors hover:bg-accent aria-expanded:bg-accent"
         />
       }
       trigger={
         <>
-          <ActorAvatar
-            actorType="agent"
-            actorId={activeAgent.id}
-            size="md"
-            enableHoverCard
-            showStatusDot
-          />
-          <span className="text-caption font-medium max-w-28 truncate">{activeAgent.name}</span>
+          <span className="shrink-0">
+            <ActorAvatar
+              actorType="agent"
+              actorId={activeAgent.id}
+              size="md"
+              enableHoverCard
+              showStatusDot
+            />
+          </span>
+          <span className="min-w-0 text-caption font-medium max-w-28 truncate">{activeAgent.name}</span>
           <ChevronDown className="size-3 text-muted-foreground shrink-0" />
         </>
       }
@@ -661,7 +667,7 @@ function AgentPickerItem({
       />
       <span className="truncate flex-1">{agent.name}</span>
       {!runtimeBound && (
-        <span className="shrink-0 text-micro text-amber-600 dark:text-amber-400">
+        <span className="shrink-0 text-micro text-warning">
           {t(($) => $.window.agent_needs_runtime)}
         </span>
       )}
@@ -994,8 +1000,8 @@ function SessionDropdown({
           ) : (
             <div className="flex shrink-0 items-center">
               <div className="flex h-7 items-center justify-end gap-1.5 text-caption text-muted-foreground [@media(hover:hover)]:group-hover/history-row:hidden [@media(hover:hover)]:group-focus-within/history-row:hidden">
-                {isRunning && <Loader2 className="size-3 animate-spin" />}
-                {showCompleted && !isRunning && <Check className="size-3 text-emerald-500" />}
+                {isRunning && <Spinner aria-hidden className="size-3" />}
+                {showCompleted && !isRunning && <Check className="size-3 text-success" />}
                 {showUnread && !isRunning && !showCompleted && (
                   <span
                     aria-label={t(($) => $.window.unread)}
@@ -1063,9 +1069,9 @@ function SessionDropdown({
             )}
             <span className="min-w-0 truncate text-body font-medium">{title}</span>
             {currentSessionRunning && (
-              <Loader2
+              <Spinner
                 aria-label={t(($) => $.session_history.row_subtitle.working)}
-                className="size-3 shrink-0 animate-spin text-muted-foreground"
+                className="size-3 text-muted-foreground"
               />
             )}
             <ChevronDown className="size-3 text-muted-foreground shrink-0" />
@@ -1076,7 +1082,7 @@ function SessionDropdown({
               title={t(($) => $.window.another_running)}
               className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-caption font-medium text-muted-foreground"
             >
-              <Loader2 className="size-3 animate-spin" />
+              <Spinner aria-hidden className="size-3" />
               {otherRunningCount > 1 && <span>{otherRunningCount}</span>}
             </span>
           ) : otherUnreadCount > 0 ? (

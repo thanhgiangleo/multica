@@ -109,6 +109,7 @@ WITH visible_sessions AS (
   FROM chat_session AS cs
   WHERE cs.workspace_id = ` + wsParam + `
     AND cs.creator_id = ` + creatorParam + `
+    AND cs.is_project_main = FALSE
     AND cs.agent_id = ANY(` + agentIDsParam + `::uuid[])
     AND (
       cs.explicitly_created_at IS NOT NULL

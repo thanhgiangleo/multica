@@ -8,8 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/agentaccess"
-	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/agentinvoke"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -75,53 +74,7 @@ func (h *Handler) canInvokeAgent(ctx context.Context, agent db.Agent, actorType,
 // invokeAgentDecision is canInvokeAgent's pure verdict, split out so the gate has
 // exactly one place to observe a denial from.
 func (h *Handler) invokeAgentDecision(ctx context.Context, agent db.Agent, actorType, actorID, originatorUserID, workspaceID string) bool {
-	effectiveUser := actorID
-	if actorType != "member" {
-		effectiveUser = originatorUserID
-	}
-	isWorkspaceMember := false
-	if effectiveUser != "" {
-		m, err := h.getWorkspaceMember(ctx, effectiveUser, workspaceID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			// The human behind the chain has left the workspace. Nothing
-			// they started may trigger new runs, including a server-side
-			// replay of comments their agent posted while they were a
-			// member, so the workspace-internal exception below must not
-			// stand in for them.
-			return false
-		}
-		if err != nil {
-			return false
-		}
-		// Guests never run agents (MUL-9420), not even one they owned
-		// before becoming a guest.
-		if projectaccess.IsGuestRole(m.Role) {
-			return false
-		}
-		isWorkspaceMember = true
-	}
-
-	targets, err := h.Queries.ListAgentInvocationTargets(ctx, agent.ID)
-	if err != nil && agent.PermissionMode == "public_to" {
-		return false
-	}
-	policyTargets := make([]agentaccess.InvocationTarget, 0, len(targets))
-	for _, target := range targets {
-		policyTargets = append(policyTargets, agentaccess.InvocationTarget{
-			Type: target.TargetType,
-			ID:   uuidToString(target.TargetID),
-		})
-	}
-	return agentaccess.CanInvoke(agentaccess.InvocationInput{
-		PermissionMode:                 agent.PermissionMode,
-		AgentOwnerID:                   uuidToString(agent.OwnerID),
-		ActorType:                      actorType,
-		ActorID:                        actorID,
-		OriginatorUserID:               originatorUserID,
-		WorkspaceID:                    workspaceID,
-		EffectiveUserIsWorkspaceMember: isWorkspaceMember,
-		Targets:                        policyTargets,
-	})
+	return agentinvoke.Allowed(ctx, h.Queries, agent, actorType, actorID, originatorUserID, workspaceID)
 }
 
 // canAccessPrivateAgent gates the VIEW surfaces (list/detail navigation, chat
