@@ -72,12 +72,13 @@ func TestRevokeMemberGuestAccessStopsOnError(t *testing.T) {
 }
 
 type fakeExec struct {
-	sql  string
-	args []any
+	sql  []string
+	args [][]any
 }
 
 func (f *fakeExec) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	f.sql, f.args = sql, args
+	f.sql = append(f.sql, sql)
+	f.args = append(f.args, args)
 	return pgconn.CommandTag{}, nil
 }
 
@@ -86,7 +87,11 @@ func TestDeleteWorkspaceData(t *testing.T) {
 	if err := DeleteWorkspaceData(context.Background(), f, uuid(1)); err != nil {
 		t.Fatal(err)
 	}
-	if f.sql != "DELETE FROM zbs_zalo_update_inbox WHERE workspace_id = $1" || !reflect.DeepEqual(f.args, []any{uuid(1)}) {
+	want := []string{
+		"DELETE FROM zbs_zalo_update_inbox WHERE workspace_id = $1",
+		"DELETE FROM zbs_agent_connection_request WHERE workspace_id = $1",
+	}
+	if !reflect.DeepEqual(f.sql, want) || !reflect.DeepEqual(f.args, [][]any{{uuid(1)}, {uuid(1)}}) {
 		t.Fatalf("Exec(%q, %#v)", f.sql, f.args)
 	}
 }

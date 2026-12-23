@@ -436,7 +436,7 @@ func (s *TaskService) buildRuntimeMCPOverlayWithQueries(ctx context.Context, qtx
 	if !featureflags.ComposioMCPAppsEnabled(ctx, s.FeatureFlags) {
 		return runtimeMCPOverlayData{}, nil
 	}
-	if !s.originatorMayUseOverlay(ctx, originatorUserID, agent) {
+	if !s.originatorMayUseOverlay(ctx, qtx, originatorUserID, agent) {
 		return runtimeMCPOverlayData{}, nil
 	}
 	var result runtimeapps.MCPOverlayResult

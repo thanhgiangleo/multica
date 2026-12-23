@@ -211,6 +211,31 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	if err != nil {
 		return empty, err
 	}
+	// Owned-agent retirement can cancel guest runs before the post-commit
+	// guest cleanup sees them. Label only rows cancelled by this transaction,
+	// never a task that was already terminal for a different reason.
+	for _, tasks := range [][]db.AgentTaskQueue{result.CancelledTasks, result.Retired.CancelledTasks} {
+		for i := range tasks {
+			for _, grant := range result.RevokedGuestGrants {
+				tag, err := tx.Exec(ctx, `UPDATE agent_task_queue t
+					SET failure_reason = $2
+					WHERE t.id = $1 AND t.status = 'cancelled'
+					AND EXISTS (SELECT 1 FROM channel_task_delivery d
+						WHERE d.task_id = t.id AND d.installation_id = $3
+						AND d.zbs_guest_shadow_user_id = $4
+						AND d.zbs_guest_grant_generation <= $5)`,
+					tasks[i].ID, service.GuestAccessRevokedFailureReason,
+					grant.InstallationID, grant.ShadowUserID, grant.Generation)
+				if err != nil {
+					return empty, err
+				}
+				if tag.RowsAffected() > 0 {
+					tasks[i].FailureReason = pgtype.Text{String: service.GuestAccessRevokedFailureReason, Valid: true}
+					break
+				}
+			}
+		}
+	}
 
 	// channel_user_binding used to carry a member FK with ON DELETE CASCADE, so
 	// a removed member's IM bindings vanished automatically. MUL-3515 §4 dropped

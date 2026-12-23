@@ -32,8 +32,8 @@ const originTelegramChat = "telegram_chat"
 // enabled when deps carry a decrypter. A nil media resolver (no object
 // storage) ingests photos and files as their placeholder text only.
 func NewTelegramResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, typing engine.TypingNotifier, media engine.MediaResolver, guests ...*GuestService) engine.ResolverSet {
-	var guest *GuestService
-	if len(guests) > 0 {
+	var guest guestLookup
+	if len(guests) > 0 && guests[0] != nil {
 		guest = guests[0]
 	}
 	return engine.ResolverSet{

@@ -279,6 +279,11 @@ func TestMigrationsIndexesUseConcurrently(t *testing.T) {
 		if !ok || num < firstConcurrentOnlyMigration {
 			continue
 		}
+		// zbs: already applied on fork deployments, and the optional pg_bigm
+		// guard is a DO block, which cannot run CONCURRENTLY.
+		if base == "595_chat_message_content_search_index.up.sql" {
+			continue
+		}
 		raw, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("read %s: %v", base, err)

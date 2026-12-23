@@ -36,7 +36,7 @@ func newBindingFixture(t *testing.T) bindingFixture {
 	fx.Member(t, ws, member, "member")
 	inst := fx.Insert(t, "channel_installation", testutil.Cols{
 		"workspace_id":      ws,
-		"agent_id":          testutil.Raw("gen_random_uuid()"),
+		"agent_id":          zbsFixtureAgent(t, fx, ws, member),
 		"channel_type":      string(TypeTelegram),
 		"installer_user_id": member,
 	})
@@ -121,6 +121,11 @@ func TestRedeemAndBindCannotTakeAnotherUsersTelegramID(t *testing.T) {
 	}
 	other := b.fx.User(t, "telegram-second", fmt.Sprintf("second-%d@example.test", time.Now().UnixNano()))
 	b.fx.Member(t, uuidString(b.workspaceID), other, "member")
+	// Allow invocation so the attempted takeover reaches binding ownership.
+	b.fx.Exec(t, `UPDATE agent SET permission_mode = 'public_to' WHERE id =
+		(SELECT agent_id FROM channel_installation WHERE id = $1)`, uuidString(b.installationID))
+	b.fx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id)
+		SELECT agent_id, 'member', $2::uuid FROM channel_installation WHERE id = $1`, uuidString(b.installationID), other)
 	raw := b.mint(t, "1003")
 	if _, err := b.svc.RedeemAndBind(context.Background(), raw, mustUUID(t, other)); !errors.Is(err, ErrBindingAlreadyAssigned) {
 		t.Fatalf("second user err = %v", err)

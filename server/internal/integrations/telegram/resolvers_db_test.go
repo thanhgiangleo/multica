@@ -43,7 +43,7 @@ func newResolverFixture(t *testing.T) resolverFixture {
 	memberID := fx.Member(t, ws, user, "member")
 	inst := fx.Insert(t, "channel_installation", testutil.Cols{
 		"workspace_id":      ws,
-		"agent_id":          testutil.Raw("gen_random_uuid()"),
+		"agent_id":          zbsFixtureAgent(t, fx, ws, user),
 		"channel_type":      string(TypeTelegram),
 		"installer_user_id": user,
 		"config":            fmt.Sprintf(`{"app_id":%q}`, botID),

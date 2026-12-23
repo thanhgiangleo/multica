@@ -218,6 +218,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"zbs_zalo_guest_grant":                workspaceDelete,
 	"zbs_zalo_guest_attempt":              workspaceDeleteKeep, // Global fixed-window hash gate; no workspace ID or identity.
 	"zbs_zalo_update_inbox":               workspaceDelete,
+	"zbs_agent_connection_request":        workspaceDelete,
 	"schema_migrations_zbs":               workspaceDeleteKeep,
 }
 
