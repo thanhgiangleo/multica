@@ -57,6 +57,7 @@
     "./dashboard": "./dashboard/index.ts",
     "./terminal": "./terminal/index.ts",
     "./zbs/vpn-monitor": "./zbs/vpn-monitor.tsx",
+    "./zbs/locales": "./zbs/locales.ts",
     "./squads": "./squads/index.ts",
     "./squads/components": "./squads/components/index.ts",
     "./workspace/workspace-avatar": "./workspace/workspace-avatar.tsx",

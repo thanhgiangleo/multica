@@ -3,6 +3,7 @@
 import type { ComponentType, ReactNode } from "react";
 import dynamic from "next/dynamic";
 import type { LocaleResources, SupportedLocale } from "@multica/core/i18n";
+import { addZbsResources } from "@multica/views/zbs/locales"; // zbs
 
 export interface LocaleBundleProps {
   children: (resources: Record<string, LocaleResources>) => ReactNode;
@@ -27,5 +28,12 @@ export function LocaleBundle({
   children,
 }: { locale: SupportedLocale } & LocaleBundleProps) {
   const Bundle = BUNDLES[locale];
-  return <Bundle>{children}</Bundle>;
+  return (
+    <Bundle>
+      {(resources) => {
+        addZbsResources(resources); // zbs: per-language bundles skip the fork namespace
+        return children(resources);
+      }}
+    </Bundle>
+  );
 }
