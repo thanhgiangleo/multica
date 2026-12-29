@@ -77,6 +77,9 @@ export function WorkflowPage() {
   const running = runs.some((x) => taskState(x.status) === "running");
   const events = buildActivity(runs, timeline);
 
+  // Where the work stands: the newest thing anyone wrote.
+  const latest = events.findLast((e) => (e.type === "run" && e.output) || e.type === "comment");
+
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -160,7 +163,23 @@ export function WorkflowPage() {
                 </div>
               ))}
             </dl>
-            {steps.length > 0 && <StageStrip steps={steps} runs={runs} />}
+            {latest && (
+              <p className="line-clamp-3 rounded-md bg-muted px-3 py-2 text-body">
+                <span className="font-semibold">
+                  {t(($) => $.workflow.latest, {
+                    who: latest.type === "run" ? agentName(latest.run.agent_id) : latest.kind === "human" ? memberName(latest.actorId) : agentName(latest.actorId),
+                    at: new Date(latest.at).toLocaleString(),
+                  })}
+                </span>{" "}
+                {latest.type === "run" ? latest.output : latest.type === "comment" ? latest.text : ""}
+              </p>
+            )}
+            {steps.length > 0 && (
+              <div className="space-y-1">
+                <StageStrip steps={steps} runs={runs} />
+                <p className="text-caption text-muted-foreground">{t(($) => $.workflow.tracked_hint)}</p>
+              </div>
+            )}
           </section>
         )}
         <Tabs defaultValue="activity">
