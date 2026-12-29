@@ -12,6 +12,7 @@ import {
   saveWorkflow, workflowOptions, workflowProjectsOptions, workflowTaskModelsOptions, type WorkflowStep, type WorkflowTaskModel,
 } from "@multica/core/zbs";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
 import { cn } from "@multica/ui/lib/utils";
 import { ModelDropdown } from "../agents/components/model-dropdown";
@@ -20,47 +21,16 @@ import { useT } from "../i18n";
 import { PageHeader } from "../layout/page-header";
 import { estimateCost } from "../runtimes/utils";
 import {
-  actualModel, byCreation, durationSeconds, formatDuration, modelMismatch, stepsFromRuns, taskState, toCSV, tokens,
+  actualModel, byCreation, durationSeconds, formatDuration, modelMismatch, newStep, stepsFromRuns, taskState, toCSV, tokens,
   type StepState,
 } from "./workflow-model";
+import { useStateLabel, WorkflowDiagram } from "./workflow-diagram";
 
 const SELECT = "h-8 min-w-0 rounded-md border border-input bg-background px-2 text-body";
-const NODE: Record<StepState, string> = {
-  idle: "border-dashed bg-muted",
-  queued: "border-warning bg-warning-soft",
-  running: "border-info bg-info-soft ring-2 ring-info",
-  done: "border-success/60 bg-success-soft",
-  failed: "border-destructive/60 bg-destructive-soft",
+const PILL: Record<StepState, string> = {
+  idle: "bg-muted", queued: "bg-warning-soft", running: "bg-info-soft", done: "bg-success-soft", failed: "bg-destructive-soft",
   cancelled: "bg-muted",
 };
-const DOT: Record<StepState, string> = {
-  idle: "bg-muted-foreground", queued: "bg-warning", running: "bg-info", done: "bg-success", failed: "bg-destructive",
-  cancelled: "bg-muted-foreground",
-};
-
-function useStateLabel() {
-  const { t } = useT("zbs");
-  return (state: StepState) => ({
-    idle: t(($) => $.workflow.idle), queued: t(($) => $.workflow.queued), running: t(($) => $.workflow.running),
-    done: t(($) => $.workflow.done), failed: t(($) => $.workflow.failed), cancelled: t(($) => $.workflow.cancelled),
-  })[state];
-}
-
-/** The arrow between two steps; dashes travel along it while the next step works. */
-function Connector({ active, reached }: { active: boolean; reached: boolean }) {
-  return (
-    <svg viewBox="0 0 48 16" className="h-4 w-12 shrink-0 self-center" aria-hidden="true">
-      <line
-        x1="0" y1="8" x2="38" y2="8" strokeWidth="2"
-        strokeDasharray={active || !reached ? "6 4" : undefined}
-        className={active ? "stroke-info" : reached ? "stroke-success" : "stroke-border"}
-      >
-        {active && <animate attributeName="stroke-dashoffset" from="20" to="0" dur="0.8s" repeatCount="indefinite" />}
-      </line>
-      <path d="M38 3 L47 8 L38 13 Z" className={active ? "fill-info" : reached ? "fill-success" : "fill-border"} />
-    </svg>
-  );
-}
 
 export function WorkflowPage() {
   const { t } = useT("zbs");
@@ -69,7 +39,7 @@ export function WorkflowPage() {
   const stateLabel = useStateLabel();
   const [projectChoice, setProject] = useState("");
   const [issueChoice, setIssue] = useState("");
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(0);
   const [draft, setDraft] = useState<{ project: string; base: number; steps: WorkflowStep[] } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -120,13 +90,15 @@ export function WorkflowPage() {
     setError("");
     setDraft({ project, base: editing?.base ?? current?.version ?? 0, steps: next });
   };
-  const patchStep = (agentId: string, patch: Partial<WorkflowStep>) =>
-    change(steps.map((s) => (s.agent_id === agentId ? { ...s, ...patch } : s)));
-  const move = (index: number, by: number) => {
+  const chosenIndex = Math.max(0, Math.min(selected, steps.length - 1));
+  const patchStep = (patch: Partial<WorkflowStep>) =>
+    change(steps.map((step, i) => (i === chosenIndex ? { ...step, ...patch } : step)));
+  const move = (by: number) => {
     const next = [...steps];
-    const [item] = next.splice(index, 1);
-    if (item) next.splice(index + by, 0, item);
+    const [item] = next.splice(chosenIndex, 1);
+    if (item) next.splice(chosenIndex + by, 0, item);
     change(next);
+    setSelected(chosenIndex + by);
   };
   const save = async () => {
     setSaving(true);
@@ -142,9 +114,14 @@ export function WorkflowPage() {
     }
   };
 
-  const chosen = steps.find((s) => s.agent_id === selected) ?? steps[0];
+  const chosen = steps[chosenIndex];
   const chosenRuntime = chosen ? agentById.get(chosen.agent_id)?.runtime_id : undefined;
-  const latest = (agentId: string) => runs.filter((x) => x.agent_id === agentId);
+  const modelOf = (step: WorkflowStep) => step.model || agentById.get(step.agent_id)?.model || t(($) => $.workflow.default_model);
+  const unused = agents.filter((a) => !a.archived_at && !steps.some((step) => step.agent_id === a.id));
+  const add = (step: WorkflowStep) => {
+    change([...steps, step]);
+    setSelected(steps.length);
+  };
 
   const exportCSV = () => {
     const header = [
@@ -169,51 +146,6 @@ export function WorkflowPage() {
     link.download = `workflow-audit-${issues.find((i) => i.id === issue)?.identifier ?? issue}.csv`;
     link.click();
     URL.revokeObjectURL(url);
-  };
-
-  const node = (step: WorkflowStep, index: number) => {
-    const mine = latest(step.agent_id);
-    const last = mine.at(-1);
-    const state: StepState = last ? taskState(last.status) : "idle";
-    const used = last ? actualModel(last) : "";
-    const spent = mine.reduce((sum, x) => sum + durationSeconds(x, now), 0);
-    const total = mine.reduce((sum, x) => sum + tokens(x).input + tokens(x).output, 0);
-    return (
-      <li key={step.agent_id} className="flex">
-        {index > 0 && <Connector active={state === "running" || state === "queued"} reached={mine.length > 0} />}
-        <button
-          type="button"
-          aria-pressed={chosen?.agent_id === step.agent_id}
-          onClick={() => setSelected(step.agent_id)}
-          className={cn(
-            "flex w-56 shrink-0 flex-col justify-start gap-1 rounded-2xl border p-3 text-left shadow-surface",
-            NODE[state],
-            chosen?.agent_id === step.agent_id && "outline-2 outline-offset-2 outline-ring",
-          )}
-        >
-          <span className="flex items-center gap-2">
-            <span aria-hidden="true" className="relative flex size-2.5 shrink-0">
-              {state === "running" && <span className={cn("absolute inset-0 rounded-full opacity-60 motion-safe:animate-ping", DOT[state])} />}
-              <span className={cn("relative size-2.5 rounded-full", DOT[state])} />
-            </span>
-            <span className="truncate text-body font-semibold" title={step.name}>{step.name}</span>
-            {mine.length > 1 && <span className="ml-auto shrink-0 rounded-full bg-card px-1.5 text-caption">×{mine.length}</span>}
-          </span>
-          <span className="block truncate text-caption text-muted-foreground">{agentName(step.agent_id)}</span>
-          <span className={cn("block truncate font-mono text-caption", step.model && "font-semibold text-info")}>
-            {step.model || agentById.get(step.agent_id)?.model || t(($) => $.workflow.default_model)}
-            {step.thinking_level && ` · ${step.thinking_level}`}
-          </span>
-          <span className="block truncate text-caption">
-            {stateLabel(state)}
-            {mine.length > 0 && ` · ${formatDuration(spent)} · ${total.toLocaleString()} tok`}
-          </span>
-          {last && used && modelMismatch(last, asked.get(last.id)) && (
-            <span className="block truncate text-caption text-destructive">{t(($) => $.workflow.ran_with, { model: used })}</span>
-          )}
-        </button>
-      </li>
-    );
   };
 
   const runRow = (task: AgentTask) => {
@@ -251,7 +183,7 @@ export function WorkflowPage() {
             aria-label={t(($) => $.workflow.project)}
             className={SELECT}
             value={project}
-            onChange={(e) => { setProject(e.target.value); setIssue(""); setSelected(""); setDraft(null); setError(""); }}
+            onChange={(e) => { setProject(e.target.value); setIssue(""); setSelected(0); setDraft(null); setError(""); }}
           >
             {projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
           </select>
@@ -286,7 +218,23 @@ export function WorkflowPage() {
           {error && <p role="alert" className="text-destructive">{error}</p>}
           {steps.length === 0
             ? <p className="text-muted-foreground">{t(($) => $.workflow.empty)}</p>
-            : <ol className="flex overflow-x-auto p-1">{steps.map(node)}</ol>}
+            : (
+              <WorkflowDiagram
+                steps={steps} runs={runs} asked={asked} modelOf={modelOf} agentName={agentName}
+                selected={chosenIndex} onSelect={setSelected} now={now}
+              />
+            )}
+          {canEdit && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-caption text-muted-foreground">{t(($) => $.workflow.add_step)}</span>
+              <Button size="sm" variant="outline" disabled={unused.length === 0} onClick={() => {
+                const agent = unused[0];
+                if (agent) add(newStep({ kind: "agent", name: agent.name.slice(0, 80), agent_id: agent.id }));
+              }}>{t(($) => $.workflow.kind_agent)}</Button>
+              <Button size="sm" variant="outline" onClick={() => add(newStep({ kind: "human", name: t(($) => $.workflow.kind_human) }))}>{t(($) => $.workflow.kind_human)}</Button>
+              <Button size="sm" variant="outline" onClick={() => add(newStep({ kind: "script", name: t(($) => $.workflow.kind_script) }))}>{t(($) => $.workflow.kind_script)}</Button>
+            </div>
+          )}
           {runs.length > 0 && (
             <div className="space-y-1">
               <h3 className="text-caption text-muted-foreground">{t(($) => $.workflow.path)}</h3>
@@ -294,7 +242,7 @@ export function WorkflowPage() {
                 {runs.map((task, i) => (
                   <li key={task.id} className="flex items-center gap-1">
                     {i > 0 && <span aria-hidden="true" className="text-muted-foreground">→</span>}
-                    <span className={cn("rounded-full border px-2 py-0.5 text-caption", NODE[taskState(task.status)])}>{agentName(task.agent_id)}</span>
+                    <span className={cn("rounded-full border px-2 py-0.5 text-caption", PILL[taskState(task.status)])}>{agentName(task.agent_id)}</span>
                   </li>
                 ))}
               </ol>
@@ -303,46 +251,60 @@ export function WorkflowPage() {
         </section>
         {chosen && canEdit && (
           <section className="grid items-start gap-3 rounded-2xl border bg-card p-4 shadow-surface md:grid-cols-4" aria-label={t(($) => $.workflow.step_settings)}>
+            <div className="flex flex-wrap items-center gap-2 md:col-span-4">
+              <h2 className="text-body font-semibold">{t(($) => $.workflow.step_settings)}{" · "}{chosen.name}</h2>
+              <span className="ml-auto flex gap-2">
+                <Button size="sm" variant="outline" disabled={chosenIndex === 0} onClick={() => move(-1)}>←</Button>
+                <Button size="sm" variant="outline" disabled={chosenIndex === steps.length - 1} onClick={() => move(1)}>→</Button>
+                <Button size="sm" variant="ghost" onClick={() => change(steps.filter((_, i) => i !== chosenIndex))}>{t(($) => $.workflow.remove)}</Button>
+              </span>
+            </div>
             <label className="space-y-1">
-              <span className="text-caption text-muted-foreground">{t(($) => $.workflow.step_name)}</span>
-              <Input value={chosen.name} maxLength={80} onChange={(e) => patchStep(chosen.agent_id, { name: e.target.value })} />
+              <span className="block text-caption text-muted-foreground">{t(($) => $.workflow.step_name)}</span>
+              <Input value={chosen.name} maxLength={80} onChange={(e) => patchStep({ name: e.target.value })} />
             </label>
-            <div className="min-w-0 space-y-1">
-              <ModelDropdown
-                runtimeId={chosenRuntime ?? null}
-                runtimeOnline={runtimes.some((x) => x.id === chosenRuntime && x.status === "online")}
-                value={chosen.model}
-                onChange={(model) => patchStep(chosen.agent_id, { model })}
-                onAutomaticChange={() => {}}
-              />
-              <p className="text-caption text-muted-foreground">{t(($) => $.workflow.model_hint)}</p>
-            </div>
-            <label className="flex flex-col gap-1">
-              <span className="text-caption text-muted-foreground">{t(($) => $.workflow.thinking)}</span>
-              <select className={SELECT} value={chosen.thinking_level} onChange={(e) => patchStep(chosen.agent_id, { thinking_level: e.target.value })}>
-                <option value="">{t(($) => $.workflow.default_model)}</option>
-                {["low", "medium", "high"].map((level) => <option key={level} value={level}>{level}</option>)}
-              </select>
+            <label className="space-y-1">
+              <span className="block text-caption text-muted-foreground">{t(($) => $.workflow.note)}</span>
+              <Input value={chosen.note} maxLength={200} onChange={(e) => patchStep({ note: e.target.value })} />
             </label>
-            <div className="flex items-center gap-2 self-center">
-              <Button size="sm" variant="outline" disabled={steps[0]?.agent_id === chosen.agent_id} onClick={() => move(steps.indexOf(chosen), -1)}>←</Button>
-              <Button size="sm" variant="outline" disabled={steps.at(-1)?.agent_id === chosen.agent_id} onClick={() => move(steps.indexOf(chosen), 1)}>→</Button>
-              <Button size="sm" variant="ghost" onClick={() => change(steps.filter((s) => s.agent_id !== chosen.agent_id))}>{t(($) => $.workflow.remove)}</Button>
-            </div>
-            <label className="flex flex-col gap-1 md:col-span-2">
-              <span className="text-caption text-muted-foreground">{t(($) => $.workflow.add_step)}</span>
-              <select
-                className={SELECT}
-                value=""
-                onChange={(e) => {
-                  if (!e.target.value) return;
-                  change([...steps, { name: agentName(e.target.value).slice(0, 80), agent_id: e.target.value, model: "", thinking_level: "" }]);
-                  setSelected(e.target.value);
-                }}
-              >
-                <option value="">—</option>
-                {agents.filter((a) => !a.archived_at && !steps.some((s) => s.agent_id === a.id)).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
+            <label className="space-y-1">
+              <span className="block text-caption text-muted-foreground">{t(($) => $.workflow.label)}</span>
+              <Input value={chosen.label} maxLength={40} onChange={(e) => patchStep({ label: e.target.value })} />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-caption text-muted-foreground">{t(($) => $.workflow.return_label)}</span>
+              <Input value={chosen.return_label} maxLength={40} onChange={(e) => patchStep({ return_label: e.target.value })} />
+            </label>
+            {chosen.kind === "agent" && (
+              <>
+                <label className="flex flex-col gap-1">
+                  <span className="text-caption text-muted-foreground">{t(($) => $.workflow.kind_agent)}</span>
+                  <select className={SELECT} value={chosen.agent_id} onChange={(e) => patchStep({ agent_id: e.target.value, model: "", thinking_level: "" })}>
+                    {agents.filter((a) => a.id === chosen.agent_id || unused.includes(a)).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </select>
+                </label>
+                <div className="min-w-0 space-y-1">
+                  <ModelDropdown
+                    runtimeId={chosenRuntime ?? null}
+                    runtimeOnline={runtimes.some((x) => x.id === chosenRuntime && x.status === "online")}
+                    value={chosen.model}
+                    onChange={(model) => patchStep({ model })}
+                    onAutomaticChange={() => {}}
+                  />
+                  <p className="text-caption text-muted-foreground">{t(($) => $.workflow.model_hint)}</p>
+                </div>
+                <label className="flex flex-col gap-1">
+                  <span className="text-caption text-muted-foreground">{t(($) => $.workflow.thinking)}</span>
+                  <select className={SELECT} value={chosen.thinking_level} onChange={(e) => patchStep({ thinking_level: e.target.value })}>
+                    <option value="">{t(($) => $.workflow.default_model)}</option>
+                    {["low", "medium", "high"].map((level) => <option key={level} value={level}>{level}</option>)}
+                  </select>
+                </label>
+              </>
+            )}
+            <label className="flex items-center gap-2 md:col-span-4">
+              <Checkbox checked={chosen.parallel} disabled={chosenIndex === 0} onCheckedChange={(value) => patchStep({ parallel: value === true })} />
+              <span className="text-caption">{t(($) => $.workflow.parallel)}</span>
             </label>
           </section>
         )}
@@ -376,7 +338,7 @@ export function WorkflowPage() {
                 {" · "}{new Date(v.created_at).toLocaleString()}
                 {" · "}{members.find((m) => m.user_id === v.actor_id)?.name ?? v.actor_id.slice(0, 8)}
                 <span className="block font-mono text-muted-foreground">
-                  {v.steps.map((s) => `${s.name} [${s.model || t(($) => $.workflow.default_model)}${s.thinking_level ? ` · ${s.thinking_level}` : ""}]`).join(" → ")}
+                  {v.steps.map((s) => (s.kind === "agent" ? `${s.name} [${s.model || t(($) => $.workflow.default_model)}${s.thinking_level ? ` · ${s.thinking_level}` : ""}]` : s.name)).join(" → ")}
                 </span>
               </li>
             ))}

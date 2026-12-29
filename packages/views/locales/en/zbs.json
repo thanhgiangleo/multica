@@ -211,6 +211,15 @@
     "cost_hint": "Cost is an estimate from token counts and list prices, not a bill.",
     "history": "Change history",
     "no_history": "No saved version yet.",
-    "no_projects": "No project has workflows enabled."
+    "no_projects": "No project has workflows enabled.",
+    "kind_agent": "Agent",
+    "kind_human": "Human",
+    "kind_script": "Script",
+    "lane_script": "no AI",
+    "lane_human": "approval, decision",
+    "note": "Description",
+    "label": "Arrow label in",
+    "return_label": "Return arrow label",
+    "parallel": "Same stage as the previous step"
   }
 }

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	maxWorkflowSteps    = 20
+	maxWorkflowSteps    = 30
 	maxWorkflowVersions = 100
 )
 
@@ -174,7 +174,9 @@ func (h *Handler) SaveWorkflow(w http.ResponseWriter, r *http.Request) {
 	if len(versions) > 0 {
 		current = versions[0].Version
 		for _, step := range versions[0].Steps {
-			previous[step.AgentID] = step
+			if step.AgentID != "" {
+				previous[step.AgentID] = step
+			}
 		}
 	}
 	if req.BaseVersion != current {
@@ -186,10 +188,25 @@ func (h *Handler) SaveWorkflow(w http.ResponseWriter, r *http.Request) {
 	for i := range req.Steps {
 		step := &req.Steps[i]
 		step.Name, step.Model = strings.TrimSpace(step.Name), strings.TrimSpace(step.Model)
+		step.Note, step.Label, step.ReturnLabel = strings.TrimSpace(step.Note), strings.TrimSpace(step.Label), strings.TrimSpace(step.ReturnLabel)
+		if step.Kind == "" {
+			step.Kind = "agent"
+		}
+		if step.Name == "" || len(step.Name) > 80 || len(step.Note) > 200 || len(step.Label) > 40 || len(step.ReturnLabel) > 40 {
+			handler.WriteError(w, http.StatusBadRequest, "each step needs a short name")
+			return
+		}
+		if step.Kind == "human" || step.Kind == "script" {
+			if step.AgentID != "" || step.Model != "" || step.ThinkingLevel != "" {
+				handler.WriteError(w, http.StatusBadRequest, "only agent steps take an agent or model")
+				return
+			}
+			continue
+		}
 		agentID, err := uuid.Parse(step.AgentID)
-		if err != nil || seen[agentID.String()] || step.Name == "" || len(step.Name) > 80 || len(step.Model) > 200 ||
+		if step.Kind != "agent" || err != nil || seen[agentID.String()] || len(step.Model) > 200 ||
 			!slices.Contains(workflowThinkingLevels, step.ThinkingLevel) {
-			handler.WriteError(w, http.StatusBadRequest, "each step needs a name and its own agent")
+			handler.WriteError(w, http.StatusBadRequest, "each agent step needs its own agent")
 			return
 		}
 		step.AgentID = agentID.String()

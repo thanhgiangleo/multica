@@ -4,8 +4,13 @@ import { api } from "../api";
 import { parseWithFallback } from "../api/schema";
 
 const step = z.object({
+  kind: z.enum(["agent", "human", "script"]).catch("agent"),
   name: z.string(),
-  agent_id: z.string(),
+  note: z.string().catch(""),
+  label: z.string().catch(""),
+  return_label: z.string().catch(""),
+  parallel: z.boolean().catch(false),
+  agent_id: z.string().catch(""),
   model: z.string().catch(""),
   thinking_level: z.string().catch(""),
 });

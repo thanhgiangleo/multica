@@ -11,6 +11,36 @@ export function taskState(status: string): StepState {
   return "queued";
 }
 
+export function newStep(patch: Partial<WorkflowStep> & Pick<WorkflowStep, "kind" | "name">): WorkflowStep {
+  return { note: "", label: "", return_label: "", parallel: false, agent_id: "", model: "", thinking_level: "", ...patch };
+}
+
+export type Lane = { key: string; kind: WorkflowStep["kind"]; model: string };
+
+/** Columns are stages in order; rows are who runs them: scripts, one row per agent model, humans. */
+export function layout(steps: WorkflowStep[], modelOf: (step: WorkflowStep) => string) {
+  const laneKey = (step: WorkflowStep) => (step.kind === "agent" ? `agent:${modelOf(step)}` : step.kind);
+  const models = [...new Set(steps.filter((s) => s.kind === "agent").map(modelOf))].sort();
+  const lanes: Lane[] = [
+    ...(steps.some((s) => s.kind === "script") ? [{ key: "script", kind: "script" as const, model: "" }] : []),
+    ...models.map((model) => ({ key: `agent:${model}`, kind: "agent" as const, model })),
+    ...(steps.some((s) => s.kind === "human") ? [{ key: "human", kind: "human" as const, model: "" }] : []),
+  ];
+  let column = -1;
+  const taken = new Set<string>();
+  const nodes = steps.map((step) => {
+    const lane = laneKey(step);
+    // Two boxes cannot share a cell, so a clash starts a new column.
+    if (column < 0 || !step.parallel || taken.has(lane)) {
+      column += 1;
+      taken.clear();
+    }
+    taken.add(lane);
+    return { step, column, row: lanes.findIndex((l) => l.key === lane) };
+  });
+  return { lanes, nodes, columns: column + 1 };
+}
+
 export function byCreation(tasks: AgentTask[]) {
   return [...tasks].sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
@@ -22,7 +52,7 @@ export function stepsFromRuns(tasks: AgentTask[], agentName: (id: string) => str
   for (const task of byCreation(tasks)) {
     if (!task.agent_id || seen.has(task.agent_id)) continue;
     seen.add(task.agent_id);
-    steps.push({ name: agentName(task.agent_id).slice(0, 80), agent_id: task.agent_id, model: "", thinking_level: "" });
+    steps.push(newStep({ kind: "agent", name: agentName(task.agent_id).slice(0, 80), agent_id: task.agent_id }));
   }
   return steps;
 }

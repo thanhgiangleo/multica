@@ -62,8 +62,11 @@ func TestWorkflow(t *testing.T) {
 	call(http.MethodPut, url, testUserID, "", body(0, "test/model-a"), http.StatusOK)
 	call(http.MethodPut, url, testUserID, "", body(0, "test/model-b"), http.StatusConflict)
 	call(http.MethodPut, url, testUserID, "", body(1, "test/model-b"), http.StatusOK)
+	// Human and script steps take part without an agent or a model.
+	call(http.MethodPut, url, testUserID, "", `{"base_version":2,"steps":[{"kind":"script","name":"Collect","model":"x"}]}`, http.StatusBadRequest)
+	call(http.MethodPut, url, testUserID, "", `{"base_version":2,"steps":[{"kind":"script","name":"Collect"},{"kind":"human","name":"Approve","label":"ok","return_label":"redo"},{"kind":"agent","name":"Review","agent_id":"`+agent+`","model":"test/model-b","thinking_level":"high","parallel":true}]}`, http.StatusOK)
 	got := call(http.MethodGet, url, testUserID, "", "", http.StatusOK)
-	if !strings.Contains(got, `"version":2`) || !strings.Contains(got, "test/model-a") {
+	if !strings.Contains(got, `"version":3`) || !strings.Contains(got, "test/model-a") {
 		t.Fatalf("history missing: %s", got)
 	}
 }

@@ -11,13 +11,21 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// ZBSWorkflowStep is one agent's place in a project's workflow. An empty model
-// or thinking level keeps the agent's own setting.
+// ZBSWorkflowStep is one box of a project's workflow, run by an agent, a human
+// or a script. Only agent steps may name an agent, model or thinking level; an
+// empty model or thinking level keeps the agent's own setting.
 type ZBSWorkflowStep struct {
+	Kind          string `json:"kind"`
 	Name          string `json:"name"`
+	Note          string `json:"note"`
 	AgentID       string `json:"agent_id"`
 	Model         string `json:"model"`
 	ThinkingLevel string `json:"thinking_level"`
+	// Label names the hand-off into this step, ReturnLabel the way back to the
+	// previous one, and Parallel puts the step in the previous step's stage.
+	Label       string `json:"label"`
+	ReturnLabel string `json:"return_label"`
+	Parallel    bool   `json:"parallel"`
 }
 
 // ZBSWorkflowProjects is the allowlist of projects that may use workflows,
