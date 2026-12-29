@@ -70,7 +70,9 @@ export function WorkflowDiagram({ steps, runs, asked, modelOf, agentName, select
       d: `M${left(from.column) + WIDTH} ${top(from.row) + HEIGHT / 2} H${elbow} V${y2} H${x2 - 1}`,
       live, back: false, label: i === 0 ? to.step.label : "", x: elbow, y: y2 - 6,
     }));
-    const target = previous[0];
+    // Work goes back to the last agent that had it, past any script or approval.
+    const earlier = nodes.filter((from) => from.column < to.column);
+    const target = earlier.findLast((from) => from.step.kind === "agent") ?? previous[0];
     if (!to.step.return_label || !target) return forward;
     // The way back runs under both boxes, in the gap between lanes.
     const bottom = Math.max(top(to.row), top(target.row)) + HEIGHT + 10;
