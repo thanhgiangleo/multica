@@ -1,4 +1,4 @@
-import type { AgentTask } from "@multica/core/types";
+import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import type { WorkflowStep, WorkflowTaskModel } from "@multica/core/zbs";
 
 export type StepState = "idle" | "running" | "queued" | "done" | "failed" | "cancelled";
@@ -99,4 +99,47 @@ export function toCSV(rows: (string | number)[][]) {
     return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replaceAll('"', '""')}"`;
   };
   return rows.map((row) => row.map(cell).join(",")).join("\r\n");
+}
+
+/** One colour per step type, the same in every workflow and every view. */
+export const STEP_STYLE: Record<WorkflowStep["kind"], { card: string; text: string }> = {
+  agent: { card: "border-brand bg-brand/10", text: "text-brand" },
+  human: { card: "border-warning bg-warning-soft", text: "text-warning" },
+  script: { card: "border-category bg-category-soft", text: "text-category" },
+};
+
+export type ActivityEvent = { id: string; at: string; kind: WorkflowStep["kind"] } & (
+  | { type: "run"; run: AgentTask; output: string }
+  | { type: "comment"; actorId: string; text: string }
+  | { type: "status"; actorId: string; from: string; to: string }
+);
+
+export function plainText(markdown: string) {
+  return markdown.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[#>\s-]+|[*`]/gm, "").trim();
+}
+
+/** What happened on an issue, oldest first: each agent run with what it wrote, and what people and the system did. */
+export function buildActivity(runs: AgentTask[], timeline: TimelineEntry[]): ActivityEvent[] {
+  const output = new Map<string, string>();
+  const known = new Set(runs.map((run) => run.id));
+  const events: ActivityEvent[] = [];
+  for (const entry of timeline) {
+    const actorId = entry.actor_id;
+    const kind = entry.actor_type === "member" ? "human" : entry.actor_type === "agent" ? "agent" : "script";
+    if (entry.type === "comment") {
+      const task = (entry as { source_task_id?: string | null }).source_task_id;
+      const text = plainText(entry.content ?? "");
+      if (!text) continue;
+      // A run's own comments belong to its card; the last one is its result.
+      if (task && known.has(task)) output.set(task, text);
+      else events.push({ id: entry.id, at: entry.created_at, kind, type: "comment", actorId, text });
+    } else if (entry.action === "status_changed") {
+      const { from, to } = (entry.details ?? {}) as { from?: string; to?: string };
+      if (to) events.push({ id: entry.id, at: entry.created_at, kind, type: "status", actorId, from: from ?? "", to });
+    }
+  }
+  for (const run of runs) {
+    events.push({ id: run.id, at: run.started_at ?? run.created_at, kind: "agent", type: "run", run, output: output.get(run.id) ?? "" });
+  }
+  return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }

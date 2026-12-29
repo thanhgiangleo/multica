@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AgentTask } from "@multica/core/types";
-import { layout, modelMismatch, newStep, stepsFromRuns, toCSV } from "./workflow-model";
+import { buildActivity, layout, modelMismatch, newStep, stepsFromRuns, toCSV } from "./workflow-model";
 
 const task = (agent_id: string, created_at: string, model = "") =>
   ({ id: created_at, agent_id, created_at, usage: model ? [{ model }] : [] }) as unknown as AgentTask;
@@ -21,6 +21,16 @@ describe("workflow model", () => {
     expect(lanes.map((l) => l.kind)).toEqual(["script", "agent", "human"]);
     expect(nodes.map((n) => [n.column, n.row])).toEqual([[0, 0], [0, 1], [1, 2]]);
     expect(columns).toBe(2);
+  });
+
+  it("folds a run's own comments into its card and keeps people's actions", () => {
+    const events = buildActivity([task("a", "2026-01-01T00:00:00Z")], [
+      { type: "comment", id: "c1", actor_type: "agent", actor_id: "a", created_at: "2026-01-01T00:01:00Z", content: "**done**", source_task_id: "2026-01-01T00:00:00Z" },
+      { type: "comment", id: "c2", actor_type: "member", actor_id: "u", created_at: "2026-01-01T00:02:00Z", content: "ok" },
+      { type: "activity", id: "s", actor_type: "system", actor_id: "", created_at: "2025-12-31T00:00:00Z", action: "status_changed", details: { from: "todo", to: "done" } },
+    ] as never);
+    expect(events.map((e) => [e.type, e.kind])).toEqual([["status", "script"], ["run", "agent"], ["comment", "human"]]);
+    expect(events[1]).toMatchObject({ output: "done" });
   });
 
   it("flags a run that used a different model than asked", () => {

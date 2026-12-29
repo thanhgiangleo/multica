@@ -132,7 +132,7 @@ export function VPNMonitorPage() {
       >
         <p className="flex items-center gap-2">
           <span aria-hidden="true" className="relative flex size-2.5 shrink-0">
-            {!old && down && <span className="absolute inset-0 rounded-full bg-destructive opacity-60 motion-safe:animate-ping" />}
+            {!old && (up || down) && <span className={cn("absolute inset-0 rounded-full opacity-60 motion-safe:animate-ping", LAMP[target.state])} />}
             <span className={cn("relative size-2.5 rounded-full", old ? "bg-muted-foreground" : (LAMP[target.state] ?? "bg-muted-foreground"))} />
           </span>
           <span className="truncate font-mono font-medium" title={target.label}>{who}</span>

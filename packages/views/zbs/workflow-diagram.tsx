@@ -7,7 +7,7 @@ import { Bot, SquareTerminal, User } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import {
-  actualModel, durationSeconds, formatDuration, layout, modelMismatch, taskState, type StepState,
+  actualModel, durationSeconds, formatDuration, layout, modelMismatch, STEP_STYLE, taskState, type StepState,
 } from "./workflow-model";
 
 const GUTTER = 132;
@@ -17,10 +17,6 @@ const LANE = 132;
 const HEIGHT = 108;
 const HEADER = 28;
 
-const BORDER: Record<StepState, string> = {
-  idle: "border-border", queued: "border-warning", running: "border-info ring-2 ring-info", done: "border-success",
-  failed: "border-destructive", cancelled: "border-border",
-};
 const DOT: Record<StepState, string> = {
   idle: "bg-muted-foreground", queued: "bg-warning", running: "bg-info", done: "bg-success", failed: "bg-destructive",
   cancelled: "bg-muted-foreground",
@@ -143,7 +139,6 @@ export function WorkflowDiagram({ steps, runs, asked, modelOf, agentName, select
             const history = mine(step);
             const last = history.at(-1);
             const current = state(step);
-            const human = step.kind === "human";
             const Icon = ICON[step.kind];
             const spent = history.reduce((sum, x) => sum + durationSeconds(x, now), 0);
             const wrong = last && modelMismatch(last, asked.get(last.id));
@@ -156,14 +151,14 @@ export function WorkflowDiagram({ steps, runs, asked, modelOf, agentName, select
                   title={step.kind === "agent" ? agentName(step.agent_id) : step.note}
                   className={cn(
                     "flex size-full flex-col gap-0.5 overflow-hidden border-2 p-2 text-left shadow-surface",
-                    human && "rounded-2xl border-foreground bg-foreground text-background",
-                    step.kind === "script" && "rounded-md border-dashed border-muted-foreground bg-background",
-                    step.kind === "agent" && cn("rounded-xl bg-card", BORDER[current]),
+                    "rounded-xl",
+                    STEP_STYLE[step.kind].card,
+                    current === "running" && "ring-2 ring-info",
                     selected === index && "outline-2 outline-offset-2 outline-ring",
                   )}
                 >
                   <span className="flex items-center gap-1 text-caption font-semibold">
-                    <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                    <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", STEP_STYLE[step.kind].text)} />
                     {kindLabel[step.kind]}
                     {step.kind === "agent" && history.length > 0 && (
                       <span className="ml-auto flex items-center gap-1">
@@ -176,7 +171,7 @@ export function WorkflowDiagram({ steps, runs, asked, modelOf, agentName, select
                     )}
                   </span>
                   <span className="truncate text-body font-semibold">{step.name}</span>
-                  <span className={cn("line-clamp-2 text-caption", human ? "opacity-80" : "text-muted-foreground")}>
+                  <span className="line-clamp-2 text-caption text-muted-foreground">
                     {step.note || (step.kind === "agent" ? agentName(step.agent_id) : "")}
                   </span>
                   {step.kind === "agent" && (
