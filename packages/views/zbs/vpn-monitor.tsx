@@ -20,24 +20,25 @@ const STALE_SECONDS = 9 * 60;
 const LAMP: Record<string, string> = { connected: "bg-success", disconnected: "bg-destructive" };
 const TILE: Record<string, string> = {
   connected: "border-success/25 bg-success-soft",
-  disconnected: "border-destructive/60 bg-destructive-soft shadow-surface",
+  disconnected: "border-destructive/60 bg-card shadow-surface",
 };
 const GRID = "grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 2xl:grid-cols-8";
 
 /** Share of machines per state, drawn as one ring. */
-function Ring({ up, down, total, stale }: { up: number; down: number; total: number; stale: boolean }) {
+function Ring({ up, down, total, stale, label }: { up: number; down: number; total: number; stale: boolean; label: string }) {
   const share = total ? (up / total) * 100 : 0;
   const downShare = total ? (down / total) * 100 : 0;
   const circle = { cx: 21, cy: 21, r: 15.915, fill: "none", strokeWidth: 4.5 };
   return (
     <div className="relative size-32 shrink-0">
       <svg viewBox="0 0 42 42" className="size-full -rotate-90" aria-hidden="true">
-        <circle {...circle} className="stroke-muted" />
+        <circle {...circle} className={stale ? "stroke-muted" : "stroke-warning"} />
         <circle {...circle} className={stale ? "stroke-muted-foreground" : "stroke-success"} strokeDasharray={`${share} ${100 - share}`} />
         <circle {...circle} className={stale ? "stroke-muted-foreground" : "stroke-destructive"} strokeDasharray={`${downShare} ${100 - downShare}`} strokeDashoffset={-share} />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         <span className="font-mono text-2xl font-semibold tabular-nums">{Math.floor(share)}%</span>
+        <span className="max-w-20 text-center text-muted-foreground text-caption leading-tight">{label}</span>
       </div>
     </div>
   );
@@ -114,7 +115,7 @@ export function VPNMonitorPage() {
   const tile = (target: Target) => {
     const up = target.state === "connected";
     const down = target.state === "disconnected";
-    const name = target.label.startsWith(`${target.group}/`) && !down ? target.label.slice(target.group.length + 1) : target.label;
+    const name = target.label.startsWith(`${target.group}/`) ? target.label.slice(target.group.length + 1) : target.label;
     return (
       <li
         key={target.label}
@@ -184,7 +185,7 @@ export function VPNMonitorPage() {
               <p role="status" className="rounded-xl bg-warning-soft p-3 text-warning">{t(($) => $.vpn_monitor.incomplete, { sources: snapshot.incomplete.join(", ") })}</p>
             )}
             <div className="flex flex-col items-center gap-5 rounded-2xl border bg-card p-5 shadow-surface lg:flex-row">
-              <Ring up={connected} down={down.length} total={targets.length} stale={stale} />
+              <Ring up={connected} down={down.length} total={targets.length} stale={stale} label={stale ? t(($) => $.vpn_monitor.unmeasured) : t(($) => $.vpn_monitor.connected)} />
               <div className="w-full min-w-0 flex-1 space-y-4">
                 <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
                   {counters.map((c) => (
@@ -213,7 +214,15 @@ export function VPNMonitorPage() {
                 aria-label={t(($) => $.vpn_monitor.attention)}
               >
                 <h2 className={cn("text-body font-semibold", !stale && "text-destructive")}>{t(($) => $.vpn_monitor.attention)} ({down.length})</h2>
-                <ul className={cn(GRID, "rounded-xl bg-card p-2")}>{down.map(tile)}</ul>
+                {groups.map((group) => {
+                  const rows = down.filter((x) => x.group === group);
+                  return rows.length === 0 ? null : (
+                    <div key={group} className="space-y-1">
+                      <h3 className="text-muted-foreground text-caption">{group}</h3>
+                      <ul className={GRID}>{rows.map(tile)}</ul>
+                    </div>
+                  );
+                })}
               </section>
             )}
             {groups.map((group) => {
