@@ -32,6 +32,19 @@ export type WorkflowTaskModel = z.infer<typeof taskModels>["runs"][number];
 
 const base = (workspace: string) => `/api/workspaces/${encodeURIComponent(workspace)}/zbs`;
 
+export function workflowProjectsOptions(workspace: string) {
+  return queryOptions({
+    queryKey: ["zbs-workflow-projects", workspace],
+    queryFn: async () => {
+      const raw = await api.zbsRequest<unknown>(`${base(workspace)}/workflows`);
+      return parseWithFallback<{ project_ids: string[] }>(raw, z.object({ project_ids: z.array(z.string()) }), { project_ids: [] }, {
+        endpoint: "GET ZBS workflow projects",
+      }).project_ids;
+    },
+    enabled: Boolean(workspace),
+  });
+}
+
 export function workflowOptions(workspace: string, project: string) {
   return queryOptions({
     queryKey: ["zbs-workflow", workspace, project],

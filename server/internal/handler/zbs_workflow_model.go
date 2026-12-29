@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"os"
+	"slices"
+	"strings"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -15,6 +18,18 @@ type ZBSWorkflowStep struct {
 	AgentID       string `json:"agent_id"`
 	Model         string `json:"model"`
 	ThinkingLevel string `json:"thinking_level"`
+}
+
+// ZBSWorkflowProjects is the allowlist of projects that may use workflows,
+// from MULTICA_ZBS_WORKFLOW_PROJECTS. Unset means none.
+func ZBSWorkflowProjects() []string {
+	ids := []string{}
+	for _, id := range strings.Split(os.Getenv("MULTICA_ZBS_WORKFLOW_PROJECTS"), ",") {
+		if id = strings.ToLower(strings.TrimSpace(id)); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // zbsApplyWorkflowModel gives a run the model its project's workflow asks of
@@ -48,6 +63,9 @@ func (h *Handler) zbsApplyWorkflowModel(ctx context.Context, task *db.AgentTaskQ
 		if !isNotFound(err) {
 			slog.Warn("zbs workflow: read workflow", "task_id", uuidToString(task.ID), "error", err)
 		}
+		return
+	}
+	if !slices.Contains(ZBSWorkflowProjects(), projectID) {
 		return
 	}
 	var steps []ZBSWorkflowStep

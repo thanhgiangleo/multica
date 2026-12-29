@@ -43,6 +43,12 @@ func TestZBSWorkflowModelAtClaim(t *testing.T) {
 		return id
 	}
 	first, second, plain := dbfx.Project(t, "wf one"), dbfx.Project(t, "wf two"), dbfx.Project(t, "wf none")
+	off := dbfx.Project(t, "wf off")
+	t.Setenv("MULTICA_ZBS_WORKFLOW_PROJECTS", first+","+second+","+plain)
+	save(off, 1, "test/model-z")
+	if got, _ := claim(newTask(off)); got != "test/default" {
+		t.Fatalf("project outside the allowlist = %q", got)
+	}
 	save(first, 1, "test/model-a")
 	save(second, 1, "test/model-b")
 

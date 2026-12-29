@@ -41,6 +41,13 @@ func TestWorkflow(t *testing.T) {
 		return rec.Body.String()
 	}
 	url := "/zbs/workflows/" + project
+	// Not allowlisted: the project does not exist for this feature.
+	t.Setenv("MULTICA_ZBS_WORKFLOW_PROJECTS", "")
+	call(http.MethodGet, url, testUserID, "", "", http.StatusNotFound)
+	t.Setenv("MULTICA_ZBS_WORKFLOW_PROJECTS", " "+project+" ,not-a-uuid")
+	if got := call(http.MethodGet, "/zbs/workflows", member, "", "", http.StatusOK); !strings.Contains(got, project) {
+		t.Fatalf("allowlisted project missing: %s", got)
+	}
 	body := func(base int, model string) string {
 		return `{"base_version":` + string(rune('0'+base)) + `,"steps":[{"name":"Review","agent_id":"` + agent + `","model":"` + model + `","thinking_level":"high"}]}`
 	}

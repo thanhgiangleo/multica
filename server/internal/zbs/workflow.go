@@ -47,7 +47,7 @@ func (h *Handler) workflowProject(w http.ResponseWriter, r *http.Request) (pgtyp
 	project, err2 := uuid.Parse(chi.URLParam(r, "projectId"))
 	ws := pgtype.UUID{Bytes: workspace, Valid: true}
 	id := pgtype.UUID{Bytes: project, Valid: true}
-	if err1 != nil || err2 != nil {
+	if err1 != nil || err2 != nil || !slices.Contains(handler.ZBSWorkflowProjects(), project.String()) {
 		handler.WriteError(w, http.StatusNotFound, "project not found")
 		return ws, id, false
 	}
@@ -78,6 +78,34 @@ func (h *Handler) workflowVersions(ctx context.Context, project pgtype.UUID) ([]
 		versions = append(versions, v)
 	}
 	return versions, rows.Err()
+}
+
+// ListWorkflowProjects returns the allowlisted projects the caller can see.
+func (h *Handler) ListWorkflowProjects(w http.ResponseWriter, r *http.Request) {
+	ws, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		handler.WriteError(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	hidden, ok := h.HiddenProjects(w, r, ws.String())
+	if !ok {
+		return
+	}
+	ids := []string{}
+	for _, raw := range handler.ZBSWorkflowProjects() {
+		project, err := uuid.Parse(raw)
+		if err != nil {
+			continue
+		}
+		id := pgtype.UUID{Bytes: project, Valid: true}
+		if _, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: id, WorkspaceID: pgtype.UUID{Bytes: ws, Valid: true}}); err != nil {
+			continue
+		}
+		if hidden.CanSeeProject(id) {
+			ids = append(ids, project.String())
+		}
+	}
+	handler.WriteJSON(w, http.StatusOK, map[string]any{"project_ids": ids})
 }
 
 // GetWorkflow returns a project's workflow and its change history, newest first.

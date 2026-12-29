@@ -14,6 +14,7 @@ func Register(r chi.Router, h *Handler, queries *db.Queries) {
 		r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
 		r.Post("/gateway-daily-reports/deliver", h.DeliverGatewayDailyReport)
 		r.With(handler.RequireHumanActor).Get("/zbs/vpn-monitor", h.GetVPNMonitor)
+		r.Get("/zbs/workflows", h.ListWorkflowProjects)
 		r.Get("/zbs/workflows/{projectId}", h.GetWorkflow)
 		r.Get("/zbs/issues/{issueId}/task-models", h.ListWorkflowTaskModels)
 		r.With(handler.RequireHumanActor, middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin")).

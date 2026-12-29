@@ -9,7 +9,7 @@ import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import type { Agent, AgentTask } from "@multica/core/types";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
 import {
-  saveWorkflow, workflowOptions, workflowTaskModelsOptions, type WorkflowStep, type WorkflowTaskModel,
+  saveWorkflow, workflowOptions, workflowProjectsOptions, workflowTaskModelsOptions, type WorkflowStep, type WorkflowTaskModel,
 } from "@multica/core/zbs";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -75,7 +75,8 @@ export function WorkflowPage() {
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Date.now());
 
-  const projects = useQuery(projectListOptions(workspace)).data ?? [];
+  const enabled = useQuery(workflowProjectsOptions(workspace)).data ?? [];
+  const projects = (useQuery(projectListOptions(workspace)).data ?? []).filter((p) => enabled.includes(p.id));
   const project = projectChoice || projects[0]?.id || "";
   const issues = useQuery({
     queryKey: ["zbs-workflow-issues", workspace, project],
@@ -265,6 +266,7 @@ export function WorkflowPage() {
         </div>
       </PageHeader>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        {projects.length === 0 && <p className="text-muted-foreground">{t(($) => $.workflow.no_projects)}</p>}
         {(workflow.isError || runsQuery.isError) && <p role="alert" className="text-destructive">{t(($) => $.workflow.load_failed)}</p>}
         <section className="space-y-3 rounded-2xl border bg-card p-4 shadow-surface" aria-label={t(($) => $.workflow.diagram)}>
           <div className="flex flex-wrap items-center gap-2">
