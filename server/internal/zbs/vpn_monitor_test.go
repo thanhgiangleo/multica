@@ -11,16 +11,16 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestVPNMonitorScope(t *testing.T) {
-	s := vpnMonitorScope{workspace: uuid.New(), project: uuid.New(), owner: uuid.New()}
-	ws, owner := s.workspace.String(), s.owner.String()
-	if !s.permits(ws, owner) || s.permits(ws, "") || s.permits(ws, uuid.NewString()) || s.permits(uuid.NewString(), owner) {
+	ws, owner, second := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	s := newVPNMonitorScope(ws, owner+", "+second+",not-a-uuid,"+uuid.Nil.String())
+	if !s.permits(ws, owner) || !s.permits(ws, second) || s.permits(ws, "") || s.permits(ws, uuid.NewString()) ||
+		s.permits(ws, uuid.Nil.String()) || s.permits(uuid.NewString(), owner) {
 		t.Fatal("unexpected scope decision")
 	}
-	if (vpnMonitorScope{}).permits(uuid.Nil.String(), uuid.Nil.String()) {
+	if newVPNMonitorScope("", "").permits(uuid.Nil.String(), uuid.Nil.String()) {
 		t.Fatal("unconfigured scope must deny")
 	}
 }
@@ -29,17 +29,13 @@ func TestVPNMonitorAccess(t *testing.T) {
 	if testZBSHandler == nil || testPool == nil {
 		t.Skip("database unavailable")
 	}
-	project := dbfx.Project(t, "Private VPN project", testutil.Cols{"visibility": "private", "lead_type": "member", "lead_id": testUserID})
+	listed := dbfx.User(t, "Listed viewer", "vpn-listed@example.invalid")
+	dbfx.Member(t, testWorkspaceID, listed, "member")
 	other := dbfx.User(t, "Other member", "vpn-other@example.invalid")
 	dbfx.Member(t, testWorkspaceID, other, "admin")
-	for _, user := range []string{testUserID, other} {
-		dbfx.Exec(t, `INSERT INTO project_member (workspace_id, project_id, user_id, added_by) VALUES ($1, $2, $3, $4)`, testWorkspaceID, project, user, testUserID)
-	}
-	path := filepath.Join(t.TempDir(), "missing.json")
-	t.Setenv("MULTICA_ZBS_VPN_MONITOR_SNAPSHOT", path)
+	t.Setenv("MULTICA_ZBS_VPN_MONITOR_SNAPSHOT", filepath.Join(t.TempDir(), "missing.json"))
 	t.Setenv("MULTICA_ZBS_VPN_MONITOR_WORKSPACE", testWorkspaceID)
-	t.Setenv("MULTICA_ZBS_VPN_MONITOR_PROJECT", project)
-	t.Setenv("MULTICA_ZBS_VPN_MONITOR_OWNER", testUserID)
+	t.Setenv("MULTICA_ZBS_VPN_MONITOR_VIEWERS", testUserID+","+listed)
 	router := chi.NewRouter()
 	router.Route("/api/workspaces/{id}", func(r chi.Router) {
 		Register(r, testZBSHandler, testHandler.Queries)
@@ -49,7 +45,8 @@ func TestVPNMonitorAccess(t *testing.T) {
 		status             int
 	}{
 		{"owner", testUserID, "", http.StatusOK},
-		{"other admin", other, "", http.StatusNotFound},
+		{"listed member", listed, "", http.StatusOK},
+		{"unlisted admin", other, "", http.StatusNotFound},
 		{"machine credential", testUserID, "task_token", http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

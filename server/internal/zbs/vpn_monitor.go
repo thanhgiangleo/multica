@@ -7,22 +7,35 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/handler"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+// vpnMonitorScope is the one workspace and the accounts that may read the
+// monitor. Listing an account here grants the monitor and nothing else.
 type vpnMonitorScope struct {
-	workspace, project, owner uuid.UUID
+	workspace uuid.UUID
+	viewers   []uuid.UUID
+}
+
+func newVPNMonitorScope(workspace, viewers string) vpnMonitorScope {
+	scope := vpnMonitorScope{}
+	scope.workspace, _ = uuid.Parse(workspace)
+	for _, raw := range strings.Split(viewers, ",") {
+		if id, err := uuid.Parse(strings.TrimSpace(raw)); err == nil && id != uuid.Nil {
+			scope.viewers = append(scope.viewers, id)
+		}
+	}
+	return scope
 }
 
 func (s vpnMonitorScope) permits(workspace, user string) bool {
-	return s.workspace != uuid.Nil && s.project != uuid.Nil && s.owner != uuid.Nil &&
-		s.workspace.String() == workspace && s.owner.String() == user
+	return s.workspace != uuid.Nil && s.workspace.String() == workspace &&
+		slices.ContainsFunc(s.viewers, func(id uuid.UUID) bool { return id.String() == user })
 }
 
 type vpnMonitorTarget struct {
@@ -130,27 +143,13 @@ func readVPNMonitorSnapshot(path string) *vpnMonitorSnapshot {
 func (h *Handler) GetVPNMonitor(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	path := os.Getenv("MULTICA_ZBS_VPN_MONITOR_SNAPSHOT")
-	workspace, _ := uuid.Parse(os.Getenv("MULTICA_ZBS_VPN_MONITOR_WORKSPACE"))
-	project, _ := uuid.Parse(os.Getenv("MULTICA_ZBS_VPN_MONITOR_PROJECT"))
-	owner, _ := uuid.Parse(os.Getenv("MULTICA_ZBS_VPN_MONITOR_OWNER"))
-	scope := vpnMonitorScope{workspace: workspace, project: project, owner: owner}
+	scope := newVPNMonitorScope(os.Getenv("MULTICA_ZBS_VPN_MONITOR_WORKSPACE"), os.Getenv("MULTICA_ZBS_VPN_MONITOR_VIEWERS"))
 	user, ok := handler.RequireUserID(w, r)
 	if !ok {
 		return
 	}
 	if !filepath.IsAbs(path) || !scope.permits(chi.URLParam(r, "id"), user) {
 		handler.WriteError(w, http.StatusNotFound, "not found")
-		return
-	}
-	projectID := pgtype.UUID{Bytes: project, Valid: true}
-	row, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
-		ID: projectID, WorkspaceID: pgtype.UUID{Bytes: workspace, Valid: true},
-	})
-	if err != nil || row.Visibility != "private" {
-		handler.WriteError(w, http.StatusNotFound, "not found")
-		return
-	}
-	if !h.RequireProjectVisible(w, r, workspace.String(), projectID) {
 		return
 	}
 	snap := readVPNMonitorSnapshot(path)
