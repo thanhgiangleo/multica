@@ -621,7 +621,8 @@ export function ChatMessageList({
       if (index !== -1 && virtuoso) {
         consumedJumpNonce.current = nonce;
         runExplicitScroll(() => {
-          virtuoso.scrollToIndex({ index, align: "center", behavior: reduceMotion ? "auto" : "smooth" });
+          // Prepend corrections can interrupt a smooth scroll to an older page.
+          virtuoso.scrollToIndex({ index, align: "center", behavior: "auto" });
         });
         setFlashMessageId(messageId);
         return;
@@ -638,7 +639,7 @@ export function ChatMessageList({
     return () => {
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [active, hasReachedLiveEnd, jumpTarget, disengage, reduceMotion, runExplicitScroll, t]);
+  }, [active, hasReachedLiveEnd, jumpTarget, disengage, runExplicitScroll, t]);
   useEffect(() => {
     if (!flashMessageId) return;
     const timer = window.setTimeout(() => setFlashMessageId(null), 2000);

@@ -130,8 +130,8 @@ describe("ChatMessageList triage jump", () => {
       fireEvent.click(screen.getByRole("button", { name: /Older reply/ }));
 
       await waitFor(() => {
-        expect(mocks.scrollToIndex).toHaveBeenCalledWith({ index: 0, align: "center", behavior: "smooth" });
-        expect(scrollTo).toHaveBeenCalledWith({ top: 100, behavior: "smooth" });
+        expect(mocks.scrollToIndex).toHaveBeenCalledWith({ index: 0, align: "center", behavior: "auto" });
+        expect(scrollTo).toHaveBeenCalledWith({ top: 100, behavior: "auto" });
       });
       expect(mocks.toastError).not.toHaveBeenCalled();
     } finally {
