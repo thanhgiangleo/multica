@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import type { AgentTask } from "@multica/core/types";
 import type { WorkflowStep, WorkflowTaskModel } from "@multica/core/zbs";
 import { Bot, SquareTerminal, User } from "@multica/ui/icons";
@@ -9,11 +10,11 @@ import {
   actualModel, durationSeconds, formatDuration, layout, modelMismatch, taskState, type StepState,
 } from "./workflow-model";
 
-const GUTTER = 148;
-const COLUMN = 196;
-const WIDTH = 164;
+const GUTTER = 116;
+const COLUMN = 152;
+const WIDTH = 132;
 const LANE = 132;
-const HEIGHT = 100;
+const HEIGHT = 108;
 const HEADER = 28;
 
 const BORDER: Record<StepState, string> = {
@@ -49,6 +50,17 @@ export function WorkflowDiagram({ steps, runs, asked, modelOf, agentName, select
   const { lanes, nodes, columns } = layout(steps, modelOf);
   const width = GUTTER + columns * COLUMN;
   const height = HEADER + lanes.length * LANE;
+  // Shrink a long workflow to fit the panel; below 70% it scrolls instead.
+  const frame = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  useEffect(() => {
+    const element = frame.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setRoom(element.clientWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const scale = room ? Math.max(0.7, Math.min(1, room / width)) : 1;
   const left = (column: number) => GUTTER + column * COLUMN + (COLUMN - WIDTH) / 2;
   const top = (row: number) => HEADER + row * LANE + (LANE - HEIGHT) / 2;
   const mine = (step: WorkflowStep) => (step.agent_id ? runs.filter((x) => x.agent_id === step.agent_id) : []);
@@ -84,8 +96,8 @@ export function WorkflowDiagram({ steps, runs, asked, modelOf, agentName, select
   });
 
   return (
-    <div className="overflow-x-auto">
-      <div className="relative" style={{ width, height }}>
+    <div ref={frame} className="overflow-x-auto">
+      <div className="relative" style={{ width, height, zoom: scale }}>
         {lanes.map((lane, row) => (
           <div
             key={lane.key}
