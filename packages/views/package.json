@@ -58,6 +58,7 @@
     "./terminal": "./terminal/index.ts",
     "./zbs/vpn-monitor": "./zbs/vpn-monitor.tsx",
     "./zbs/locales": "./zbs/locales.ts",
+    "./zbs/workflow-page": "./zbs/workflow-page.tsx",
     "./squads": "./squads/index.ts",
     "./squads/components": "./squads/components/index.ts",
     "./workspace/workspace-avatar": "./workspace/workspace-avatar.tsx",

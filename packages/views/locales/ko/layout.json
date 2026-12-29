@@ -16,7 +16,8 @@
     "views": "뷰",
     "docs": "문서",
     "terminal": "터미널",
-    "monitor": "VPN"
+    "monitor": "VPN",
+    "flow": "Flow"
   },
   "tab": {
     "issue": "태스크",
@@ -136,7 +137,8 @@
     "workspace_meta_other": "{{slug}} · 멤버 {{count}}명",
     "docs": "문서",
     "terminal": "터미널",
-    "monitor": "VPN"
+    "monitor": "VPN",
+    "flow": "Flow"
   },
   "bottom_bar": {
     "label": "상태 표시줄",

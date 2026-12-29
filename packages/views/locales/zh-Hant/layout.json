@@ -16,7 +16,8 @@
     "views": "檢視",
     "docs": "知識庫",
     "terminal": "終端機",
-    "monitor": "VPN"
+    "monitor": "VPN",
+    "flow": "Flow"
   },
   "tab": {
     "issue": "任務",
@@ -136,7 +137,8 @@
     "workspace_meta_other": "{{slug}} · {{count}} 位成員",
     "docs": "知識庫",
     "terminal": "終端機",
-    "monitor": "VPN"
+    "monitor": "VPN",
+    "flow": "Flow"
   },
   "bottom_bar": {
     "label": "狀態列",

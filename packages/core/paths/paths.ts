@@ -105,6 +105,7 @@ function workspaceScoped(slug: string) {
     views: () => `${ws}/views`,
     terminal: () => `${ws}/terminal`,
     monitor: () => `${ws}/monitor`,
+    flow: () => `${ws}/flow`,
     runtimes: () => `${ws}/runtimes`,
     runtimeDetail: (id: string) => `${ws}/runtimes/${encode(id)}`,
     runtimeSettings: (machineId: string, runtimeId: string) =>

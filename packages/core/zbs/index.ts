@@ -7,3 +7,4 @@ export * from "./telegram-guests/mutations";
 export { agentAllowsGuests } from "./guests";
 export { zbsRealtimeHandlers } from "./realtime";
 export { getVPNMonitor, vpnMonitorOptions, type VPNMonitorSnapshot } from "./vpn-monitor";
+export { saveWorkflow, workflowOptions, workflowTaskModelsOptions, type Workflow, type WorkflowStep, type WorkflowTaskModel } from "./workflow";

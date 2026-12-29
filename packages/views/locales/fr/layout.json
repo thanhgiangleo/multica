@@ -16,7 +16,8 @@
     "views": "Vues",
     "docs": "Documents",
     "terminal": "Terminal",
-    "monitor": "VPN"
+    "monitor": "VPN",
+    "flow": "Flow"
   },
   "tab": {
     "issue": "Tâche",
@@ -139,7 +140,8 @@
     "workspace_meta_other": "{{slug}} · {{count}} membres",
     "docs": "Docs",
     "terminal": "Terminal",
-    "monitor": "VPN"
+    "monitor": "VPN",
+    "flow": "Flow"
   },
   "bottom_bar": {
     "label": "Barre d'état",

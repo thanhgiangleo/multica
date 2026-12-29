@@ -60,6 +60,7 @@ const PAGE_KEYWORDS: Record<WorkspacePageKey, string[]> = {
   usage: ["usage", "analytics", "stats", "metrics", "统计", "分析", "用量"],
   terminal: ["terminal", "console", "ssh", "shell"],
   monitor: ["monitor", "vpn", "fleet"],
+  flow: ["flow", "workflow", "pipeline", "audit"],
   runtimes: ["runtimes", "environments", "machines", "运行时"],
   docs: ["docs", "knowledge", "知识库"],
   skills: ["skills", "library", "技能"],

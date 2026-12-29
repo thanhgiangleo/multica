@@ -445,7 +445,9 @@ export function AppRail({
   const monitorAvailable = useVPNMonitorAvailable(guest ? undefined : wsId);
   const order = useMemo(
     () => resolveRailOrder(savedOrder).filter(
-      (id) => (id !== "terminal" || role === "owner") && (id !== "monitor" || monitorAvailable),
+      (id) => (id !== "terminal" || role === "owner") && (id !== "monitor" || monitorAvailable) &&
+        // The fork's workflow view is for the people who configure workflows.
+        (id !== "flow" || role === "owner" || role === "admin"),
     ),
     [savedOrder, role, monitorAvailable],
   );
@@ -498,6 +500,12 @@ export function AppRail({
       icon: routeIconForPath(p.terminal()),
       label: t(($) => $.rail.terminal),
       fullLabel: t(($) => $.nav.terminal),
+    },
+    flow: {
+      href: p.flow(),
+      icon: routeIconForPath(p.flow()),
+      label: t(($) => $.rail.flow),
+      fullLabel: t(($) => $.nav.flow),
     },
     monitor: {
       href: p.monitor(),

@@ -11,11 +11,11 @@ describe("resolveRailOrder", () => {
   it("inserts Docs into a saved layout from before Docs existed", () => {
     expect(
       resolveRailOrder(["chat", "inbox", "work", "team", "autopilots", "terminal"]),
-    ).toEqual(["chat", "work", "docs", "team", "autopilots", "terminal", "monitor"]);
+    ).toEqual(["chat", "work", "docs", "team", "autopilots", "terminal", "monitor", "flow"]);
   });
 
   it("keeps a saved order", () => {
-    const saved = ["chat", "work", "docs", "team", "autopilots", "terminal", "monitor"];
+    const saved = ["chat", "work", "docs", "team", "autopilots", "terminal", "monitor", "flow"];
     expect(resolveRailOrder(saved)).toEqual(saved);
   });
 
@@ -32,13 +32,13 @@ describe("resolveRailOrder", () => {
         "autopilots",
         "terminal",
       ]),
-    ).toEqual(["chat", "work", "docs", "team", "autopilots", "terminal", "monitor"]);
+    ).toEqual(["chat", "work", "docs", "team", "autopilots", "terminal", "monitor", "flow"]);
   });
 
   it("drops the retired Inbox space from an order saved before it moved into Work", () => {
     expect(
       resolveRailOrder(["chat", "inbox", "work", "docs", "team", "autopilots", "terminal"]),
-    ).toEqual(["chat", "work", "docs", "team", "autopilots", "terminal", "monitor"]);
+    ).toEqual(["chat", "work", "docs", "team", "autopilots", "terminal", "monitor", "flow"]);
   });
 
   it("puts a space missing from the saved order after its default neighbour", () => {
@@ -47,6 +47,7 @@ describe("resolveRailOrder", () => {
       "autopilots",
       "terminal",
       "monitor",
+      "flow",
       "work",
       "docs",
       "team",
@@ -59,6 +60,7 @@ describe("resolveRailOrder", () => {
       "autopilots",
       "terminal",
       "monitor",
+      "flow",
     ]);
   });
 });
@@ -69,7 +71,7 @@ describe("useRailOrderStore", () => {
   });
 
   it("saves a custom order", () => {
-    const order = ["chat", "work", "docs", "team", "autopilots", "terminal", "monitor"] as const;
+    const order = ["chat", "work", "docs", "team", "autopilots", "terminal", "monitor", "flow"] as const;
     useRailOrderStore.getState().setOrder(order);
     expect(useRailOrderStore.getState().order).toEqual(order);
   });

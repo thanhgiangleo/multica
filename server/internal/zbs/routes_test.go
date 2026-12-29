@@ -22,6 +22,9 @@ func TestRegisterForkRoutes(t *testing.T) {
 	}
 	for _, route := range []string{
 		"GET /zbs/vpn-monitor",
+		"GET /zbs/workflows/{projectId}",
+		"GET /zbs/issues/{issueId}/task-models",
+		"PUT /zbs/workflows/{projectId}",
 		"GET /telegram/installations/{installationId}/guest-invites",
 		"POST /telegram/installations/{installationId}/guest-invites",
 		"DELETE /telegram/installations/{installationId}/guest-invites/{inviteId}",

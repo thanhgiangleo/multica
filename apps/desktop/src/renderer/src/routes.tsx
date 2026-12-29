@@ -3,6 +3,7 @@ import { createMemoryRouter, Outlet, useLocation } from "react-router-dom";
 import type { RouteObject } from "react-router-dom";
 import { TerminalPage } from "@multica/views/terminal";
 import { VPNMonitorPage } from "@multica/views/zbs/vpn-monitor";
+import { WorkflowPage } from "@multica/views/zbs/workflow-page";
 import { WorkspaceRouteLayout } from "./components/workspace-route-layout";
 import { DesktopRouteErrorPage } from "./components/route-error-page";
 import { IssueViewUrlSync } from "./platform/issue-view-tabs";
@@ -138,6 +139,7 @@ export const appRoutes: RouteObject[] = [
           },
           { path: "terminal", element: <TerminalPage /> },
           { path: "monitor", element: <VPNMonitorPage /> },
+          { path: "flow", element: <WorkflowPage /> },
           { path: "runtimes", element: <DesktopRuntimesPage /> },
           { path: "runtimes/:id", element: <RuntimeDetailPage /> },
           {

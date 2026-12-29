@@ -187,7 +187,7 @@ describe("AppRail global actions", () => {
 describe("AppRail order", () => {
   it("lists the spaces in the default order", () => {
     renderRail();
-    expect(railOrder()).toEqual(["work", "docs", "team", "chat", "autopilots", "terminal", "monitor"]);
+    expect(railOrder()).toEqual(["work", "docs", "team", "chat", "autopilots", "terminal", "monitor", "flow"]);
   });
 
   it("hides the owner-only Terminal space from other roles", () => {
@@ -204,7 +204,7 @@ describe("AppRail order", () => {
   });
 
   it("follows the saved order", () => {
-    const order = ["chat", "work", "docs", "team", "autopilots", "terminal", "monitor"] as const;
+    const order = ["chat", "work", "docs", "team", "autopilots", "terminal", "monitor", "flow"] as const;
     useRailOrderStore.getState().setOrder(order);
     renderRail();
     expect(railOrder()).toEqual(order);
