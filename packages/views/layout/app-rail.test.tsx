@@ -100,6 +100,7 @@ vi.mock("../common/use-app-foreground", () => ({
 vi.mock("./panels/team-status", () => ({
   useTeamAgentStatus: () => ({ stuck: state.stuck }),
 }));
+vi.mock("../zbs/use-workflow-available", () => ({ useWorkflowAvailable: () => state.monitor }));
 vi.mock("../zbs/vpn-monitor", () => ({ useVPNMonitorAvailable: () => state.monitor }));
 vi.mock("./rail-workspaces", () => ({ RailWorkspaces: () => null }));
 vi.mock("./help-launcher", () => ({ HelpLauncher: () => null }));

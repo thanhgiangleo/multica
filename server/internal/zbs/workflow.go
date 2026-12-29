@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -39,6 +40,24 @@ type workflowTaskModel struct {
 	ThinkingLevel   string    `json:"thinking_level"`
 	Overridden      bool      `json:"overridden"`
 	ClaimedAt       time.Time `json:"claimed_at"`
+}
+
+// requireWorkflowViewer limits the workflow pages to the accounts listed in
+// MULTICA_ZBS_WORKFLOW_USERS. Unset means nobody; others see no such page.
+func requireWorkflowViewer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, ok := handler.RequireUserID(w, r)
+		if !ok {
+			return
+		}
+		for _, id := range strings.Split(os.Getenv("MULTICA_ZBS_WORKFLOW_USERS"), ",") {
+			if strings.EqualFold(strings.TrimSpace(id), user) {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
+		handler.WriteError(w, http.StatusNotFound, "not found")
+	})
 }
 
 // workflowProject resolves a project the caller can see in this workspace.

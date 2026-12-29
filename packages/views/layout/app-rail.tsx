@@ -33,6 +33,7 @@ import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-st
 import { resolveRailOrder, useRailOrderStore } from "@multica/core/navigation";
 import { useCurrentMember, useIsGuest } from "@multica/core/permissions";
 import { useVPNMonitorAvailable } from "../zbs/vpn-monitor";
+import { useWorkflowAvailable } from "../zbs/use-workflow-available";
 import type { ShortcutActionId } from "@multica/core/shortcuts";
 import {
   RAIL_SPACES,
@@ -443,13 +444,14 @@ export function AppRail({
   // The terminal is owner-only; the server enforces it, this hides the entry.
   // The fork's VPN monitor likewise answers only its configured viewer.
   const monitorAvailable = useVPNMonitorAvailable(guest ? undefined : wsId);
+  const flowAvailable = useWorkflowAvailable(guest ? undefined : wsId);
   const order = useMemo(
     () => resolveRailOrder(savedOrder).filter(
       (id) => (id !== "terminal" || role === "owner") && (id !== "monitor" || monitorAvailable) &&
-        // The fork's workflow view is for the people who configure workflows.
-        (id !== "flow" || role === "owner" || role === "admin"),
+        // So does the fork's workflow view.
+        (id !== "flow" || flowAvailable),
     ),
-    [savedOrder, role, monitorAvailable],
+    [savedOrder, role, monitorAvailable, flowAvailable],
   );
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const { arm: armClickGuard, release: releaseClickGuard } = useDragClickGuard();
