@@ -18,7 +18,39 @@ const SCAN_SECONDS = 5 * 60;
 const STALE_SECONDS = 9 * 60;
 
 const LAMP: Record<string, string> = { connected: "bg-success", disconnected: "bg-destructive" };
-const TILE: Record<string, string> = { connected: "border-success/40", disconnected: "border-destructive bg-destructive/10" };
+const TILE: Record<string, string> = {
+  connected: "border-success/25 bg-success-soft",
+  disconnected: "border-destructive/60 bg-destructive-soft shadow-sm",
+};
+const GRID = "grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 2xl:grid-cols-8";
+
+/** Share of machines per state, drawn as one ring. */
+function Ring({ up, down, total, stale }: { up: number; down: number; total: number; stale: boolean }) {
+  const share = total ? (up / total) * 100 : 0;
+  const downShare = total ? (down / total) * 100 : 0;
+  const circle = { cx: 21, cy: 21, r: 15.915, fill: "none", strokeWidth: 4.5 };
+  return (
+    <div className="relative size-32 shrink-0">
+      <svg viewBox="0 0 42 42" className="size-full -rotate-90" aria-hidden="true">
+        <circle {...circle} className="stroke-muted" />
+        <circle {...circle} className={stale ? "stroke-muted-foreground" : "stroke-success"} strokeDasharray={`${share} ${100 - share}`} />
+        <circle {...circle} className={stale ? "stroke-muted-foreground" : "stroke-destructive"} strokeDasharray={`${downShare} ${100 - downShare}`} strokeDashoffset={-share} />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="font-mono text-2xl font-semibold tabular-nums">{Math.floor(share)}%</span>
+      </div>
+    </div>
+  );
+}
+
+/** A thin proportional bar; `value` is 0 to 1. */
+function Meter({ value, className }: { value: number; className: string }) {
+  return (
+    <svg viewBox="0 0 100 4" preserveAspectRatio="none" className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+      <rect width={Math.max(0, Math.min(1, value)) * 100} height="4" className={className} />
+    </svg>
+  );
+}
 
 /** Whether this viewer gets the rail entry. */
 export function useVPNMonitorAvailable(workspace: string | undefined) {
@@ -79,39 +111,44 @@ export function VPNMonitorPage() {
     state === "connected" ? t(($) => $.vpn_monitor.connected) :
       state === "disconnected" ? t(($) => $.vpn_monitor.disconnected) : t(($) => $.vpn_monitor.unmeasured);
 
-  const tile = (target: Target) => (
-    <li
-      key={target.label}
-      className={cn(
-        "min-w-0 rounded-lg border p-2",
-        stale ? "opacity-60" : (TILE[target.state] ?? "border-dashed"),
-        !stale && changed.has(target.label) && "ring-2 ring-warning",
-      )}
-    >
-      <p className="flex items-center gap-2">
-        <span
-          aria-hidden="true"
-          className={cn(
-            "size-2.5 shrink-0 rounded-full",
-            stale ? "bg-muted-foreground" : (LAMP[target.state] ?? "bg-muted-foreground"),
-            !stale && target.state === "disconnected" && "motion-safe:animate-pulse",
-          )}
-        />
-        <span className="truncate font-mono font-medium" title={target.label}>{target.label}</span>
-      </p>
-      <p className="text-muted-foreground text-caption">
-        {stale ? t(($) => $.vpn_monitor.last_known, { state: stateLabel(target.state) }) : stateLabel(target.state)}
-        {" · "}{target.engine}
-      </p>
-    </li>
-  );
+  const tile = (target: Target) => {
+    const up = target.state === "connected";
+    const down = target.state === "disconnected";
+    const name = target.label.startsWith(`${target.group}/`) && !down ? target.label.slice(target.group.length + 1) : target.label;
+    return (
+      <li
+        key={target.label}
+        className={cn(
+          "min-w-0 rounded-xl border px-3 py-2",
+          stale ? "bg-muted opacity-70" : (TILE[target.state] ?? "border-dashed bg-muted"),
+          !stale && changed.has(target.label) && "ring-2 ring-warning",
+        )}
+      >
+        <p className="flex items-center gap-2">
+          <span aria-hidden="true" className="relative flex size-2.5 shrink-0">
+            {!stale && down && <span className="absolute inset-0 rounded-full bg-destructive opacity-60 motion-safe:animate-ping" />}
+            <span className={cn("relative size-2.5 rounded-full", stale ? "bg-muted-foreground" : (LAMP[target.state] ?? "bg-muted-foreground"))} />
+          </span>
+          <span className="truncate font-mono font-medium" title={target.label}>{name}</span>
+        </p>
+        <p className={cn("flex items-center justify-between gap-1 text-caption", !stale && down ? "text-destructive" : "text-muted-foreground")}>
+          <span className={cn("truncate", up && !stale && "sr-only")}>
+            {stale ? t(($) => $.vpn_monitor.last_known, { state: stateLabel(target.state) }) : stateLabel(target.state)}
+          </span>
+          <span className="ml-auto shrink-0 text-muted-foreground">{target.engine}</span>
+        </p>
+      </li>
+    );
+  };
 
+  const connected = count("connected");
   const counters = [
-    { key: "connected", label: t(($) => $.vpn_monitor.connected), value: count("connected"), tone: "text-success" },
-    { key: "disconnected", label: t(($) => $.vpn_monitor.disconnected), value: down.length, tone: "text-destructive" },
-    { key: "unmeasured", label: t(($) => $.vpn_monitor.unmeasured), value: targets.length - count("connected") - down.length, tone: "text-muted-foreground" },
-    { key: "total", label: t(($) => $.vpn_monitor.total), value: targets.length, tone: "text-foreground" },
+    { key: "connected", label: t(($) => $.vpn_monitor.connected), value: connected, tone: "text-success", card: "bg-success-soft" },
+    { key: "disconnected", label: t(($) => $.vpn_monitor.disconnected), value: down.length, tone: "text-destructive", card: "bg-destructive-soft" },
+    { key: "unmeasured", label: t(($) => $.vpn_monitor.unmeasured), value: targets.length - connected - down.length, tone: "text-warning", card: "bg-warning-soft" },
+    { key: "total", label: t(($) => $.vpn_monitor.total), value: targets.length, tone: "text-info", card: "bg-info-soft" },
   ];
+  const live = Boolean(snapshot) && !stale;
 
   return (
     <div ref={board} className="flex min-h-0 flex-1 flex-col bg-background">
@@ -119,12 +156,12 @@ export function VPNMonitorPage() {
         <h1 className="flex items-center gap-2 text-body font-semibold">
           <span
             aria-hidden="true"
-            className={cn("size-2.5 rounded-full", !snapshot || stale ? "bg-warning" : "bg-success motion-safe:animate-pulse")}
+            className={cn("size-2.5 rounded-full", live ? "bg-success motion-safe:animate-pulse" : "bg-warning")}
           />
           {t(($) => $.vpn_monitor.title)}
         </h1>
         <div className="flex items-center gap-3">
-          <span className="font-mono tabular-nums">{new Date(now).toLocaleTimeString()}</span>
+          <span className="font-mono text-body font-semibold tabular-nums">{new Date(now).toLocaleTimeString()}</span>
           <Button
             variant="outline"
             size="sm"
@@ -134,7 +171,7 @@ export function VPNMonitorPage() {
           </Button>
         </div>
       </PageHeader>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
         {!snapshot && (
           <p role="status" className="text-muted-foreground">
             {monitor.isError ? t(($) => $.vpn_monitor.failed) : t(($) => $.vpn_monitor.waiting)}
@@ -142,45 +179,61 @@ export function VPNMonitorPage() {
         )}
         {snapshot && (
           <>
-            {stale && <p role="status" className="text-warning">{t(($) => $.vpn_monitor.stale)}</p>}
+            {stale && <p role="status" className="rounded-xl bg-warning-soft p-3 text-warning">{t(($) => $.vpn_monitor.stale)}</p>}
             {snapshot.incomplete.length > 0 && (
-              <p role="status" className="text-warning">{t(($) => $.vpn_monitor.incomplete, { sources: snapshot.incomplete.join(", ") })}</p>
+              <p role="status" className="rounded-xl bg-warning-soft p-3 text-warning">{t(($) => $.vpn_monitor.incomplete, { sources: snapshot.incomplete.join(", ") })}</p>
             )}
-            <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {counters.map((c) => (
-                <div key={c.key} data-testid={`vpn-count-${c.key}`} className="rounded-xl border p-3">
-                  <dt className="text-muted-foreground text-caption">{c.label}</dt>
-                  <dd className={cn("font-mono text-4xl font-semibold tabular-nums", stale ? "text-muted-foreground" : c.tone)}>{c.value}</dd>
+            <div className="flex flex-col items-center gap-5 rounded-2xl border bg-card p-5 shadow-sm lg:flex-row">
+              <Ring up={connected} down={down.length} total={targets.length} stale={stale} />
+              <div className="w-full min-w-0 flex-1 space-y-4">
+                <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                  {counters.map((c) => (
+                    <div key={c.key} data-testid={`vpn-count-${c.key}`} className={cn("rounded-xl p-3", stale ? "bg-muted" : c.card)}>
+                      <dt className="text-muted-foreground text-caption">{c.label}</dt>
+                      <dd className={cn("font-mono text-4xl font-semibold tabular-nums", stale ? "text-muted-foreground" : c.tone)}>{c.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <div className="space-y-1">
+                  <Meter value={age / SCAN_SECONDS} className={stale ? "fill-warning" : "fill-info"} />
+                  <p className="text-muted-foreground text-caption tabular-nums">
+                    {t(($) => $.vpn_monitor.timing, {
+                      at: new Date(snapshot.measured_at).toLocaleTimeString(),
+                      age: clock(age),
+                      next: clock(Math.max(0, SCAN_SECONDS - age)),
+                    })}
+                  </p>
                 </div>
-              ))}
-            </dl>
-            <p className="text-muted-foreground text-caption tabular-nums">
-              {t(($) => $.vpn_monitor.timing, {
-                at: new Date(snapshot.measured_at).toLocaleTimeString(),
-                age: clock(age),
-                next: clock(Math.max(0, SCAN_SECONDS - age)),
-              })}
-              {" · "}{t(($) => $.vpn_monitor.meaning)}
-            </p>
+              </div>
+            </div>
             {targets.length === 0 && <p className="text-muted-foreground">{t(($) => $.vpn_monitor.empty)}</p>}
             {down.length > 0 && (
-              <section className="space-y-2" aria-label={t(($) => $.vpn_monitor.attention)}>
+              <section
+                className={cn("space-y-3 rounded-2xl border p-4", stale ? "bg-card" : "border-destructive/40 bg-destructive-soft")}
+                aria-label={t(($) => $.vpn_monitor.attention)}
+              >
                 <h2 className={cn("text-body font-semibold", !stale && "text-destructive")}>{t(($) => $.vpn_monitor.attention)} ({down.length})</h2>
-                <ul className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-6">{down.map(tile)}</ul>
+                <ul className={cn(GRID, "rounded-xl bg-card p-2")}>{down.map(tile)}</ul>
               </section>
             )}
             {groups.map((group) => {
-              const rows = targets.filter((x) => x.group === group && x.state !== "disconnected");
-              return rows.length === 0 ? null : (
-                <section key={group} className="space-y-2" aria-label={group}>
-                  <h2 className="text-body font-medium">{group} <span className="text-muted-foreground">({rows.length})</span></h2>
-                  <ul className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-6">{rows.map(tile)}</ul>
+              const all = targets.filter((x) => x.group === group);
+              const rows = all.filter((x) => x.state !== "disconnected");
+              const ok = all.filter((x) => x.state === "connected").length;
+              return (
+                <section key={group} className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm" aria-label={group}>
+                  <div className="flex items-center gap-3">
+                    <h2 className="shrink-0 text-body font-semibold">{group}</h2>
+                    <Meter value={ok / all.length} className={stale ? "fill-muted-foreground" : "fill-success"} />
+                    <span className="shrink-0 font-mono text-caption text-muted-foreground tabular-nums">{ok}/{all.length}</span>
+                  </div>
+                  {rows.length > 0 && <ul className={GRID}>{rows.map(tile)}</ul>}
                 </section>
               );
             })}
             {changes.length > 0 && (
-              <section className="space-y-1" aria-label={t(($) => $.vpn_monitor.changes)}>
-                <h2 className="text-body font-medium">{t(($) => $.vpn_monitor.changes)}</h2>
+              <section className="space-y-1 rounded-2xl border bg-card p-4" aria-label={t(($) => $.vpn_monitor.changes)}>
+                <h2 className="text-body font-semibold">{t(($) => $.vpn_monitor.changes)}</h2>
                 <ul className="font-mono text-caption">
                   {changes.map((c) => (
                     <li key={`${c.at}-${c.label}`}>{new Date(c.at).toLocaleTimeString()} · {c.label} → {stateLabel(c.state)}</li>
@@ -188,6 +241,7 @@ export function VPNMonitorPage() {
                 </ul>
               </section>
             )}
+            <p className="text-muted-foreground text-caption">{t(($) => $.vpn_monitor.meaning)}</p>
           </>
         )}
       </div>
