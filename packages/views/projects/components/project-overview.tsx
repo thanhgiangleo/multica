@@ -28,10 +28,12 @@ export function ProjectTabs({
   tab,
   onTabChange,
   issueCount,
+  extraTab,
 }: {
-  tab: ProjectTab;
+  tab: string;
   onTabChange: (tab: ProjectTab) => void;
   issueCount: number;
+  extraTab?: { value: string; label: string; onSelect: () => void };
 }) {
   const { t } = useT("projects");
   const tabsListRef = useRef<HTMLDivElement>(null);
@@ -56,7 +58,7 @@ export function ProjectTabs({
   return (
     <Tabs
       value={tab}
-      onValueChange={(value) => onTabChange(value as ProjectTab)}
+      onValueChange={(value) => extraTab && value === extraTab.value ? extraTab.onSelect() : onTabChange(value as ProjectTab)}
       className="min-w-0 self-stretch"
     >
       <TabsList
@@ -74,6 +76,7 @@ export function ProjectTabs({
         <TabsTrigger value="activity" className={TAB_TRIGGER_CLASS}>
           {t(($) => $.detail.tab_activity)}
         </TabsTrigger>
+        {extraTab && <TabsTrigger value={extraTab.value} className={TAB_TRIGGER_CLASS}>{extraTab.label}</TabsTrigger>}
       </TabsList>
     </Tabs>
   );

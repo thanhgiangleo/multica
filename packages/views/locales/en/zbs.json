@@ -1,4 +1,20 @@
 {
+  "vpn_monitor": {
+    "title": "VPN Monitor",
+    "last_measurement": "Last fleet measurement: {{at}}",
+    "unavailable": "unavailable",
+    "refresh": "Refresh",
+    "stale": "No recent measurement. Current status is unknown; last known states are shown.",
+    "last_known": "Unknown now (last: {{state}})",
+    "incomplete": "Incomplete: could not scan {{sources}}. Machines from there are missing below.",
+    "meaning": "Measured every 5 minutes. Connected means the machine reports a VPN session or tunnel, not that every internal service is reachable.",
+    "failed": "Could not load the VPN monitor.",
+    "waiting": "Waiting for a fleet snapshot.",
+    "empty": "No targets in this snapshot.",
+    "connected": "VPN connected",
+    "disconnected": "VPN disconnected",
+    "unmeasured": "Not measured"
+  },
   "guests": {
     "telegram": {
       "guests_title": "Guest access",

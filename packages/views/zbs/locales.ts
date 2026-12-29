@@ -18,6 +18,6 @@ const ZBS: Record<SupportedLocale, Record<string, unknown>> = {
 /** zbs: adds the fork's `zbs` namespace to the shared resource bundle. */
 export function addZbsResources(resources: Record<SupportedLocale, LocaleResources>): void {
   for (const locale of Object.keys(resources) as SupportedLocale[]) {
-    resources[locale].zbs = ZBS[locale];
+    resources[locale].zbs = { ...en, ...ZBS[locale] };
   }
 }
