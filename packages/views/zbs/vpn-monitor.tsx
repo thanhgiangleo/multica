@@ -20,7 +20,7 @@ const STALE_SECONDS = 9 * 60;
 const LAMP: Record<string, string> = { connected: "bg-success", disconnected: "bg-destructive" };
 const TILE: Record<string, string> = {
   connected: "border-success/25 bg-success-soft",
-  disconnected: "border-destructive/60 bg-destructive-soft shadow-sm",
+  disconnected: "border-destructive/60 bg-destructive-soft shadow-surface",
 };
 const GRID = "grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 2xl:grid-cols-8";
 
@@ -183,7 +183,7 @@ export function VPNMonitorPage() {
             {snapshot.incomplete.length > 0 && (
               <p role="status" className="rounded-xl bg-warning-soft p-3 text-warning">{t(($) => $.vpn_monitor.incomplete, { sources: snapshot.incomplete.join(", ") })}</p>
             )}
-            <div className="flex flex-col items-center gap-5 rounded-2xl border bg-card p-5 shadow-sm lg:flex-row">
+            <div className="flex flex-col items-center gap-5 rounded-2xl border bg-card p-5 shadow-surface lg:flex-row">
               <Ring up={connected} down={down.length} total={targets.length} stale={stale} />
               <div className="w-full min-w-0 flex-1 space-y-4">
                 <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -221,7 +221,7 @@ export function VPNMonitorPage() {
               const rows = all.filter((x) => x.state !== "disconnected");
               const ok = all.filter((x) => x.state === "connected").length;
               return (
-                <section key={group} className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm" aria-label={group}>
+                <section key={group} className="space-y-3 rounded-2xl border bg-card p-4 shadow-surface" aria-label={group}>
                   <div className="flex items-center gap-3">
                     <h2 className="shrink-0 text-body font-semibold">{group}</h2>
                     <Meter value={ok / all.length} className={stale ? "fill-muted-foreground" : "fill-success"} />
