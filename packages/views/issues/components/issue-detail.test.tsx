@@ -13,15 +13,18 @@ import {
   READING_COLUMN_SELECTOR,
   createTestQueryClient,
   renderIssueDetail,
-  hasHighlightedCommentBackground,
+  hasHighlightedComment,
   resetIssueDetailTestState,
 } from "../../test/issue-detail-harness";
 import { IssueDetail } from "./issue-detail";
+import { IssuePeekHost } from "./issue-peek";
+import { useIssuePeekActions } from "../surface/peek-context";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Attachment, Issue } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { issueListOptions } from "@multica/core/issues/queries";
 import { ApiError } from "@multica/core/api/client";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 
@@ -114,7 +117,7 @@ describe("IssueDetail (shared)", () => {
     expect(screen.getByRole("button", { name: "Show in comments" })).toBeInTheDocument();
     expect(mockApiObj.listComments).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Show in comments" }));
-    await waitFor(() => expect(hasHighlightedCommentBackground(
+    await waitFor(() => expect(hasHighlightedComment(
       document.getElementById("comment-older-comment"),
     )).toBe(true));
     expect(mockApiObj.listComments).toHaveBeenCalledWith("issue-1", { thread: "older-comment" });
@@ -152,7 +155,7 @@ describe("IssueDetail (shared)", () => {
     };
     renderIssueDetail();
     await showInComments();
-    await waitFor(() => expect(hasHighlightedCommentBackground(
+    await waitFor(() => expect(hasHighlightedComment(
       document.getElementById("comment-image-reply"),
     )).toBe(true));
     await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 150)); });
@@ -220,14 +223,14 @@ describe("IssueDetail (shared)", () => {
     const branchAction = await screen.findByText("Create sub-issue from here");
     expect(branchAction.closest('[role="menuitem"]')?.querySelector(".icon-message-square-plus")).toBeInTheDocument();
     fireEvent.click(branchAction);
-    expect(mockOpenModal).toHaveBeenLastCalledWith("quick-create-issue", expect.objectContaining({
+    expect(mockOpenModal).toHaveBeenLastCalledWith("create-issue", expect.objectContaining({
       anchor_comment_id: "source-root",
       parent_issue_id: "issue-1",
     }));
 
     fireEvent.click(menuButton("source-reply")!);
     fireEvent.click(await screen.findByText("Create sub-issue from here"));
-    expect(mockOpenModal).toHaveBeenLastCalledWith("quick-create-issue", expect.objectContaining({
+    expect(mockOpenModal).toHaveBeenLastCalledWith("create-issue", expect.objectContaining({
       anchor_comment_id: "source-reply",
       parent_issue_id: "issue-1",
     }));
@@ -442,7 +445,95 @@ describe("IssueDetail (shared)", () => {
     // The summary replaces the plain parent row rather than adding a second one.
     expect(screen.getAllByText("Sub-issue of")).toHaveLength(1);
     expect(screen.queryByText(/From TES-7/)).not.toBeInTheDocument();
-    expect(mockApiObj.getIssue).toHaveBeenCalledWith("issue-1");
+    expect(mockApiObj.getIssue).toHaveBeenCalledWith("issue-1", { workspace: { workspaceId: "ws-1" } });
+  });
+
+  it("names the parent from its list row without storing that row as the parent's detail", async () => {
+    // A list row has no description. Under the parent's detail key it would be
+    // read as a hydrated issue by the parent's page and hover card.
+    const parentRow: Issue = {
+      ...mockIssue,
+      id: "parent-1",
+      identifier: "TES-7",
+      number: 7,
+      title: "Parent issue",
+      description: null,
+    };
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+      byStatus: { started: { issues: [parentRow], total: 1 } },
+    });
+    mockApiObj.listIssues.mockResolvedValue({ issues: [parentRow], total: 1 });
+    mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, parent_issue_id: "parent-1" });
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*Parent issue/ })).length).toBeGreaterThan(0);
+    expect(queryClient.getQueryData(["issues", "ws-1", "detail", "parent-1"])).toBeUndefined();
+    expect(mockApiObj.getIssue).not.toHaveBeenCalledWith("parent-1", expect.anything());
+  });
+
+  it("refreshes a parent it already holds in detail when the caches are invalidated", async () => {
+    // The parent's page was open earlier, so its detail entry exists, and its
+    // title changed while the socket was down. Reconnecting invalidates every
+    // issue query; the parent link must follow, not keep the cached title.
+    const parentRow: Issue = {
+      ...mockIssue,
+      id: "parent-1",
+      identifier: "TES-7",
+      number: 7,
+      title: "Old parent title",
+      description: null,
+    };
+    // staleTime matches the app's client: cached entries are only refetched
+    // once they are invalidated, never just because a component mounted.
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, gcTime: 0, staleTime: Infinity },
+        mutations: { retry: false },
+      },
+    });
+    queryClient.setQueryData(issueListOptions("ws-1").queryKey, {
+      byStatus: { started: { issues: [parentRow], total: 1 } },
+    });
+    queryClient.setQueryData(["issues", "ws-1", "detail", "parent-1"], {
+      ...parentRow,
+      description: "Parent description",
+    });
+    let parentTitle = "Old parent title";
+    mockApiObj.listIssues.mockImplementation(() =>
+      Promise.resolve({ issues: [{ ...parentRow, title: parentTitle }], total: 1 }),
+    );
+    mockApiObj.getIssue.mockImplementation((issueId: string) =>
+      Promise.resolve(
+        issueId === "parent-1"
+          ? { ...parentRow, title: parentTitle, description: "Parent description" }
+          : { ...mockIssue, parent_issue_id: "parent-1" },
+      ),
+    );
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*Old parent title/ })).length).toBeGreaterThan(0);
+
+    parentTitle = "New parent title";
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["issues", "ws-1"] });
+    });
+
+    expect((await screen.findAllByRole("link", { name: /TES-7\s*New parent title/ })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Old parent title/ })).not.toBeInTheDocument();
   });
 
   it("opts the description editor into the unmount flush", async () => {
@@ -661,11 +752,28 @@ describe("IssueDetail (shared)", () => {
     );
   }
 
-  it("keeps the peek's host controls while the issue is loading", () => {
+  it("keeps the peek's host controls and fallback open-full-page link while the issue is loading", () => {
     mockApiObj.getIssue.mockReturnValue(new Promise(() => {}));
     renderPeek();
     expect(screen.getByTestId("peek-nav")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
+      "href",
+      "/test/issues/issue-1",
+    );
+  });
+
+  it("keeps the peek's host controls and fallback open-full-page link when the issue read fails", async () => {
+    mockApiObj.getIssue.mockRejectedValue(new ApiError("Server error", 500, "Internal Server Error"));
+    renderPeek("issue-1");
+    await waitFor(() => {
+      expect(screen.getByText("Could not load issue.")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
+      "href",
+      "/test/issues/issue-1",
+    );
   });
 
   it("keeps the peek's host controls when the issue cannot be loaded", async () => {
@@ -706,8 +814,25 @@ describe("IssueDetail (shared)", () => {
     // The host's controls replace the sidebar toggle.
     expect(screen.getByTestId("peek-nav")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
-    // The header leaf names the issue by identifier only — the title is right below.
-    expect(screen.getByRole("link", { name: mockIssue.identifier })).toBeInTheDocument();
+    // The header leaf opens the full issue page via the compact identifier hover link
+    // (accessible name includes both identifier and action, no duplicate fallback button once loaded,
+    // and trailing arrow stays visible in narrow panes).
+    const openLinks = screen.getAllByRole("link", { name: /Open full page/i });
+    expect(openLinks).toHaveLength(1);
+    const openFullPageLink = screen.getByRole("link", {
+      name: `${mockIssue.identifier}: Open full page`,
+    });
+    expect(openFullPageLink).toHaveAttribute("href", `/test/issues/${mockIssue.identifier}`);
+    expect(openFullPageLink).toHaveTextContent(mockIssue.identifier);
+    expect(openFullPageLink).not.toHaveTextContent("Implement authentication");
+    const arrowIcon = openFullPageLink.querySelector("svg");
+    expect(arrowIcon).not.toBeNull();
+    expect(arrowIcon?.getAttribute("class") ?? "").not.toContain("@max-[28rem]/issue-header:hidden");
+
+    fireEvent.focus(openFullPageLink);
+    await waitFor(() => {
+      expect(document.querySelector("[data-slot=tooltip-content]")).toHaveTextContent("Open full page");
+    });
   });
 
   it("reveals the header's clipped identifier and title on hover", async () => {
@@ -960,6 +1085,68 @@ describe("IssueDetail (shared)", () => {
     scroller.scrollTop = 800;
     fireEvent.click(tick);
     expect(scroller.scrollTop).toBe(0);
+  });
+
+  it("publishes mentioned issues to an enclosing IssuePeekHost and yields its properties sidebar while peek is open", async () => {
+    const MENTION_A = "019d61d5-0000-7000-8000-000000000101";
+    const MENTION_B = "019d61d5-0000-7000-8000-000000000102";
+    mockApiObj.getIssue.mockImplementation(async (id: string) => {
+      if (id === MENTION_A) return { ...mockIssue, id: MENTION_A, identifier: "MUL-101", title: "Mentioned A", description: "" };
+      if (id === MENTION_B) return { ...mockIssue, id: MENTION_B, identifier: "MUL-102", title: "Mentioned B", description: "" };
+      return {
+        ...mockIssue,
+        description: `See [MUL-101](mention://issue/${MENTION_A}) and self [MUL-1](mention://issue/issue-1).`,
+      };
+    });
+    mockApiObj.listTimeline.mockImplementation(async (id: string) => {
+      if (id !== "issue-1") return [];
+      return [
+        {
+          ...mockTimeline[0]!,
+          id: "comment-mentions",
+          type: "comment" as const,
+          content: `Also check [MUL-102](mention://issue/${MENTION_B}).`,
+        },
+      ];
+    });
+
+    function TriggerPeekButton() {
+      const peek = useIssuePeekActions();
+      return (
+        <button type="button" onClick={() => peek?.open(MENTION_A)}>
+          open mention A
+        </button>
+      );
+    }
+
+    const queryClient = createTestQueryClient();
+    const { container } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssuePeekHost scopeLabel="In this issue">
+            <TriggerPeekButton />
+            <IssueDetail issueId="issue-1" defaultSidebarOpen />
+          </IssuePeekHost>
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    await screen.findByRole("button", { name: "Implement authentication" });
+
+    // Open the side peek on the first mentioned issue.
+    fireEvent.click(screen.getByRole("button", { name: "open mention A" }));
+
+    const peekPanel = await screen.findByRole("complementary", { name: "Issue preview" });
+    await waitFor(() => expect(peekPanel).toHaveTextContent("In this issue1 / 2"));
+
+    // Host properties sidebar yields to 0px while the peek owns the right slot.
+    const hostGroup = container.querySelector<HTMLElement>(".group\\/preview > div");
+    expect(hostGroup?.style.getPropertyValue("--preview-width")).toBe("0px");
+
+    // Clicking "Toggle right sidebar" on the host closes the peek and restores properties.
+    fireEvent.click(screen.getByRole("button", { name: "Toggle right sidebar" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Issue preview" })).toBeNull());
+    expect(hostGroup?.style.getPropertyValue("--preview-width")).toBe("");
   });
 
 });

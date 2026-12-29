@@ -1,4 +1,6 @@
 
+import type { ChatMessage } from "./chat";
+
 export type ProjectStatus = "planned" | "in_progress" | "paused" | "completed" | "cancelled";
 
 export type ProjectPriority = "urgent" | "high" | "medium" | "low" | "none";
@@ -61,37 +63,16 @@ export interface ProjectProgress {
   percent: number;
 }
 
-export interface ProjectProgressAssignee {
-  assignee_type: "member" | "agent" | "squad" | null;
-  assignee_id: string | null;
-  scope: number;
-  completed: number;
-  started: number;
-}
-
-/** Issues carrying one label; an issue with several labels counts under each. */
-export interface ProjectProgressLabel {
-  /** Null for the issues with no label. */
-  label_id: string | null;
-  scope: number;
-  completed: number;
-  started: number;
-}
-
-/** One weekly sample; `date` is a calendar day ("YYYY-MM-DD"), the last one is today. */
-export interface ProjectProgressPoint {
-  date: string;
-  scope: number;
-  started: number;
-  completed: number;
-}
-
-export interface ProjectProgressForecast {
-  completion_date: string;
-  weekly_velocity: number;
+export interface CheckinQuietHours {
+  enabled: boolean;
+  start: string;
+  end: string;
+  timezone: string;
 }
 
 export interface ProjectCheckinStatus {
+  quiet?: boolean;
+  quiet_boundary?: string;
   status: "idle" | "running" | "silent" | "reported" | "failed" | "timeout" | "offline" | "cancelled" | "unknown";
   manual: boolean;
   failure_reason?: string;
@@ -100,14 +81,6 @@ export interface ProjectCheckinStatus {
   brief?: string;
   next_at?: string;
   overdue: boolean;
-}
-
-export interface ProjectProgressDetail {
-  progress: ProjectProgress;
-  by_assignee: ProjectProgressAssignee[];
-  by_label: ProjectProgressLabel[];
-  history: ProjectProgressPoint[];
-  forecast: ProjectProgressForecast | null;
 }
 
 /** One activity on an issue in the project, with the issue it happened on. */
@@ -179,6 +152,7 @@ export interface Project {
   chat_session_id?: string | null;
   chat_session_owner_id?: string | null;
   description_revision?: number;
+  checkin_quiet_hours?: CheckinQuietHours;
   checkin_enabled?: boolean;
   checkin_interval_seconds?: number;
   checkin_paused_reason?: string | null;
@@ -186,6 +160,13 @@ export interface Project {
   checkin_last_outcome?: string | null;
   checkin_last_note?: string | null;
   checkin_next_at?: string | null;
+}
+
+export interface CompactProjectChatResponse {
+  compacted: boolean;
+  already_compact: boolean;
+  summary_updated: boolean;
+  notice_message?: ChatMessage | null;
 }
 
 export interface ArchiveProjectResponse extends Project {
@@ -211,6 +192,9 @@ export interface CreateProjectRequest {
   lead_agent_id?: string | null;
   /** Ask the server to trigger a single proactive opening turn by the Lead Agent (UI flows only). */
   trigger_lead_kickoff?: boolean;
+  checkin_quiet_hours?: CheckinQuietHours;
+  checkin_enabled?: boolean;
+  checkin_interval_seconds?: number;
   // Resources to attach in the same transaction as the project. Server returns
   // 4xx (and rolls back) if any one is invalid or duplicate.
   resources?: CreateProjectResourceRequest[];
@@ -232,6 +216,7 @@ export interface UpdateProjectRequest {
   lead_agent_id?: string | null;
   expected_description_revision?: number;
   trigger_lead_kickoff?: boolean;
+  checkin_quiet_hours?: CheckinQuietHours;
   checkin_enabled?: boolean;
   checkin_interval_seconds?: number;
 }

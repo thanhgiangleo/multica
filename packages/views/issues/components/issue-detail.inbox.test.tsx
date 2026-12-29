@@ -11,8 +11,8 @@ import {
   renderIssueDetail,
   renderIssueDetailWithStatusCatalog,
   renderIssueDetailWithHighlight,
-  highlightedCommentBackgroundClass,
-  hasHighlightedCommentBackground,
+  COMMENT_HIGHLIGHTED_ATTR,
+  hasHighlightedComment,
   threadRow,
   resetIssueDetailTestState,
 } from "../../test/issue-detail-harness";
@@ -29,7 +29,7 @@ import { issueKeys } from "@multica/core/issues/queries";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { ApiError } from "@multica/core/api/client";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
-import { useCommentCollapseStore } from "@multica/core/issues/stores";
+import { useCommentCollapseStore, useCommentComposerStore } from "@multica/core/issues/stores";
 import { useAppearanceStore } from "@multica/core/appearance";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 
@@ -315,11 +315,164 @@ describe("IssueDetail (inbox and activity)", () => {
     expect(container.querySelector(".sticky.bottom-0")).toBeNull();
   });
 
-  it("realigns after Virtuoso measures the newly posted row", async () => {
+  it("reveals a newly posted top-level comment without double scrollToIndex jumps and preserves pending card DOM identity", async () => {
+    let resolveCreate!: (value: unknown) => void;
+    mockApiObj.createComment.mockImplementation(
+      () => new Promise((resolve) => { resolveCreate = resolve; }),
+    );
+    const { container } = renderIssueDetail();
+
+    await screen.findByText("Implement authentication");
+    const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+    let currentScrollTop = 0;
+    Object.defineProperty(scroller, "scrollTop", {
+      get: () => currentScrollTop,
+      set: (v: number) => { currentScrollTop = v; },
+      configurable: true,
+    });
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+    const composerWrap = container.querySelector<HTMLElement>("[data-issue-composer]")!;
+    composerWrap.getBoundingClientRect = () => new DOMRect(0, 500, 800, 100);
+
+    fireEvent.click(screen.getByTestId("comment-composer-shell"));
+    const editor = await screen.findByPlaceholderText("Leave a comment...");
+    fireEvent.change(editor, { target: { value: "A new update" } });
+    const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+    fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
+
+    const pendingCard = await waitFor(() => {
+      const card = container.querySelector<HTMLElement>('[data-mc="comment"][data-optimistic-status="pending"]');
+      expect(card).not.toBeNull();
+      return card!;
+    });
+    expect(within(pendingCard).getByTestId("pending-reply-placeholder")).toBeInTheDocument();
+    // Mounted comment uses direct geometry rather than Virtuoso's double scrollToIndex.
+    expect(scrollToIndexSpy).not.toHaveBeenCalled();
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+
+    // Server confirmation keeps the exact Card DOM node mounted (stable key)
+    // and activates the real reply composer in place.
+    await act(async () => {
+      resolveCreate({
+        id: "comment-new",
+        issue_id: "issue-1",
+        content: "A new update",
+        author_type: "member",
+        author_id: "user-1",
+        parent_id: null,
+        type: "comment",
+        created_at: "2026-08-13T00:00:00Z",
+        updated_at: "2026-08-13T00:00:00Z",
+      });
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector("#comment-comment-new")).not.toBeNull();
+    });
+    const confirmedCard = container.querySelector<HTMLElement>('#comment-comment-new [data-mc="comment"]');
+    expect(confirmedCard).toBe(pendingCard);
+    expect(within(confirmedCard!).queryByTestId("pending-reply-placeholder")).toBeNull();
+    expect(within(confirmedCard!).getByTestId("reply-composer-shell")).toBeInTheDocument();
+    expect(scrollToIndexSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps the viewport still when posting a reply in an already-visible thread", async () => {
     mockApiObj.createComment.mockResolvedValue({
-      id: "comment-new",
+      id: "reply-new",
       issue_id: "issue-1",
-      content: "A new update",
+      content: "Inline visible reply",
+      author_type: "member",
+      author_id: "user-1",
+      parent_id: mockTimeline[0]!.id,
+      type: "comment",
+      created_at: "2026-08-13T00:00:00Z",
+      updated_at: "2026-08-13T00:00:00Z",
+    });
+    const { container } = renderIssueDetail();
+
+    await screen.findByText("Implement authentication");
+    const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+    const composerWrap = container.querySelector<HTMLElement>("[data-issue-composer]")!;
+    const rootCard = container.querySelector<HTMLElement>(`#comment-${mockTimeline[0]!.id}`)!;
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === scroller) return new DOMRect(0, 0, 800, 700);
+      if (this === composerWrap) return new DOMRect(0, 600, 800, 100);
+      if (this === rootCard) return new DOMRect(0, 40, 700, 260);
+      if (this.id.startsWith("comment-pending-") || this.id === "comment-reply-new") {
+        return new DOMRect(0, 180, 700, 80);
+      }
+      return origGetRect.call(this);
+    });
+
+    try {
+      fireEvent.click(within(rootCard).getByTestId("reply-composer-shell"));
+      const replyEditor = await within(rootCard).findByPlaceholderText("Leave a reply...");
+      fireEvent.change(replyEditor, { target: { value: "Inline visible reply" } });
+
+      // Attach scrollTop spy right before Send so prior test scroll-restore
+      // retries have already settled.
+      let currentScrollTop = 420;
+      const scrollWrites: number[] = [];
+      Object.defineProperty(scroller, "scrollTop", {
+        get: () => currentScrollTop,
+        set: (v: number) => {
+          scrollWrites.push(v);
+          currentScrollTop = v;
+        },
+        configurable: true,
+      });
+
+      try {
+        fireEvent.click(within(rootCard).getByRole("button", { name: "Send" }));
+
+        await screen.findByText("Inline visible reply");
+        expect(scrollWrites).toEqual([]);
+        expect(currentScrollTop).toBe(420);
+        expect(scrollToIndexSpy).not.toHaveBeenCalled();
+      } finally {
+        currentScrollTop = 0;
+      }
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("keeps a trailing activity block expanded in the current session when posting a top-level comment below it", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      mockTimeline[0]!,
+      {
+        type: "activity",
+        id: "act-1",
+        actor_type: "member",
+        actor_id: "user-1",
+        action: "status_changed",
+        details: { from: "todo", to: "in_progress" },
+        created_at: "2026-08-12T10:00:00Z",
+      },
+      {
+        type: "activity",
+        id: "act-2",
+        actor_type: "member",
+        actor_id: "user-1",
+        action: "priority_changed",
+        details: { from: "none", to: "high" },
+        created_at: "2026-08-12T10:05:00Z",
+      },
+      {
+        type: "activity",
+        id: "act-3",
+        actor_type: "member",
+        actor_id: "user-1",
+        action: "status_changed",
+        details: { from: "in_progress", to: "in_review" },
+        created_at: "2026-08-12T10:10:00Z",
+      },
+    ]);
+    mockApiObj.createComment.mockResolvedValue({
+      id: "comment-after-activities",
+      issue_id: "issue-1",
+      content: "Following up after status updates",
       author_type: "member",
       author_id: "user-1",
       parent_id: null,
@@ -327,22 +480,132 @@ describe("IssueDetail (inbox and activity)", () => {
       created_at: "2026-08-13T00:00:00Z",
       updated_at: "2026-08-13T00:00:00Z",
     });
-    renderIssueDetail();
 
-    await screen.findByText("Implement authentication");
+    renderIssueDetail();
+    // All 3 trailing activities are expanded before sending.
+    await screen.findByText(/changed priority/i);
+    expect(screen.queryByRole("button", { name: /3 activities/i })).toBeNull();
+
     fireEvent.click(screen.getByTestId("comment-composer-shell"));
     const editor = await screen.findByPlaceholderText("Leave a comment...");
-    fireEvent.change(editor, { target: { value: "A new update" } });
+    fireEvent.change(editor, { target: { value: "Following up after status updates" } });
     const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
     fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
 
-    expect(scrollToIndexSpy).not.toHaveBeenCalled();
-    await waitFor(() => {
-      expect(scrollToIndexSpy).toHaveBeenCalledTimes(2);
+    await screen.findByText("Following up after status updates");
+    // The previously trailing 3-activity block remains expanded with all 3 rows
+    // visible AND surfaces the summary header so the user can manually fold and
+    // re-expand it.
+    expect(screen.getByText(/changed priority/i)).toBeInTheDocument();
+    const toggleBtn = screen.getByRole("button", { name: /3 activities/i });
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(toggleBtn);
+    expect(screen.getByRole("button", { name: /3 activities/i })).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(screen.queryByText(/changed priority/i)).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: /3 activities/i }));
+    expect(screen.getByText(/changed priority/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /3 activities/i })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("preserves the 4-row visible window on a 6-activity trailing block when posting below it and allows Show more + collapse/re-expand", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      mockTimeline[0]!,
+      { type: "activity", id: "act-1", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "backlog", to: "todo" }, created_at: "2026-08-12T10:00:00Z" },
+      { type: "activity", id: "act-2", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "none", to: "low" }, created_at: "2026-08-12T10:05:00Z" },
+      { type: "activity", id: "act-3", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "todo", to: "in_progress" }, created_at: "2026-08-12T10:10:00Z" },
+      { type: "activity", id: "act-4", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "low", to: "high" }, created_at: "2026-08-12T10:15:00Z" },
+      { type: "activity", id: "act-5", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "in_progress", to: "in_review" }, created_at: "2026-08-12T10:20:00Z" },
+      { type: "activity", id: "act-6", actor_type: "member", actor_id: "user-1", action: "due_date_changed", details: { to: "2026-09-01T00:00:00Z" }, created_at: "2026-08-12T10:25:00Z" },
+    ]);
+    mockApiObj.createComment.mockResolvedValue({
+      id: "comment-after-six-activities",
+      issue_id: "issue-1",
+      content: "Following up after 6 updates",
+      author_type: "member",
+      author_id: "user-1",
+      parent_id: null,
+      type: "comment",
+      created_at: "2026-08-13T00:00:00Z",
+      updated_at: "2026-08-13T00:00:00Z",
     });
-    expect(scrollToIndexSpy).toHaveBeenNthCalledWith(1, { index: 2, align: "end", offset: 0 });
-    expect(scrollToIndexSpy).toHaveBeenNthCalledWith(2, { index: 2, align: "end", offset: 0 });
-    expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+
+    renderIssueDetail();
+    // Before send: truncated to 4 recent rows behind "Show 2 more activities".
+    await screen.findByText("Show 2 more activities");
+    expect(screen.getByText(/from Todo to In Progress/i)).toBeInTheDocument();
+    expect(screen.queryByText(/from Backlog to Todo/i)).toBeNull();
+
+    fireEvent.click(screen.getByTestId("comment-composer-shell"));
+    const editor = await screen.findByPlaceholderText("Leave a comment...");
+    fireEvent.change(editor, { target: { value: "Following up after 6 updates" } });
+    const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+    fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
+
+    await screen.findByText("Following up after 6 updates");
+    // Exact same 4-row window and "Show 2 more activities" control remain intact
+    // (no collapse to 0 and no sudden expansion to all 6).
+    expect(screen.getByText("Show 2 more activities")).toBeInTheDocument();
+    expect(screen.getByText(/from Todo to In Progress/i)).toBeInTheDocument();
+    expect(screen.queryByText(/from Backlog to Todo/i)).toBeNull();
+
+    // Expanding older rows surfaces the summary header for manual collapse/re-expand.
+    fireEvent.click(screen.getByText("Show 2 more activities"));
+    expect(screen.getByText(/from Backlog to Todo/i)).toBeInTheDocument();
+    const toggleBtn = screen.getByRole("button", { name: /6 activities/i });
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(toggleBtn);
+    expect(screen.getByRole("button", { name: /6 activities/i })).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(screen.queryByText(/from Backlog to Todo/i)).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: /6 activities/i }));
+    expect(screen.getByText(/from Backlog to Todo/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /6 activities/i })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("does not auto-collapse the previous latest long comment when posting below it with autoFoldLongComments enabled", async () => {
+    const prevAutoFold = useCommentComposerStore.getState().autoFoldLongComments;
+    useCommentComposerStore.setState({ autoFoldLongComments: true });
+    try {
+      const longBody = Array.from({ length: 30 }, (_, i) => `Paragraph ${i + 1}: ${"long content ".repeat(12)}`).join("\n\n");
+      mockApiObj.listTimeline.mockResolvedValue([
+        {
+          ...mockTimeline[0]!,
+          id: "comment-long-latest",
+          content: longBody,
+          created_at: "2026-08-12T10:00:00Z",
+        },
+      ]);
+      mockApiObj.createComment.mockResolvedValue({
+        id: "comment-after-long",
+        issue_id: "issue-1",
+        content: "Sounds good!",
+        author_type: "member",
+        author_id: "user-1",
+        parent_id: null,
+        type: "comment",
+        created_at: "2026-08-13T00:00:00Z",
+        updated_at: "2026-08-13T00:00:00Z",
+      });
+
+      const { container } = renderIssueDetail();
+      await screen.findByText(/Paragraph 1:/);
+      expect(container.querySelector('[data-comment-body-collapsed="comment-long-latest"]')).toBeNull();
+
+      fireEvent.click(screen.getByTestId("comment-composer-shell"));
+      const editor = await screen.findByPlaceholderText("Leave a comment...");
+      fireEvent.change(editor, { target: { value: "Sounds good!" } });
+      const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+      fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
+
+      await screen.findByText("Sounds good!");
+      // The long comment the user just read remains expanded during this session.
+      expect(container.querySelector('[data-comment-body-collapsed="comment-long-latest"]')).toBeNull();
+    } finally {
+      useCommentComposerStore.setState({ autoFoldLongComments: prevAutoFold });
+    }
   });
 
   it("keeps metadata collapsed by default when the bag has keys", async () => {
@@ -737,7 +1000,7 @@ describe("IssueDetail (inbox and activity)", () => {
     const quote = within(review).getByRole("button", { name: "Replying to Test User: Review the code" });
     expect(within(container.querySelector("#comment-steve-fixed") as HTMLElement).queryByText(/Replying to/)).toBeNull();
     fireEvent.click(quote);
-    expect(container.querySelector("#comment-ask-elon")?.className).toContain(highlightedCommentBackgroundClass);
+    expect(container.querySelector("#comment-ask-elon")).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
   });
 
   it.each(["failed", "cancelled"] as const)("keeps a %s run outside the user reply that triggered it", async (status) => {
@@ -775,13 +1038,13 @@ describe("IssueDetail (inbox and activity)", () => {
     const { container } = renderIssueDetail();
     await waitFor(() => expect(container.querySelector(`[data-run-slot-id="${task.id}"]`)).not.toBeNull());
     const block = container.querySelector(`[data-run-slot-id="${task.id}"]`)!;
-    expect(block.className).not.toContain(highlightedCommentBackgroundClass);
+    expect(block).not.toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
     fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
 
     expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: expect.any(Number), align: "start", offset: -16 });
-    await waitFor(() => expect(block.className).toContain(highlightedCommentBackgroundClass));
+    await waitFor(() => expect(block).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true"));
   });
 
   describe("jumping from a pinned row (MUL-10636)", () => {
@@ -903,7 +1166,7 @@ describe("IssueDetail (inbox and activity)", () => {
         const { container } = renderIssueDetailWithHighlight(target);
 
         await waitFor(() => expect(container.querySelector("#comment-failure-notice [data-run-id]")).not.toBeNull());
-        await waitFor(() => expect(hasHighlightedCommentBackground(container.querySelector("#comment-failure-notice"))).toBe(true));
+        await waitFor(() => expect(hasHighlightedComment(container.querySelector("#comment-failure-notice"))).toBe(true));
       });
 
       it("in a thread without a notice, through the task id", async () => {
@@ -914,7 +1177,7 @@ describe("IssueDetail (inbox and activity)", () => {
         const { container } = renderIssueDetailWithHighlight(task.id);
 
         await waitFor(() => expect(container.querySelector(`#comment-${task.id}`)).not.toBeNull());
-        await waitFor(() => expect(hasHighlightedCommentBackground(container.querySelector(`#comment-${task.id}`))).toBe(true));
+        await waitFor(() => expect(hasHighlightedComment(container.querySelector(`#comment-${task.id}`))).toBe(true));
       });
 
       it("at the top level with a notice, through the task id", async () => {
@@ -924,7 +1187,7 @@ describe("IssueDetail (inbox and activity)", () => {
         const { container } = renderIssueDetailWithHighlight(task.id);
 
         await waitFor(() => expect(container.querySelector(`#comment-failure-notice [data-run-comment-id="${task.id}"]`)).not.toBeNull());
-        await waitFor(() => expect(hasHighlightedCommentBackground(container.querySelector("#comment-failure-notice"))).toBe(true));
+        await waitFor(() => expect(hasHighlightedComment(container.querySelector("#comment-failure-notice"))).toBe(true));
       });
 
       it("at the top level without a notice, through the task id", async () => {
@@ -933,7 +1196,7 @@ describe("IssueDetail (inbox and activity)", () => {
         const { container } = renderIssueDetailWithHighlight(task.id);
 
         await waitFor(() => expect(container.querySelector(`#comment-${task.id}`)).not.toBeNull());
-        await waitFor(() => expect(hasHighlightedCommentBackground(container.querySelector(`#comment-${task.id}`))).toBe(true));
+        await waitFor(() => expect(hasHighlightedComment(container.querySelector(`#comment-${task.id}`))).toBe(true));
       });
     });
   });

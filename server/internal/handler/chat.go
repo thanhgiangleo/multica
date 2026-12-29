@@ -783,7 +783,7 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 				writeError(w, http.StatusInternalServerError, "failed to cancel queued tasks for the archived session")
 				return
 			}
-			if err = service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); err != nil {
+			if err = service.SettleTerminalTaskStateDeferredAutopilot(r.Context(), qtx, cancelled...); err != nil {
 				writeError(w, http.StatusInternalServerError, "failed to settle terminal task state")
 				return
 			}
@@ -813,6 +813,10 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 		}
 		if err := qtx.DeleteChannelChatSessionBindingBySession(r.Context(), session.ID); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to clear chat session channel binding")
+			return
+		}
+		if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, cancelled...); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to settle terminal autopilot runs")
 			return
 		}
 	}
@@ -1164,7 +1168,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
 	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
 	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
-		if resumed, touchErr := h.Queries.TouchProjectCheckinActivityByChatSession(r.Context(), db.TouchProjectCheckinActivityByChatSessionParams{
+		if resumed, touchErr := h.touchProjectCheckin(r.Context(), db.TouchProjectCheckinActivityByChatSessionParams{
 			WorkspaceID:   session.WorkspaceID,
 			ChatSessionID: session.ID,
 		}); touchErr == nil {
@@ -1375,15 +1379,10 @@ func (h *Handler) ListChatMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	messages = visibleChatMessages(messages)
 
+	resp := h.buildChatMessageResponses(r.Context(), workspaceID, messages)
 	messageIDs := make([]pgtype.UUID, len(messages))
 	for i, m := range messages {
 		messageIDs[i] = m.ID
-	}
-	groupedAtt := h.groupChatMessageAttachments(r.Context(), workspaceID, messageIDs)
-
-	resp := make([]ChatMessageResponse, len(messages))
-	for i, m := range messages {
-		resp[i] = chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
 	}
 	if err := h.hydrateChatMessageModelRoutes(r, session.ID, messageIDs, resp); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load model observations")
@@ -1444,15 +1443,10 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 		messages[i], messages[j] = messages[j], messages[i]
 	}
 
+	resp := h.buildChatMessageResponses(r.Context(), workspaceID, messages)
 	messageIDs := make([]pgtype.UUID, len(messages))
 	for i, m := range messages {
 		messageIDs[i] = m.ID
-	}
-	groupedAtt := h.groupChatMessageAttachments(r.Context(), workspaceID, messageIDs)
-
-	resp := make([]ChatMessageResponse, len(messages))
-	for i, m := range messages {
-		resp[i] = chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
 	}
 	if err := h.hydrateChatMessageModelRoutes(r, session.ID, messageIDs, resp); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load model observations")
@@ -1518,6 +1512,18 @@ type QueuedChatTaskResponse struct {
 type PrioritizeQueuedChatTaskResponse struct {
 	TaskID       string `json:"task_id"`
 	ActiveTaskID string `json:"active_task_id,omitempty"`
+}
+
+type ReorderQueuedChatTasksRequest struct {
+	TaskIDs []string `json:"task_ids"`
+}
+
+type ReorderQueuedChatTasksResponse struct {
+	QueuedTasks []QueuedChatTaskResponse `json:"queued_tasks"`
+}
+
+type UpdateQueuedChatTaskRequest struct {
+	Content string `json:"content"`
 }
 
 // MarkChatSessionRead clears the session's unread_since (→ has_unread=false)
@@ -2019,6 +2025,301 @@ func (h *Handler) PrioritizeQueuedChatTask(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+// ReorderQueuedChatTasks persists a user-chosen ordering for queued follow-ups
+// by permuting their existing (priority, created_at) slots under the agent's
+// claim lock. Because slots are reused rather than escalated, reordering never
+// inflates priority above other tasks and never disturbs the visible head.
+func (h *Handler) ReorderQueuedChatTasks(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	workspaceID := ctxWorkspaceID(r.Context())
+	sessionID := chi.URLParam(r, "sessionId")
+
+	var req ReorderQueuedChatTasksRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if len(req.TaskIDs) < 2 {
+		writeError(w, http.StatusBadRequest, "task_ids must contain at least 2 task ids")
+		return
+	}
+	reqUUIDs := make([]pgtype.UUID, 0, len(req.TaskIDs))
+	reqSet := make(map[pgtype.UUID]struct{}, len(req.TaskIDs))
+	for _, rawID := range req.TaskIDs {
+		parsed, ok := parseUUIDOrBadRequest(w, rawID, "task_ids")
+		if !ok {
+			return
+		}
+		if _, dup := reqSet[parsed]; dup {
+			writeError(w, http.StatusBadRequest, "task_ids must be distinct")
+			return
+		}
+		reqSet[parsed] = struct{}{}
+		reqUUIDs = append(reqUUIDs, parsed)
+	}
+
+	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	if !ok {
+		return
+	}
+	if session.Status != "active" {
+		writeError(w, http.StatusBadRequest, "chat session is archived")
+		return
+	}
+	agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load chat agent")
+		return
+	}
+	if !h.requireActiveProjectMainChat(w, r, session, agent, userID) {
+		return
+	}
+
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start reorder transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	if _, err := qtx.GetAgentForClaimUpdate(r.Context(), session.AgentID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to lock chat agent")
+		return
+	}
+
+	pending, err := qtx.ListPendingChatTasksForSession(r.Context(), session.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list pending chat tasks")
+		return
+	}
+	if len(pending) < 2 {
+		writeError(w, http.StatusConflict, "not enough queued tasks to reorder")
+		return
+	}
+
+	head := pending[0]
+	queuedFollowUps := make([]db.ListPendingChatTasksForSessionRow, 0, len(pending)-1)
+	eligibleByID := make(map[pgtype.UUID]db.ListPendingChatTasksForSessionRow, len(pending)-1)
+	for _, row := range pending[1:] {
+		if row.Status != "queued" {
+			continue
+		}
+		queuedFollowUps = append(queuedFollowUps, row)
+		if row.MessageKind == protocol.ChatMessageKindProjectKickoff ||
+			row.MessageKind == protocol.ChatMessageKindProjectCheckin ||
+			row.AutopilotRunID.Valid {
+			continue
+		}
+		eligibleByID[row.ID] = row
+	}
+	for _, id := range reqUUIDs {
+		if _, ok := eligibleByID[id]; !ok {
+			writeError(w, http.StatusConflict, "one or more tasks are no longer queued")
+			return
+		}
+	}
+
+	finalOrder := make([]db.ListPendingChatTasksForSessionRow, len(queuedFollowUps))
+	reqIdx := 0
+	for i, row := range queuedFollowUps {
+		if _, inReq := reqSet[row.ID]; inReq {
+			finalOrder[i] = eligibleByID[reqUUIDs[reqIdx]]
+			reqIdx++
+		} else {
+			finalOrder[i] = row
+		}
+	}
+
+	type queueSlot struct {
+		priority  int32
+		createdAt time.Time
+	}
+	slots := make([]queueSlot, len(queuedFollowUps))
+	for i, row := range queuedFollowUps {
+		slots[i] = queueSlot{priority: row.Priority, createdAt: row.CreatedAt.Time}
+	}
+	// Guarantee strict monotonicity (at >= 1ms granularity so Postgres
+	// timestamptz and JS Date.parse agree) so UUID tie-breaking can never invert
+	// the requested order or push a follow-up ahead of an unclaimed queued head.
+	if head.Status == "queued" && len(slots) > 0 && slots[0].priority == head.Priority {
+		if slots[0].createdAt.Sub(head.CreatedAt.Time) < time.Millisecond {
+			slots[0].createdAt = head.CreatedAt.Time.Add(time.Millisecond)
+		}
+	}
+	for i := 1; i < len(slots); i++ {
+		if slots[i].priority == slots[i-1].priority &&
+			slots[i].createdAt.Sub(slots[i-1].createdAt) < time.Millisecond {
+			slots[i].createdAt = slots[i-1].createdAt.Add(time.Millisecond)
+		}
+	}
+
+	for i, row := range finalOrder {
+		slot := slots[i]
+		if row.Priority == slot.priority && row.CreatedAt.Time.Equal(slot.createdAt) {
+			continue
+		}
+		if err := qtx.UpdateQueuedChatTaskOrder(r.Context(), db.UpdateQueuedChatTaskOrderParams{
+			ID:            row.ID,
+			ChatSessionID: session.ID,
+			Priority:      slot.priority,
+			CreatedAt:     pgtype.Timestamptz{Time: slot.createdAt, Valid: true},
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to reorder queued tasks")
+			return
+		}
+	}
+
+	updatedPending, err := qtx.ListPendingChatTasksForSession(r.Context(), session.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to reload pending chat tasks")
+		return
+	}
+	broadcastTask, err := qtx.GetAgentTask(r.Context(), reqUUIDs[0])
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load reordered task")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit queued task order")
+		return
+	}
+	h.TaskService.BroadcastTaskQueued(r.Context(), broadcastTask)
+
+	var queued []QueuedChatTaskResponse
+	if len(updatedPending) > 1 {
+		queued = queuedChatPreviews(updatedPending[1:])
+	} else {
+		queued = []QueuedChatTaskResponse{}
+	}
+	writeJSON(w, http.StatusOK, ReorderQueuedChatTasksResponse{QueuedTasks: queued})
+}
+
+// UpdateQueuedChatTask edits the user prompt of a queued follow-up in place
+// under the agent's claim lock, without cancelling the task or disturbing any
+// active composer draft.
+func (h *Handler) UpdateQueuedChatTask(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	workspaceID := ctxWorkspaceID(r.Context())
+	sessionID := chi.URLParam(r, "sessionId")
+	taskID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "taskId"), "task id")
+	if !ok {
+		return
+	}
+
+	var req UpdateQueuedChatTaskRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if strings.TrimSpace(req.Content) == "" {
+		writeError(w, http.StatusBadRequest, "content is required")
+		return
+	}
+
+	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	if !ok {
+		return
+	}
+	if session.Status != "active" {
+		writeError(w, http.StatusBadRequest, "chat session is archived")
+		return
+	}
+	agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load chat agent")
+		return
+	}
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID) {
+		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
+		return
+	}
+	if !h.requireActiveProjectMainChat(w, r, session, agent, userID) {
+		return
+	}
+
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start queued edit transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	if _, err := qtx.GetAgentForClaimUpdate(r.Context(), session.AgentID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to lock chat agent")
+		return
+	}
+
+	pending, err := qtx.ListPendingChatTasksForSession(r.Context(), session.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list pending chat tasks")
+		return
+	}
+
+	var target *db.ListPendingChatTasksForSessionRow
+	if len(pending) > 1 {
+		for i := range pending[1:] {
+			row := &pending[1+i]
+			if row.ID == taskID {
+				if row.Status == "queued" &&
+					!row.AutopilotRunID.Valid &&
+					row.MessageKind == protocol.ChatMessageKindMessage &&
+					row.MessageID.Valid {
+					target = row
+				}
+				break
+			}
+		}
+	}
+	if target == nil {
+		writeError(w, http.StatusConflict, "task is no longer editable in queue")
+		return
+	}
+
+	updatedMsg, err := qtx.UpdateQueuedChatMessageContent(r.Context(), db.UpdateQueuedChatMessageContentParams{
+		ID:            target.MessageID,
+		ChatSessionID: session.ID,
+		Content:       req.Content,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusConflict, "task is no longer editable in queue")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update queued chat message")
+		return
+	}
+
+	queuedTask, err := qtx.GetAgentTask(r.Context(), target.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load updated queued task")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit queued message update")
+		return
+	}
+	h.TaskService.BroadcastTaskQueued(r.Context(), queuedTask)
+
+	writeJSON(w, http.StatusOK, QueuedChatTaskResponse{
+		QueueAfterTaskID: target.QueueAfterTaskID,
+		TaskID:           uuidToString(target.ID),
+		Status:           target.Status,
+		CreatedAt:        timestampToString(target.CreatedAt),
+		MessageID:        uuidToString(updatedMsg.ID),
+		MessageKind:      target.MessageKind,
+		Content:          updatedMsg.Content,
+	})
+}
+
 // ClearQueuedChatTasks cancels every queued follow-up without touching the
 // session's current positional head, even when that head is not claimed yet.
 func (h *Handler) ClearQueuedChatTasks(w http.ResponseWriter, r *http.Request) {
@@ -2386,6 +2687,7 @@ type ChatMessageResponse struct {
 	Role              string          `json:"role"`
 	Content           string          `json:"content"`
 	TaskID            *string         `json:"task_id"`
+	InputTaskID       *string         `json:"input_task_id,omitempty"`
 	CreatedAt         string          `json:"created_at"`
 	SenderUserID      *string         `json:"sender_user_id,omitempty"`
 	SenderExternalID  *string         `json:"sender_external_id,omitempty"`
@@ -2434,6 +2736,61 @@ func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 	}
 }
 
+// buildChatMessageResponses enriches a page of chat_message rows with their
+// attachments and (for assistant rows whose owning task was an auto-retry
+// attempt) the originating input_task_id so the client can match retries back
+// to the user / wakeup / project_checkin input without losing the attempt's
+// own task_id for transcript loading.
+func (h *Handler) buildChatMessageResponses(ctx context.Context, workspaceID string, messages []db.ChatMessage) []ChatMessageResponse {
+	messageIDs := make([]pgtype.UUID, len(messages))
+	var assistantTaskIDs []pgtype.UUID
+	seenTask := make(map[string]struct{})
+	for i, m := range messages {
+		messageIDs[i] = m.ID
+		if m.Role == "assistant" && m.TaskID.Valid {
+			key := uuidToString(m.TaskID)
+			if _, ok := seenTask[key]; !ok {
+				seenTask[key] = struct{}{}
+				assistantTaskIDs = append(assistantTaskIDs, m.TaskID)
+			}
+		}
+	}
+	groupedAtt := h.groupChatMessageAttachments(ctx, workspaceID, messageIDs)
+	inputOwners := h.groupChatMessageInputTaskIDs(ctx, assistantTaskIDs)
+
+	resp := make([]ChatMessageResponse, len(messages))
+	for i, m := range messages {
+		item := chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
+		if m.Role == "assistant" && m.TaskID.Valid {
+			taskKey := uuidToString(m.TaskID)
+			if ownerID, ok := inputOwners[taskKey]; ok && ownerID != "" && ownerID != taskKey {
+				ownerCopy := ownerID
+				item.InputTaskID = &ownerCopy
+			}
+		}
+		resp[i] = item
+	}
+	return resp
+}
+
+func (h *Handler) groupChatMessageInputTaskIDs(ctx context.Context, taskIDs []pgtype.UUID) map[string]string {
+	if len(taskIDs) == 0 {
+		return nil
+	}
+	rows, err := h.Queries.ListChatTaskInputOwnersByTaskIDs(ctx, taskIDs)
+	if err != nil {
+		slog.Error("failed to load chat task input owners", "error", err)
+		return nil
+	}
+	owners := make(map[string]string, len(rows))
+	for _, r := range rows {
+		if r.ID.Valid && r.InputTaskID.Valid {
+			owners[uuidToString(r.ID)] = uuidToString(r.InputTaskID)
+		}
+	}
+	return owners
+}
+
 func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) ChatMessageResponse {
 	if m.MessageKind == protocol.ChatMessageKindWakeup || m.MessageKind == protocol.ChatMessageKindProjectCheckin {
 		m.Content = ""
@@ -2451,7 +2808,7 @@ func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) C
 		FailureReason:     textToPtr(m.FailureReason),
 		ElapsedMs:         int8ToPtr(m.ElapsedMs),
 		MessageKind:       normalizeMessageKind(m.MessageKind),
-		QuickActions:      decodeChatQuickActions(m.QuickActions),
+		QuickActions:      service.DecodeChatQuickActions(m.QuickActions),
 		Attachments:       attachments,
 		WakeupID:          uuidToPtr(m.WakeupID),
 	}
@@ -2472,25 +2829,6 @@ func visibleChatMessages(messages []db.ChatMessage) []db.ChatMessage {
 	}
 	return visible
 }
-
-func decodeChatQuickActions(raw []byte) []protocol.ChatQuickAction {
-	actions := make([]protocol.ChatQuickAction, 0)
-	if len(raw) == 0 {
-		return actions
-	}
-	if err := json.Unmarshal(raw, &actions); err != nil {
-		return []protocol.ChatQuickAction{}
-	}
-	if actions == nil {
-		return []protocol.ChatQuickAction{}
-	}
-	if len(actions) > chatQuickActionResponseLimit {
-		actions = actions[:chatQuickActionResponseLimit]
-	}
-	return actions
-}
-
-const chatQuickActionResponseLimit = 3
 
 // normalizeMessageKind maps a stored chat_message.message_kind to the value the
 // API exposes. Unknown / empty kinds degrade to 'message' so a future kind
@@ -2514,4 +2852,27 @@ func normalizeMessageKind(kind string) string {
 	default:
 		return protocol.ChatMessageKindMessage
 	}
+}
+
+// The activity update locks the project. Resume under that same lock so the
+// scheduler never sees an unadjusted due time or stale quiet hours.
+func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjectCheckinActivityByChatSessionParams) (db.Project, error) {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return db.Project{}, err
+	}
+	defer tx.Rollback(ctx)
+	q := h.Queries.WithTx(tx)
+	p, err := q.TouchProjectCheckinActivityByChatSession(ctx, params)
+	if err != nil {
+		return db.Project{}, err
+	}
+	if p.CheckinPausedReason.String == "idle_paused" && !p.ArchivedAt.Valid && p.LeadAgentID.Valid {
+		enabled := true
+		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil))
+		if err != nil {
+			return db.Project{}, err
+		}
+	}
+	return p, tx.Commit(ctx)
 }

@@ -86,16 +86,17 @@ function renderConversation() {
   const older = message("m1", "Older reply");
   const newer = message("m2", "Newer reply");
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  qc.setQueryData(chatKeys.messagesPage("s1"), {
+  const source = {
     pages: [{ messages: [older, newer], limit: 50, has_more: false, next_cursor: null }],
-    pageParams: [null],
-  });
+    hasNextPage: false,
+    fetchNextPage: vi.fn(),
+  };
   qc.setQueryData(chatKeys.triage("s1"), { states: [flagged("m1")], open_count: 1 });
   render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <QueryClientProvider client={qc}>
-        <ChatTriageJumpProvider sessionId="s1">
-          <ChatTriageBar sessionId="s1" />
+        <ChatTriageJumpProvider sessionId="s1" source={source}>
+          <ChatTriageBar sessionId="s1" source={source} />
           <ChatMessageList
             messages={[older, newer]}
             pendingTask={null}

@@ -128,6 +128,8 @@ function IssueMentionLink({
       newTabTitle={fallbackLabel}
       className="issue-mention align-middle"
       data-peeked={peeked ? "" : undefined}
+      data-peek-mention={anchorId ? issueId : undefined}
+      data-peek-anchor={anchorId}
       onContextMenu={
         issue
           ? (event) => {
@@ -174,7 +176,7 @@ function IssueMentionLink({
         className={
           peeked
             ? "cursor-pointer border-foreground/35 bg-surface-selected transition-colors"
-            : "cursor-pointer hover:bg-accent transition-colors"
+            : "cursor-pointer hover:bg-surface-selected transition-colors"
         }
       >
         {currentIdentifier ? (

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   AgentTaskSchema,
+  AnswerCommentQuestionResponseSchema,
+  EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE,
   GitHubInstallationSchema,
   IssueSchema,
   IssueWaitingSummaryRowSchema,
@@ -34,15 +36,19 @@ import {
   ChatDraftRestoresResponseSchema,
   ChatPendingTaskSchema,
   ChatMessageSchema,
+  ChatQueuedTaskSchema,
   ChatSessionListSchema,
   ChatSessionSchema,
   PrioritizeQueuedChatTaskResponseSchema,
+  ReorderQueuedChatTasksResponseSchema,
   CreateFeedbackResponseSchema,
   DuplicateIssueErrorBodySchema,
   EMPTY_CHAT_DRAFT_RESTORES,
   EMPTY_CHAT_PENDING_TASK,
+  EMPTY_CHAT_QUEUED_TASK,
   EMPTY_CHAT_SESSION,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
+  EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
   EMPTY_CREATE_FEEDBACK_RESPONSE,
   EMPTY_INBOX_ITEMS,
   EMPTY_INBOX_UNREAD_SUMMARY,
@@ -276,6 +282,11 @@ describe("IssueSchema (via ListIssuesResponseSchema)", () => {
       total: 3,
     });
     expect(parsed.issues.map((issue) => issue.blocking)).toEqual([[dependent], undefined, undefined]);
+  });
+  it("reads a list row that carries no description", () => {
+    const { description: _omitted, ...withoutDescription } = baseIssue;
+    const parsed = ListIssuesResponseSchema.parse({ issues: [baseIssue, withoutDescription], total: 2 });
+    expect(parsed.issues.map((issue) => issue.description)).toEqual([null, null]);
   });
   it("carries manual and stage blockers independently of status", () => {
     const blocker = { id: "b", identifier: "MUL-2", title: "Contract", status: "done", via: "stage", closed: true };
@@ -722,6 +733,153 @@ describe("TimelineEntriesSchema", () => {
     expect(parsed[1]?.question).toBeUndefined();
   });
 
+  it("preserves question_answer.note when valid and drops only malformed note without losing answers (MUL-11998)", () => {
+    const answers = [
+      { question_id: "scope", option_ids: ["filtered"] },
+      { question_id: "fields", option_ids: ["items"], other: "province" },
+    ];
+    const parsed = TimelineEntriesSchema.parse([
+      {
+        ...base,
+        id: "a-valid",
+        question_answer: {
+          question_comment_id: "q-1",
+          answers,
+          note: "Keep legacy projects untouched.",
+        },
+      },
+      {
+        ...base,
+        id: "a-missing",
+        question_answer: {
+          question_comment_id: "q-1",
+          answers,
+        },
+      },
+      {
+        ...base,
+        id: "a-malformed-number",
+        question_answer: {
+          question_comment_id: "q-1",
+          answers,
+          note: 42,
+        },
+      },
+      {
+        ...base,
+        id: "a-malformed-object",
+        question_answer: {
+          question_comment_id: "q-1",
+          answers,
+          note: { text: "bad" },
+        },
+      },
+    ]);
+
+    expect(parsed.map((e) => e.id)).toEqual(["a-valid", "a-missing", "a-malformed-number", "a-malformed-object"]);
+    expect(parsed[0]?.question_answer).toEqual({
+      question_comment_id: "q-1",
+      answers,
+      note: "Keep legacy projects untouched.",
+    });
+    for (const entry of parsed.slice(1)) {
+      expect(entry.question_answer).toEqual({
+        question_comment_id: "q-1",
+        answers,
+        note: undefined,
+      });
+    }
+  });
+
+  it("parses AnswerCommentQuestionResponseSchema with valid, missing, or wrong-type note without dropping comment ids or answers (MUL-11998)", () => {
+    const baseComment = {
+      id: "q-1",
+      issue_id: "issue-1",
+      author_type: "agent",
+      author_id: "agent-1",
+      content: "question",
+      type: "comment",
+      parent_id: null,
+      reactions: [],
+      attachments: [],
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      resolved_at: null,
+      resolved_by_type: null,
+      resolved_by_id: null,
+    };
+    const answers = [{ question_id: "scope", option_ids: ["filtered"] }];
+    const cases: Array<{ inputNote: unknown; expectedNote: string | undefined }> = [
+      { inputNote: "Skip mobile for now.", expectedNote: "Skip mobile for now." },
+      { inputNote: undefined, expectedNote: undefined },
+      { inputNote: 123, expectedNote: undefined },
+      { inputNote: null, expectedNote: undefined },
+      { inputNote: ["unexpected"], expectedNote: undefined },
+    ];
+
+    for (const { inputNote, expectedNote } of cases) {
+      const questionAnswer: Record<string, unknown> = {
+        question_comment_id: "q-1",
+        answers,
+      };
+      if (inputNote !== undefined) questionAnswer.note = inputNote;
+
+      const parsed = parseWithFallback(
+        {
+          question: {
+            ...baseComment,
+            question_answered_at: "2026-01-01T00:01:00Z",
+            question_answer_comment_id: "a-1",
+          },
+          answer: {
+            ...baseComment,
+            id: "a-1",
+            author_type: "member",
+            author_id: "user-1",
+            parent_id: "q-1",
+            question_answer: questionAnswer,
+          },
+          agent_started: true,
+        },
+        AnswerCommentQuestionResponseSchema,
+        EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE,
+        { endpoint: "POST /api/comments/:id/question-answer" },
+      );
+
+      expect(parsed.question.id).toBe("q-1");
+      expect(parsed.question.question_answer_comment_id).toBe("a-1");
+      expect(parsed.answer.id).toBe("a-1");
+      expect(parsed.agent_started).toBe(true);
+      expect(parsed.answer.question_answer).toEqual({
+        question_comment_id: "q-1",
+        answers,
+        note: expectedNote,
+      });
+    }
+  });
+
+  it("reads built-in reply_actions and drops unknown future action types gracefully (MUL-11939)", () => {
+    const parsed = TimelineEntriesSchema.parse([
+      {
+        ...base,
+        id: "ra-1",
+        reply_actions: [
+          { type: "set_status", status: "done" },
+          { type: "mark_duplicate", duplicate_of_issue_id: "issue-orig", duplicate_of_identifier: "MUL-842" },
+          { type: "future_action_v2", payload: { x: 1 } },
+        ],
+        reply_actions_text: "Ready.",
+      },
+      { ...base, id: "ra-bad", reply_actions: "not-an-array" },
+    ]);
+    expect(parsed[0]?.reply_actions).toEqual([
+      { type: "set_status", status: "done" },
+      { type: "mark_duplicate", duplicate_of_issue_id: "issue-orig", duplicate_of_identifier: "MUL-842" },
+    ]);
+    expect(parsed[0]?.reply_actions_text).toBe("Ready.");
+    expect(parsed[1]?.reply_actions).toBeUndefined();
+  });
+
   it("preserves run-bound supplement delivery receipts", () => {
     const parsed = TimelineEntriesSchema.parse([{
       type: "comment",
@@ -1151,6 +1309,60 @@ describe("PrioritizeQueuedChatTaskResponseSchema", () => {
         ENDPOINT,
       ),
     ).toBe(EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE);
+  });
+});
+
+describe("ReorderQueuedChatTasksResponseSchema & ChatQueuedTaskSchema", () => {
+  it("parses reordered queued tasks and falls back on malformed payload", () => {
+    expect(
+      ReorderQueuedChatTasksResponseSchema.parse({
+        queued_tasks: [
+          { task_id: "q2", status: "queued", content: "Second", created_at: "2026-07-01T00:00:01Z" },
+          { task_id: "q1", status: "queued", content: "First", created_at: "2026-07-01T00:00:02Z" },
+        ],
+      }),
+    ).toEqual({
+      queued_tasks: [
+        { task_id: "q2", status: "queued", content: "Second", created_at: "2026-07-01T00:00:01Z" },
+        { task_id: "q1", status: "queued", content: "First", created_at: "2026-07-01T00:00:02Z" },
+      ],
+    });
+    expect(
+      parseWithFallback(
+        { queued_tasks: "bad" },
+        ReorderQueuedChatTasksResponseSchema,
+        EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
+        { endpoint: "POST /api/chat/sessions/:id/queued-tasks/reorder" },
+      ),
+    ).toBe(EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE);
+  });
+
+  it("parses an updated queued task and falls back on malformed payload", () => {
+    expect(
+      ChatQueuedTaskSchema.parse({
+        task_id: "q1",
+        status: "queued",
+        message_id: "m1",
+        message_kind: "message",
+        content: "Revised",
+        created_at: "2026-07-01T00:00:01Z",
+      }),
+    ).toEqual({
+      task_id: "q1",
+      status: "queued",
+      message_id: "m1",
+      message_kind: "message",
+      content: "Revised",
+      created_at: "2026-07-01T00:00:01Z",
+    });
+    expect(
+      parseWithFallback(
+        { task_id: 99 },
+        ChatQueuedTaskSchema,
+        EMPTY_CHAT_QUEUED_TASK,
+        { endpoint: "PATCH /api/chat/sessions/:id/queued-tasks/:taskId" },
+      ),
+    ).toBe(EMPTY_CHAT_QUEUED_TASK);
   });
 });
 
@@ -1641,6 +1853,30 @@ describe("AppConfigSchema issue_create_properties_supported drift", () => {
       AppConfigSchema.parse({ issue_create_properties_supported: true })
         .issue_create_properties_supported,
     ).toBe(true);
+  });
+});
+
+describe("AppConfigSchema issue_auto_title flags drift", () => {
+  it("defaults both flags to false when omitted", () => {
+    const parsed = AppConfigSchema.parse({});
+    expect(parsed.issue_auto_title_supported).toBe(false);
+    expect(parsed.issue_auto_title_llm_enabled).toBe(false);
+  });
+
+  it("coerces malformed values to false and preserves booleans", () => {
+    const bad = AppConfigSchema.parse({
+      issue_auto_title_supported: "yes",
+      issue_auto_title_llm_enabled: 1,
+    });
+    expect(bad.issue_auto_title_supported).toBe(false);
+    expect(bad.issue_auto_title_llm_enabled).toBe(false);
+
+    const good = AppConfigSchema.parse({
+      issue_auto_title_supported: true,
+      issue_auto_title_llm_enabled: true,
+    });
+    expect(good.issue_auto_title_supported).toBe(true);
+    expect(good.issue_auto_title_llm_enabled).toBe(true);
   });
 });
 

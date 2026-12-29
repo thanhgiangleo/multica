@@ -1062,6 +1062,19 @@
     "tool_details_hidden_body": "Их видят только владелец этого агента и администраторы рабочего пространства.",
     "tool_details_hidden_toolbar": "Сведения об инструментах скрыты",
     "tool_details_restricted_toolbar": "Сведения об инструментах видны только владельцу и администраторам",
+    "stat_duration": "Длительность",
+    "stat_usage": "Стоимость и токены",
+    "stat_slowest": "Самый долгий шаг",
+    "stat_model_tool": "Модель {{model}} · Инструменты {{tools}}",
+    "stat_tokens_cached": "{{tokens}} токенов · {{percent}} из кэша",
+    "stat_tokens_only": "{{tokens}} токенов",
+    "col_step": "Шаг",
+    "col_offset": "Старт",
+    "col_duration": "Время",
+    "badge_slowest": "Дольше всех",
+    "jump_slowest_aria": "Перейти к самому долгому шагу: {{name}}",
+    "details_triggered_by": "Инициатор",
+    "details_source": "Источник",
     "model_fallback": "Резерв",
     "model_requested_thinking": "Запрошенный уровень рассуждения",
     "model_requested": "Запрошенная модель",
@@ -1193,41 +1206,6 @@
     "danger_zone": "Опасная зона",
     "restore_label": "Восстановить агента"
   },
-  "connection": {
-    "check": "Проверить подключение",
-    "recover": "Восстановить подключение",
-    "title": "Подключение",
-    "check_description": "Проверяет DNS, сервер Multica и CLI агента с машины, на которой размещён этот runtime.",
-    "recover_description": "Повторно регистрирует этот runtime на его хосте. Другие агенты на той же машине могут ненадолго переподключиться.",
-    "recover_offline_only": "Доступно только когда runtime офлайн.",
-    "waiting_for_daemon": "Ожидание ответа демона…",
-    "check_running": "Выполняются проверки…",
-    "waiting_heartbeat": "Ожидание ответа от runtime…",
-    "completed": "Подключение восстановлено.",
-    "check_passed": "Все проверки пройдены.",
-    "failed": "Восстановление не удалось.",
-    "check_failed": "Проверка не пройдена.",
-    "queue_failed": "Не удалось поставить запрос в очередь. Повторите попытку.",
-    "step": {
-      "dns": "Разрешение DNS",
-      "multica": "Сервер Multica",
-      "cli": "CLI агента",
-      "reconnect": "Повторная регистрация runtime"
-    },
-    "code": {
-      "dns_failed": "хост не смог разрешить имя сервера",
-      "connect_failed": "хост не смог подключиться к серверу",
-      "tls_failed": "сертификат сервера отклонён",
-      "auth_failed": "учётные данные демона отклонены",
-      "server_failed": "сервер вернул ошибку",
-      "cli_unavailable": "CLI агента отсутствует или не запускается",
-      "runtime_busy": "runtime занят",
-      "reconnect_failed": "не удалось повторно зарегистрировать runtime",
-      "heartbeat_missing": "heartbeat не пришёл до истечения запроса",
-      "runtime_changed": "runtime изменился во время запроса",
-      "daemon_unreachable": "демон не ответил вовремя"
-    }
-  },
   "bulk_env": {
     "title_set_one": "Задать переменные окружения для {{count}} агента",
     "title_set_few": "Задать переменные окружения для агентов: {{count}}",
@@ -1287,5 +1265,40 @@
     "partial_toast": "Обновлено: {{updated}}; с ошибкой: {{failed}}. Введённые данные сохранены, можно повторить.",
     "unconfirmed_toast": "Не удалось подтвердить результат. Перед повтором проверьте переменные окружения агентов.",
     "apply_failed_toast": "Не удалось обновить переменные окружения"
+  },
+  "connection": {
+    "check": "Проверить подключение",
+    "recover": "Восстановить подключение",
+    "title": "Подключение",
+    "check_description": "Проверяет DNS, сервер Multica и CLI агента с машины, на которой размещён этот runtime.",
+    "recover_description": "Повторно регистрирует этот runtime на его хосте. Другие агенты на той же машине могут ненадолго переподключиться.",
+    "recover_offline_only": "Доступно только когда runtime офлайн.",
+    "waiting_for_daemon": "Ожидание ответа демона…",
+    "check_running": "Выполняются проверки…",
+    "waiting_heartbeat": "Ожидание ответа от runtime…",
+    "completed": "Подключение восстановлено.",
+    "check_passed": "Все проверки пройдены.",
+    "failed": "Восстановление не удалось.",
+    "check_failed": "Проверка не пройдена.",
+    "queue_failed": "Не удалось поставить запрос в очередь. Повторите попытку.",
+    "step": {
+      "dns": "Разрешение DNS",
+      "multica": "Сервер Multica",
+      "cli": "CLI агента",
+      "reconnect": "Повторная регистрация runtime"
+    },
+    "code": {
+      "dns_failed": "хост не смог разрешить имя сервера",
+      "connect_failed": "хост не смог подключиться к серверу",
+      "tls_failed": "сертификат сервера отклонён",
+      "auth_failed": "учётные данные демона отклонены",
+      "server_failed": "сервер вернул ошибку",
+      "cli_unavailable": "CLI агента отсутствует или не запускается",
+      "runtime_busy": "runtime занят",
+      "reconnect_failed": "не удалось повторно зарегистрировать runtime",
+      "heartbeat_missing": "heartbeat не пришёл до истечения запроса",
+      "runtime_changed": "runtime изменился во время запроса",
+      "daemon_unreachable": "демон не ответил вовремя"
+    }
   }
 }

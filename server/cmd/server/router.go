@@ -1536,17 +1536,19 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 								Queries: queries, Entitlements: h.Entitlements, TxStarter: pool, Bus: bus,
 							}
 						}
-						// Remote MCP apps (MUL-9792) store OAuth tokens, so
-						// they need their own at-rest key; without it they
-						// stay off and Composio apps work as before.
+						// Remote MCP apps (MUL-9792) and native Feishu / Lark
+						// CLI app (MUL-11014) store OAuth tokens and app
+						// credentials at rest, so they share
+						// MULTICA_APPS_SECRET_KEY; without it both stay off
+						// and Composio apps work as before.
 						if appsKey, kerr := secretbox.LoadKey("MULTICA_APPS_SECRET_KEY"); kerr == nil {
 							if box, berr := newSecretBox("MULTICA_APPS_SECRET_KEY", appsKey); berr == nil {
 								appsCfg.SecretBox, appsCfg.DB = box, pool
 							} else {
-								slog.Error("connected apps: secretbox.New failed; remote MCP apps disabled", "error", berr)
+								slog.Error("connected apps: secretbox.New failed; remote MCP and Feishu / Lark CLI apps disabled", "error", berr)
 							}
 						} else {
-							slog.Info("connected apps: remote MCP apps disabled (MULTICA_APPS_SECRET_KEY not set)")
+							logSecretboxGateDisabled("connected apps: remote MCP and Feishu / Lark CLI apps", "MULTICA_APPS_SECRET_KEY", kerr)
 						}
 						appsSvc, aerr := connectedapps.New(appsCfg)
 						if aerr != nil {
@@ -2213,6 +2215,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Post("/share-links", h.CreateShareLink)
 					r.With(handler.RequireHumanActor).Delete("/share-links/{linkId}", h.RevokeShareLink)
 					r.With(handler.RequireHumanActor).Get("/share-links", h.ListShareLinks)
+					// Freeing attachment storage deletes files for the whole
+					// workspace, so only a human admin does it (MUL-11338).
+					r.With(handler.RequireHumanActor).Post("/storage-cleanup/preview", h.PreviewStorageCleanup)
+					r.With(handler.RequireHumanActor).Post("/storage-cleanup", h.RunStorageCleanup)
 					// Custom runtime profile mutations (admin-only).
 					r.With(handler.RequireHumanActor).Post("/runtime-profiles", h.CreateRuntimeProfile)
 					r.With(handler.RequireHumanActor).Patch("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
@@ -2606,6 +2612,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/reactions", h.RemoveIssueReaction)
 					r.Get("/attachments", h.ListAttachments)
 					r.Get("/children", h.ListChildIssues)
+					r.Get("/tree", h.GetIssueTree)
 					r.Get("/duplicates", h.ListIssueDuplicates)
 					r.Get("/labels", h.ListLabelsForIssue)
 					r.Post("/labels", h.AttachLabel)
@@ -2758,6 +2765,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Get("/checkin", h.ProjectCheckin)
 					r.With(handler.RequireHumanActor).Post("/checkin/run", h.ProjectCheckin)
 					r.Post("/checkin/silent", h.RecordProjectCheckinSilent)
+					r.With(handler.RequireHumanActor).Post("/chat/compact", h.CompactProjectChat)
 					r.Delete("/", h.DeleteProject)
 					r.With(handler.RequireHumanActor).Post("/join", h.JoinPrivateProject)
 					r.Post("/archive", h.ArchiveProject)
@@ -2883,6 +2891,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/pin", h.PinComment)
 				// Agent questions (MUL-7067): a member answers the card.
 				r.With(handler.RequireHumanActor).Post("/question-answer", h.AnswerCommentQuestion)
+				// ...or closes it without answering (MUL-11760).
+				r.With(handler.RequireHumanActor).Post("/question-dismiss", h.DismissCommentQuestion)
 				r.Delete("/pin", h.UnpinComment)
 				r.Post("/reactions", h.AddReaction)
 				r.Delete("/reactions", h.RemoveReaction)
@@ -3083,6 +3093,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/messages/page", h.ListChatMessagesPage)
 					r.Get("/pending-task", h.GetPendingChatTask)
 					r.Delete("/queued-tasks", h.ClearQueuedChatTasks)
+					r.Post("/queued-tasks/reorder", h.ReorderQueuedChatTasks)
+					r.Patch("/queued-tasks/{taskId}", h.UpdateQueuedChatTask)
 					r.Post("/queued-tasks/{taskId}/prioritize", h.PrioritizeQueuedChatTask)
 					r.Post("/read", h.MarkChatSessionRead)
 					// Per-message triage (read-but-unhandled). Flag and handle
@@ -3138,6 +3150,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// overview (top-level messages + thread metadata); `thread` reads one
 			// thread (?id for a specific one, else the thread the session is in).
 			r.Get("/api/chat/history", h.GetChatChannelHistory)
+			r.Get("/api/chat/history/search", h.SearchChatHistory)
 			r.Get("/api/chat/thread", h.GetChatThread)
 			// Agent-facing chat wakeups: like history, scoped to the calling
 			// turn's own conversation through its task token.

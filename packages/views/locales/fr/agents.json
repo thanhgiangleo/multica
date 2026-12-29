@@ -1002,6 +1002,19 @@
     "tool_details_hidden_body": "Seuls le propriétaire de cet agent et les administrateurs de l'espace de travail peuvent les voir.",
     "tool_details_hidden_toolbar": "Détails des outils masqués",
     "tool_details_restricted_toolbar": "Détails des outils visibles par le propriétaire et les administrateurs uniquement",
+    "stat_duration": "Durée",
+    "stat_usage": "Coût et tokens",
+    "stat_slowest": "Étape la plus lente",
+    "stat_model_tool": "Modèle {{model}} · Outils {{tools}}",
+    "stat_tokens_cached": "{{tokens}} tokens · {{percent}} en cache",
+    "stat_tokens_only": "{{tokens}} tokens",
+    "col_step": "Étape",
+    "col_offset": "Début",
+    "col_duration": "Durée",
+    "badge_slowest": "Plus lent",
+    "jump_slowest_aria": "Aller à l’étape la plus lente : {{name}}",
+    "details_triggered_by": "Déclenché par",
+    "details_source": "Origine",
     "model_fallback": "Secours",
     "model_requested_thinking": "Réflexion demandée",
     "model_requested": "Modèle demandé",
@@ -1129,41 +1142,6 @@
     "danger_zone": "Zone de danger",
     "restore_label": "Restaurer l'agent"
   },
-  "connection": {
-    "check": "Vérifier la connexion",
-    "recover": "Restaurer la connexion",
-    "title": "Connexion",
-    "check_description": "Vérifie le DNS, le serveur Multica et la CLI de l'agent depuis la machine qui héberge ce runtime.",
-    "recover_description": "Réenregistrer ce runtime sur son hôte. Les autres agents de la même machine peuvent se reconnecter brièvement.",
-    "recover_offline_only": "Disponible uniquement lorsque le runtime est hors ligne.",
-    "waiting_for_daemon": "En attente du daemon…",
-    "check_running": "Vérifications en cours…",
-    "waiting_heartbeat": "En attente du retour du runtime…",
-    "completed": "Connexion rétablie.",
-    "check_passed": "Toutes les vérifications ont réussi.",
-    "failed": "La récupération a échoué.",
-    "check_failed": "Une vérification a échoué.",
-    "queue_failed": "Impossible de mettre la demande en file. Réessayez.",
-    "step": {
-      "dns": "Résolution DNS",
-      "multica": "Serveur Multica",
-      "cli": "CLI de l'agent",
-      "reconnect": "Réenregistrer le runtime"
-    },
-    "code": {
-      "dns_failed": "l'hôte n'a pas pu résoudre le nom du serveur",
-      "connect_failed": "l'hôte n'a pas pu joindre le serveur",
-      "tls_failed": "le certificat du serveur a été refusé",
-      "auth_failed": "l'identifiant du daemon a été refusé",
-      "server_failed": "le serveur a répondu par une erreur",
-      "cli_unavailable": "la CLI de l'agent est absente ou non exécutable",
-      "runtime_busy": "le runtime est occupé",
-      "reconnect_failed": "le réenregistrement du runtime a échoué",
-      "heartbeat_missing": "aucun battement de cœur avant l'expiration de la demande",
-      "runtime_changed": "le runtime a changé pendant la demande",
-      "daemon_unreachable": "le daemon n'a pas répondu à temps"
-    }
-  },
   "bulk_env": {
     "title_set_one": "Définir des variables d'environnement sur {{count}} agent",
     "title_set_other": "Définir des variables d'environnement sur {{count}} agents",
@@ -1205,5 +1183,40 @@
     "partial_toast": "Mis à jour : {{updated}} ; en échec : {{failed}}. Votre saisie est conservée pour réessayer.",
     "unconfirmed_toast": "Impossible de confirmer le résultat. Vérifiez les variables d'environnement des agents avant de réessayer.",
     "apply_failed_toast": "Échec de la mise à jour des variables d'environnement"
+  },
+  "connection": {
+    "check": "Vérifier la connexion",
+    "recover": "Restaurer la connexion",
+    "title": "Connexion",
+    "check_description": "Vérifie le DNS, le serveur Multica et la CLI de l'agent depuis la machine qui héberge ce runtime.",
+    "recover_description": "Réenregistrer ce runtime sur son hôte. Les autres agents de la même machine peuvent se reconnecter brièvement.",
+    "recover_offline_only": "Disponible uniquement lorsque le runtime est hors ligne.",
+    "waiting_for_daemon": "En attente du daemon…",
+    "check_running": "Vérifications en cours…",
+    "waiting_heartbeat": "En attente du retour du runtime…",
+    "completed": "Connexion rétablie.",
+    "check_passed": "Toutes les vérifications ont réussi.",
+    "failed": "La récupération a échoué.",
+    "check_failed": "Une vérification a échoué.",
+    "queue_failed": "Impossible de mettre la demande en file. Réessayez.",
+    "step": {
+      "dns": "Résolution DNS",
+      "multica": "Serveur Multica",
+      "cli": "CLI de l'agent",
+      "reconnect": "Réenregistrer le runtime"
+    },
+    "code": {
+      "dns_failed": "l'hôte n'a pas pu résoudre le nom du serveur",
+      "connect_failed": "l'hôte n'a pas pu joindre le serveur",
+      "tls_failed": "le certificat du serveur a été refusé",
+      "auth_failed": "l'identifiant du daemon a été refusé",
+      "server_failed": "le serveur a répondu par une erreur",
+      "cli_unavailable": "la CLI de l'agent est absente ou non exécutable",
+      "runtime_busy": "le runtime est occupé",
+      "reconnect_failed": "le réenregistrement du runtime a échoué",
+      "heartbeat_missing": "aucun battement de cœur avant l'expiration de la demande",
+      "runtime_changed": "le runtime a changé pendant la demande",
+      "daemon_unreachable": "le daemon n'a pas répondu à temps"
+    }
   }
 }

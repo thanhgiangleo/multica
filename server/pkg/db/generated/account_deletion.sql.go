@@ -465,7 +465,7 @@ func (q *Queries) GetAccountDeletionPendingObjects(ctx context.Context, id pgtyp
 }
 
 const listAccountDeletionChatSessions = `-- name: ListAccountDeletionChatSessions :many
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, zbs_source_channel_type, zbs_source_channel_chat_type, zbs_has_guest_history FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, zbs_source_channel_type, zbs_source_channel_chat_type, zbs_has_guest_history FROM chat_session
 WHERE creator_id = $1
 ORDER BY created_at ASC, id ASC
 `
@@ -499,6 +499,11 @@ func (q *Queries) ListAccountDeletionChatSessions(ctx context.Context, creatorID
 			&i.ProjectID,
 			&i.ExplicitlyCreatedAt,
 			&i.IsProjectMain,
+			&i.RollingSummary,
+			&i.RollingSummaryCursorAt,
+			&i.RollingSummaryCursorID,
+			&i.RollingSummaryUpdatedAt,
+			&i.SessionRolloverAt,
 			&i.SourceChannelType,
 			&i.SourceChannelChatType,
 			&i.HasGuestHistory,

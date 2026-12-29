@@ -36,6 +36,8 @@ import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
 import { useInboxShortcut } from "../../inbox/components/use-inbox-shortcut";
 import { useInboxSnooze, useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
+import { nextV1InboxRow, nextV1WorkingInboxRow } from "../../inbox/components/v1-inbox-sections";
+import { useAppShell } from "../../layout/app-shell-context";
 import { canMarkInboxIssueDone, useMarkDoneArchive } from "../../inbox/components/use-mark-done-archive";
 import { useUnsubscribeArchive } from "../../inbox/components/use-unsubscribe-archive";
 import { useAutoArchiveCause } from "../../inbox/components/use-auto-archive-cause";
@@ -52,13 +54,24 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const { t } = useT("inbox");
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
-  const { rows, kept } = useFilteredInboxRows(wsId, isSnoozedView ? null : issueId, !isSnoozedView);
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  const { rows, kept, activityByIssueId, activeIssueIds, agentFilter } = useFilteredInboxRows(
+    wsId,
+    isSnoozedView ? null : issueId,
+    !isSnoozedView,
+  );
   const index = rows.findIndex((row) => row.issue_id === issueId);
   const row = index >= 0 ? rows[index]! : null;
   // A row kept after it left the Inbox on its own is no longer there to act on.
   const settled = kept && kept.reason !== "filtered" ? kept : null;
   const item = settled ? null : row;
-  const next = row ? nextInboxRow(rows, issueId) : null;
+  const next = row
+    ? v1Enabled
+      ? agentFilter === "running"
+        ? nextV1WorkingInboxRow(rows, issueId, activityByIssueId)
+        : nextV1InboxRow(rows, issueId, activeIssueIds)
+      : nextInboxRow(rows, issueId)
+    : null;
 
   const leave = useLeaveInboxRow();
   const archiveWithUndo = useArchiveInboxWithUndo();
@@ -84,13 +97,14 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
 
   const archiveItem = () => {
     if (!item) return;
-    archiveWithUndo(item.id, issueId);
+    const href = inboxRowHref(p, item);
+    archiveWithUndo(item.id, issueId, { returnHref: href });
     leave(issueId, next, {
       kind: "archived",
       itemId: item.id,
       key: issueId,
       label: clearedLabelForItem(item),
-      href: inboxRowHref(p, item),
+      href,
       clearedAt: Date.now(),
     });
   };
@@ -120,14 +134,15 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
 
   const unsubscribeItem = (scope: InboxUnsubscribeScope) => {
     if (!item?.issue_id) return;
-    unsubscribeArchive({ id: item.id, issueId: item.issue_id }, scope);
+    const href = inboxRowHref(p, item);
+    unsubscribeArchive({ id: item.id, issueId: item.issue_id, returnHref: href }, scope);
     leave(issueId, next, {
       kind: "unsubscribed",
       itemId: item.id,
       issueId: item.issue_id,
       key: issueId,
       label: clearedLabelForItem(item),
-      href: inboxRowHref(p, item),
+      href,
       undoable: scope === "issue",
       clearedAt: Date.now(),
     });
@@ -135,13 +150,14 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
 
   const snoozeItem = (until: Date) => {
     if (!item) return;
-    snooze(item, until);
+    const href = inboxRowHref(p, item);
+    snooze(item, until, { returnHref: href });
     leave(issueId, next, {
       kind: "snoozed",
       itemId: item.id,
       key: issueId,
       label: clearedLabelForItem(item),
-      href: inboxRowHref(p, item),
+      href,
       until: until.toISOString(),
       wasRead: item.read === true,
       clearedAt: Date.now(),

@@ -31,9 +31,11 @@ export type ChatMessageKind =
 
 /**
  * A concise follow-up offered by an assistant reply. `label` is rendered in
- * the UI while `prompt` is the full text sent back to the agent. At most one
- * action should be primary; clients still render safely if an older or future
- * server sends more than one.
+ * the UI and sent verbatim to the agent; `prompt` mirrors `label` on
+ * server-generated follow-ups for mixed-version client compatibility (while
+ * product-authored onboarding starter cards still pass their own full prompt).
+ * At most one action should be primary; clients still render safely if an older
+ * or future server sends more than one.
  */
 export interface ChatQuickAction {
   label: string;
@@ -192,6 +194,12 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   task_id: string | null;
+  /**
+   * Input-owner task ID when this assistant message came from an auto-retry
+   * attempt whose own `task_id` differs from the original user / wakeup /
+   * check-in input row's `task_id`. Absent when identical or on older servers.
+   */
+  input_task_id?: string | null;
   created_at: string;
   /** Durable attribution for user turns ingested from external channels. */
   sender_user_id?: string;
@@ -364,6 +372,10 @@ export interface PrioritizeQueuedChatTaskResponse {
   task_id: string;
   /** Server-authoritative task to stop after the selected task is prioritized. */
   active_task_id?: string;
+}
+
+export interface ReorderQueuedChatTasksResponse {
+  queued_tasks: ChatQueuedTask[];
 }
 
 export interface ChatPendingTask {

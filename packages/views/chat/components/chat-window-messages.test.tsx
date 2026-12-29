@@ -97,6 +97,7 @@ function renderWindow(
     pendingTaskLoading = false,
     senderNames,
     onQuickAction = vi.fn(),
+    onRegenerateQuickActions,
   }: {
     sessionId?: string | null;
     cached?: boolean;
@@ -105,6 +106,7 @@ function renderWindow(
     pendingTaskLoading?: boolean;
     senderNames?: Readonly<Record<string, string>>;
     onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
+    onRegenerateQuickActions?: (message: ChatMessage) => void | Promise<unknown>;
   } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -122,6 +124,7 @@ function renderWindow(
             pendingTaskLoading={pendingTaskLoading}
             availability={undefined}
             onQuickAction={onQuickAction}
+            onRegenerateQuickActions={onRegenerateQuickActions}
             quickActionsDisabled={false}
             quickActionsPendingMessageId={null}
             onReady={onReady}
@@ -209,11 +212,12 @@ describe("floating chat read-only messages", () => {
 
   it("keeps quick actions and regeneration on writable sessions", () => {
     const onQuickAction = vi.fn();
-    renderWindow(true, { onQuickAction });
+    const onRegenerateQuickActions = vi.fn();
+    renderWindow(true, { onQuickAction, onRegenerateQuickActions });
 
     expect(listProps.current?.onQuickAction).toBe(onQuickAction);
     expect(listProps.current?.quickActionsDisabled).toBe(false);
-    expect(listProps.current?.onRegenerateQuickActions).toEqual(expect.any(Function));
+    expect(listProps.current?.onRegenerateQuickActions).toBe(onRegenerateQuickActions);
   });
 });
 

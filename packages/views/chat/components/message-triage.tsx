@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
@@ -21,7 +21,8 @@ import {
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { Check, ChevronDown, Flag } from "@multica/ui/icons";
 import type { ChatMessage, ChatMessageTriageState } from "@multica/core/types";
-import { chatMessageTriageOptions, chatMessagesPageOptions } from "@multica/core/chat/queries";
+import { chatMessageTriageOptions } from "@multica/core/chat/queries";
+import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
 import {
   useFlagChatMessage,
   useHandleAllOpenChatMessages,
@@ -164,22 +165,25 @@ const TRIAGE_JUMP_MAX_PAGES = 50;
  */
 export function ChatTriageJumpProvider({
   sessionId = null,
+  source,
   children,
 }: {
   sessionId?: string | null;
+  source?: ChatAnnotationPagesSource | null;
   children: React.ReactNode;
 }) {
   const { t } = useT("chat");
-  const { data, fetchNextPage } = useInfiniteQuery(chatMessagesPageOptions(sessionId ?? ""));
+  const pages = source?.pages;
+  const fetchNextPage = source?.fetchNextPage;
   const [target, setTarget] = useState<ChatTriageJumpTarget | null>(null);
   // The latest click wins: a slower earlier request must not move the reader
   // after they picked a different row or switched conversations.
   const requestRef = useRef(0);
   const sessionRef = useRef(sessionId);
-  const dataRef = useRef(data);
+  const pagesRef = useRef(pages);
   useEffect(() => {
-    dataRef.current = data;
-  }, [data]);
+    pagesRef.current = pages;
+  }, [pages]);
   useEffect(() => {
     sessionRef.current = sessionId;
   }, [sessionId]);
@@ -196,7 +200,7 @@ export function ChatTriageJumpProvider({
 
   const pagesContain = useCallback(
     (messageId: string) =>
-      (dataRef.current?.pages ?? []).some((page) =>
+      (pagesRef.current ?? []).some((page) =>
         page.messages.some((message) => message.id === messageId),
       ),
     [],
@@ -223,7 +227,7 @@ export function ChatTriageJumpProvider({
       void (async () => {
         for (let page = 0; page < TRIAGE_JUMP_MAX_PAGES; page++) {
           if (!isCurrent()) return;
-          const pages = dataRef.current?.pages ?? [];
+          const pages = pagesRef.current ?? [];
           const lastPage = pages[pages.length - 1];
           if (pages.length > 0 && !(lastPage?.has_more && lastPage.next_cursor)) {
             // The whole conversation is loaded and the reply is not in it.
@@ -231,8 +235,11 @@ export function ChatTriageJumpProvider({
             return;
           }
           try {
-            const result = await fetchNextPage({ throwOnError: true, cancelRefetch: false });
-            dataRef.current = result.data;
+            if (!fetchNextPage) return;
+            const result = await fetchNextPage({ cancelRefetch: false });
+            if (!isCurrent()) return;
+            if (result.isFetchNextPageError) throw new Error("Unable to load older messages");
+            pagesRef.current = result.data?.pages;
           } catch {
             if (isCurrent()) toast.error(t(($) => $.message_list.triage_load_failed));
             return;
@@ -437,24 +444,25 @@ function triageSnippet(message: ChatMessage | undefined, fallback: string): stri
  * hatch for a reader who saw the batch and owes nothing on any of it — which is
  * also what keeps a stale flag from becoming permanent noise.
  */
-export function ChatTriageBar({ sessionId }: { sessionId: string | null | undefined }) {
+export function ChatTriageBar({ sessionId, source }: {
+  sessionId: string | null | undefined;
+  source?: ChatAnnotationPagesSource | null;
+}) {
   const { t, i18n } = useT("chat");
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const { data } = useQuery({
     ...chatMessageTriageOptions(sessionId ?? ""),
     enabled: !!sessionId,
   });
-  // Shares the transcript's own cache entry, so the queue adds no request:
-  // the list has already fetched these pages (or is fetching them now).
-  const { data: messagePages } = useInfiniteQuery(chatMessagesPageOptions(sessionId ?? ""));
+  const pages = source?.pages;
   const handleAll = useHandleAllOpenChatMessages();
   const jumpToMessage = useChatTriageJump();
   const [open, setOpen] = useState(false);
   const openCount = data?.open_count ?? 0;
 
   const messages = useMemo(
-    () => [...(messagePages?.pages ?? [])].reverse().flatMap((page) => page.messages),
-    [messagePages],
+    () => [...(pages ?? [])].reverse().flatMap((page) => page.messages),
+    [pages],
   );
   const byId = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
   // Newest flag first: the reply that just arrived is the one the reader most

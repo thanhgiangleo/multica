@@ -130,25 +130,35 @@ type ProjectCheckinStatus struct {
 	MessageID     string     `json:"message_id,omitempty"`
 	Brief         string     `json:"brief,omitempty"`
 	NextAt        *time.Time `json:"next_at,omitempty"`
+	Quiet         bool       `json:"quiet,omitempty"`
+	QuietBoundary *time.Time `json:"quiet_boundary,omitempty"`
 	Overdue       bool       `json:"overdue"`
 }
 
 // Save the upper bound of the scan on the input owner, not on the project.
 // Completion may happen long after other project edits have arrived.
 type checkinSnapshot struct {
-	ProjectCheckin bool      `json:"project_checkin"`
-	ProjectID      string    `json:"project_id"`
-	Manual         bool      `json:"manual"`
-	ScannedAt      time.Time `json:"scanned_at"`
-	OverviewHash   string    `json:"overview_hash"`
-	ResourcesHash  string    `json:"resources_hash"`
+	ProjectCheckin  bool      `json:"project_checkin"`
+	ProjectID       string    `json:"project_id"`
+	Manual          bool      `json:"manual"`
+	IsolatedSession bool      `json:"isolated_session,omitempty"`
+	ScannedAt       time.Time `json:"scanned_at"`
+	OverviewHash    string    `json:"overview_hash"`
+	ResourcesHash   string    `json:"resources_hash"`
 }
 
 func latestProjectCheckin(ctx context.Context, q *db.Queries, p db.Project, now time.Time) (ProjectCheckinStatus, checkinSnapshot, error) {
 	state := ProjectCheckinStatus{Status: "idle"}
 	if p.CheckinEnabled && p.CheckinNextAt.Valid {
 		state.NextAt = &p.CheckinNextAt.Time
-		state.Overdue = !p.CheckinNextAt.Time.After(now)
+		if quiet, boundary := ProjectQuietHours(p.CheckinQuietHours).Boundary(now); !boundary.IsZero() {
+			state.Quiet = quiet
+			state.QuietBoundary = &boundary
+			if quiet && !state.NextAt.After(now) {
+				state.NextAt = &boundary
+			}
+		}
+		state.Overdue = !state.NextAt.After(now)
 	}
 	var snapshot checkinSnapshot
 	if !p.CheckinLastTaskID.Valid {
@@ -261,7 +271,11 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		if !manual {
 			result.CheckinNextAt = pgtype.Timestamptz{Time: now.Add(interval), Valid: true}
 		}
+		hours := ProjectQuietHours(proj.CheckinQuietHours)
 		record := func(outcome, note string) error {
+			if !manual && result.CheckinNextAt.Valid {
+				result.CheckinNextAt.Time = hours.Next(result.CheckinNextAt.Time)
+			}
 			if outcome != "" {
 				result.CheckinLastOutcome = pgtype.Text{String: outcome, Valid: true}
 				result.CheckinLastNote = pgtype.Text{String: note, Valid: true}
@@ -293,6 +307,14 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			return pause("project_closed", "paused_closed", "Project archived or closed")
 		}
 
+		// A delayed tick may have crossed into quiet hours. Leave the scan
+		// watermark and last outcome intact, including changes made overnight.
+		if !manual {
+			if quiet, end := hours.Boundary(now); quiet {
+				result.CheckinNextAt.Time = end
+				return record("", "")
+			}
+		}
 		loadSession := qtx.LockChatSessionForEnqueue
 		if readOnly {
 			loadSession = qtx.GetChatSession
@@ -433,19 +455,25 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		changes.Manual = manual
 		prompt := buildProjectCheckinPrompt(proj, changes, now)
 		ctxMeta, err := json.Marshal(checkinSnapshot{
-			ProjectCheckin: true, ProjectID: util.UUIDToString(proj.ID), Manual: manual, ScannedAt: now,
-			OverviewHash: changes.OverviewHash, ResourcesHash: changes.ResourcesHash,
+			ProjectCheckin:  true,
+			ProjectID:       util.UUIDToString(proj.ID),
+			Manual:          manual,
+			IsolatedSession: true,
+			ScannedAt:       now,
+			OverviewHash:    changes.OverviewHash,
+			ResourcesHash:   changes.ResourcesHash,
 		})
 		if err != nil {
 			return err
 		}
 		task, err := s.Tasks.EnqueueAutomatedChatTurnTx(ctx, qtx, AutomatedChatTurnParams{
-			ChatSessionID: proj.ChatSessionID,
-			RequesterID:   session.CreatorID,
-			Content:       prompt,
-			MessageKind:   protocol.ChatMessageKindProjectCheckin,
-			TaskContext:   ctxMeta,
-			Priority:      1,
+			ChatSessionID:     proj.ChatSessionID,
+			RequesterID:       session.CreatorID,
+			Content:           prompt,
+			MessageKind:       protocol.ChatMessageKindProjectCheckin,
+			TaskContext:       ctxMeta,
+			Priority:          1,
+			ForceFreshSession: true,
 		})
 		if err != nil {
 			return err

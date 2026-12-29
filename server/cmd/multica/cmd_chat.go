@@ -20,19 +20,40 @@ var chatCmd = &cobra.Command{
 
 var chatHistoryCmd = &cobra.Command{
 	Use:   "history",
-	Short: "Overview of the channel this conversation is in (messages + thread list)",
-	Long: `Show the overview of the chat channel (e.g. Slack) this conversation is in: the
-recent top-level messages, and for each thread its thread_id, reply_count, and
-latest_reply. It does NOT expand thread contents — it is the table of contents.
+	Short: "Read this conversation's history (or a window around a specific message)",
+	Long: `Show the history of the chat conversation you are running in.
 
-To read a specific thread's messages, take a thread_id from here and run
-"multica chat thread <thread_id>".
+For Slack-backed sessions, this returns the channel overview (recent top-level
+messages plus each thread's thread_id and reply_count; use "multica chat thread
+<thread_id>" to expand one thread). For stored Multica chats (Project main chat,
+direct agent chat, Feishu/WeCom/DingTalk), this returns the stored transcript.
 
-It is the SAME command regardless of which channel the conversation came from,
-and it reads only the conversation you are currently running for — it cannot
-read any other session or channel.`,
+Pass --around <message_id> (from "multica chat search") to fetch a bounded
+chronological window of messages centered on that message instead of paging from
+the latest turn.
+
+It reads only the conversation you are currently running for — it cannot read
+any other session or channel.`,
 	Args: cobra.NoArgs,
 	RunE: runChatHistory,
+}
+
+var chatSearchCmd = &cobra.Command{
+	Use:   "search <query>",
+	Short: "Search earlier messages in the current chat conversation",
+	Long: `Search stored messages within the current chat conversation by keyword(s).
+
+All space-separated terms must match (case-insensitive). Interactive messages
+rank ahead of automated check-in briefs by default; pass --exclude-checkins to
+omit automated check-in briefs altogether.
+
+Use the returned message id with "multica chat history --around <id> --window 4"
+to inspect the full surrounding conversation around a hit.
+
+Scoped strictly to the conversation you are currently running for — it cannot
+search any other session or channel.`,
+	Args: cobra.MinimumNArgs(1),
+	RunE: runChatSearch,
 }
 
 var chatThreadCmd = &cobra.Command{
@@ -48,40 +69,41 @@ channel.`,
 	RunE: runChatThread,
 }
 
-var chatSearchCmd = &cobra.Command{
-	Use:   "search <query>",
-	Short: "Search message content across all of your chat sessions",
-	Long: `Search the transcript of every chat session you created in this workspace and
-still have access to. Each hit reports the session_id and session_title it came
-from, so a conversation you no longer remember the location of is one lookup away.
-
-Unlike "multica chat history" and "multica chat thread", which read only the
-conversation you are currently running for, this searches across all sessions.
-
-Needs a workspace-member (user) API token; it is not available to an agent task
-token, which can only read its own conversation.`,
-	Args: cobra.MinimumNArgs(1),
-	RunE: runChatSearch,
-}
-
 func init() {
 	for _, c := range []*cobra.Command{chatHistoryCmd, chatThreadCmd} {
 		c.Flags().Int("limit", 0, "Maximum number of messages to return (the server clamps the range)")
 		c.Flags().String("before", "", "Opaque cursor (a next_cursor from a prior page) to read older messages")
 		c.Flags().String("output", "json", "Output format: table or json")
 	}
-	chatSearchCmd.Flags().Int("limit", 20, "Maximum number of matching messages (server caps at 50)")
-	chatSearchCmd.Flags().Int("offset", 0, "Number of matches to skip, for paging")
+	chatHistoryCmd.Flags().String("around", "", "Message ID (from `multica chat search`) to center a chronological context window on")
+	chatHistoryCmd.Flags().Int("window", 0, "Messages to include on each side of --around (default 4, server clamps to 1–10)")
+
+	chatSearchCmd.Flags().Int("limit", 0, "Maximum number of matching messages to return (default 10, server clamps to 1–20)")
+	chatSearchCmd.Flags().Bool("exclude-checkins", false, "Exclude automated check-in briefs from search results")
 	chatSearchCmd.Flags().String("output", "json", "Output format: table or json")
+
 	chatCmd.AddCommand(chatHistoryCmd)
-	chatCmd.AddCommand(chatThreadCmd)
 	chatCmd.AddCommand(chatSearchCmd)
+	chatCmd.AddCommand(chatThreadCmd)
+}
+
+func runChatHistory(cmd *cobra.Command, _ []string) error {
+	around, _ := cmd.Flags().GetString("around")
+	before, _ := cmd.Flags().GetString("before")
+	if strings.TrimSpace(around) != "" && strings.TrimSpace(before) != "" {
+		return fmt.Errorf("cannot combine --around and --before")
+	}
+	resp, err := fetchChatRead(cmd, "/api/chat/history", "")
+	if err != nil {
+		return err
+	}
+	return renderChatRead(cmd, resp, true)
 }
 
 func runChatSearch(cmd *cobra.Command, args []string) error {
 	query := strings.TrimSpace(strings.Join(args, " "))
 	if query == "" {
-		return fmt.Errorf("search query is required")
+		return fmt.Errorf("search query cannot be empty")
 	}
 	client, err := newAPIClient(cmd)
 	if err != nil {
@@ -95,44 +117,15 @@ func runChatSearch(cmd *cobra.Command, args []string) error {
 	if limit, _ := cmd.Flags().GetInt("limit"); limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
 	}
-	if offset, _ := cmd.Flags().GetInt("offset"); offset > 0 {
-		q.Set("offset", strconv.Itoa(offset))
+	if excludeCheckins, _ := cmd.Flags().GetBool("exclude-checkins"); excludeCheckins {
+		q.Set("exclude_checkins", "true")
 	}
 
 	var resp map[string]any
-	if err := client.GetJSON(ctx, "/api/chat/search?"+q.Encode(), &resp); err != nil {
+	if err := client.GetJSON(ctx, "/api/chat/history/search?"+q.Encode(), &resp); err != nil {
 		return fmt.Errorf("search chat: %w", err)
 	}
-
-	output, _ := cmd.Flags().GetString("output")
-	if output != "table" {
-		return cli.PrintJSON(os.Stdout, resp)
-	}
-	msgs, _ := resp["messages"].([]any)
-	rows := make([][]string, 0, len(msgs))
-	for _, mi := range msgs {
-		m, ok := mi.(map[string]any)
-		if !ok {
-			continue
-		}
-		rows = append(rows, []string{
-			strVal(m, "created_at"),
-			strVal(m, "session_id"),
-			strVal(m, "session_title"),
-			strVal(m, "role"),
-			strVal(m, "snippet"),
-		})
-	}
-	cli.PrintTable(os.Stdout, []string{"TS", "SESSION_ID", "SESSION", "ROLE", "SNIPPET"}, rows)
-	return nil
-}
-
-func runChatHistory(cmd *cobra.Command, _ []string) error {
-	resp, err := fetchChatRead(cmd, "/api/chat/history", "")
-	if err != nil {
-		return err
-	}
-	return renderChatRead(cmd, resp, true)
+	return renderChatSearch(cmd, resp)
 }
 
 func runChatThread(cmd *cobra.Command, args []string) error {
@@ -159,6 +152,8 @@ func fetchChatRead(cmd *cobra.Command, basePath, threadID string) (map[string]an
 
 	limit, _ := cmd.Flags().GetInt("limit")
 	before, _ := cmd.Flags().GetString("before")
+	around, _ := cmd.Flags().GetString("around")
+	window, _ := cmd.Flags().GetInt("window")
 
 	q := url.Values{}
 	if threadID != "" {
@@ -169,6 +164,12 @@ func fetchChatRead(cmd *cobra.Command, basePath, threadID string) (map[string]an
 	}
 	if before != "" {
 		q.Set("before", before)
+	}
+	if strings.TrimSpace(around) != "" {
+		q.Set("around", strings.TrimSpace(around))
+	}
+	if window > 0 {
+		q.Set("window", strconv.Itoa(window))
 	}
 	path := basePath
 	if encoded := q.Encode(); encoded != "" {
@@ -211,6 +212,39 @@ func renderChatRead(cmd *cobra.Command, resp map[string]any, overview bool) erro
 		} else {
 			rows = append(rows, []string{strVal(m, "ts"), strVal(m, "role"), strVal(m, "author"), strVal(m, "text")})
 		}
+	}
+	cli.PrintTable(os.Stdout, headers, rows)
+	return nil
+}
+
+func renderChatSearch(cmd *cobra.Command, resp map[string]any) error {
+	output, _ := cmd.Flags().GetString("output")
+	if output != "table" {
+		return cli.PrintJSON(os.Stdout, resp)
+	}
+	if note := strVal(resp, "note"); note != "" {
+		fmt.Fprintln(os.Stdout, note)
+		return nil
+	}
+	matches, _ := resp["matches"].([]any)
+	headers := []string{"ID", "TS", "AUTHOR", "CHECKIN", "SNIPPET"}
+	rows := make([][]string, 0, len(matches))
+	for _, mi := range matches {
+		m, ok := mi.(map[string]any)
+		if !ok {
+			continue
+		}
+		checkin := ""
+		if b, ok := m["is_checkin"].(bool); ok && b {
+			checkin = "yes"
+		}
+		rows = append(rows, []string{
+			strVal(m, "id"),
+			strVal(m, "ts"),
+			strVal(m, "author"),
+			checkin,
+			strVal(m, "snippet"),
+		})
 	}
 	cli.PrintTable(os.Stdout, headers, rows)
 	return nil

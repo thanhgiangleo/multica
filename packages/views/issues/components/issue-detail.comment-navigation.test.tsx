@@ -3,17 +3,19 @@ import {
   contentEditorMounts,
   mockApiObj,
   scrollIntoViewIndexSpy,
+  scrollToIndexSpy,
   mockVirtualWindow,
   mockIssue,
   mockTimeline,
   createTestQueryClient,
   renderIssueDetail,
   renderIssueDetailWithHighlight,
-  highlightedCommentBackgroundClass,
-  hasHighlightedCommentBackground,
+  COMMENT_HIGHLIGHTED_ATTR,
+  hasHighlightedComment,
   resetIssueDetailTestState,
 } from "../../test/issue-detail-harness";
 import { IssueDetail } from "./issue-detail";
+import { COMMENT_HIGHLIGHT_DURATION_MS } from "./comment-highlight";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -24,8 +26,12 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useCommentCollapseStore } from "@multica/core/issues/stores";
 
+const holdTimelinePositionSpy = vi.hoisted(() => vi.fn(() => () => {}));
+vi.mock("../utils/hold-timeline-position", () => ({ holdTimelinePosition: holdTimelinePositionSpy }));
+
 describe("IssueDetail (comment navigation)", () => {
   beforeEach(() => {
+    holdTimelinePositionSpy.mockClear();
     resetIssueDetailTestState();
   });
 
@@ -72,7 +78,7 @@ describe("IssueDetail (comment navigation)", () => {
       // On a loaded runner the three together outrun one waitFor's budget.
       await screen.findByTestId("virtuoso-mock");
       await waitFor(() => expect(document.getElementById(`comment-${target.id}`)).not.toBeNull());
-      await waitFor(() => expect(hasHighlightedCommentBackground(
+      await waitFor(() => expect(hasHighlightedComment(
         document.getElementById(`comment-${target.id}`),
       )).toBe(true));
       if (lateScrollReset || holdAtIndex) {
@@ -91,9 +97,9 @@ describe("IssueDetail (comment navigation)", () => {
       renderIssueDetailWithHighlight("comment-2");
       await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
       await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 60)); });
-      const landedBeforeGrouping = hasHighlightedCommentBackground(document.getElementById("comment-comment-2"));
+      const landedBeforeGrouping = hasHighlightedComment(document.getElementById("comment-comment-2"));
       await act(async () => { finishTasks([]); });
-      await waitFor(() => expect(hasHighlightedCommentBackground(document.getElementById("comment-comment-2"))).toBe(true));
+      await waitFor(() => expect(hasHighlightedComment(document.getElementById("comment-comment-2"))).toBe(true));
       expect(landedBeforeGrouping).toBe(false);
     });
 
@@ -124,7 +130,7 @@ describe("IssueDetail (comment navigation)", () => {
         renderOverLandedRoute();
         await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
         await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 100)); });
-        expect(hasHighlightedCommentBackground(document.getElementById("comment-comment-2"))).toBe(false);
+        expect(hasHighlightedComment(document.getElementById("comment-comment-2"))).toBe(false);
       });
 
       // MUL-9492: a Work panel click on another page cannot clear the issue
@@ -132,7 +138,7 @@ describe("IssueDetail (comment navigation)", () => {
       it("lands a pending request anyway and reports it", async () => {
         const onHighlightLanded = vi.fn();
         renderOverLandedRoute({ highlightRequestToken: 3, highlightRequestPending: true, onHighlightLanded });
-        await waitFor(() => expect(hasHighlightedCommentBackground(document.getElementById("comment-comment-2"))).toBe(true));
+        await waitFor(() => expect(hasHighlightedComment(document.getElementById("comment-comment-2"))).toBe(true));
         expect(onHighlightLanded).toHaveBeenCalledTimes(1);
       });
     });
@@ -241,7 +247,7 @@ describe("IssueDetail (comment navigation)", () => {
               { ...mockTimeline[0]!, id: "comment-late", content: "Arrived mid-landing", created_at: "2026-01-18T00:00:00Z" },
             ]);
           });
-        await waitFor(() => expect(hasHighlightedCommentBackground(document.getElementById("comment-comment-2"))).toBe(true));
+        await waitFor(() => expect(hasHighlightedComment(document.getElementById("comment-comment-2"))).toBe(true));
         await waitFor(() => expect(interrupted).toBe(true));
         const container = document.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
         // 250 + 300 drift - 16 top gap: where the comment sits once settled.
@@ -269,7 +275,7 @@ describe("IssueDetail (comment navigation)", () => {
       });
       try {
         const { queryClient } = renderIssueDetailWithHighlight("comment-2");
-        await waitFor(() => expect(hasHighlightedCommentBackground(document.getElementById("comment-comment-2"))).toBe(true));
+        await waitFor(() => expect(hasHighlightedComment(document.getElementById("comment-comment-2"))).toBe(true));
         const container = document.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
 
         // User scrolls up to read/annotate an earlier thread before landing settles.
@@ -324,7 +330,7 @@ describe("IssueDetail (comment navigation)", () => {
         </QueryClientProvider>
       </I18nProvider>);
       await waitFor(() => expect(container.querySelector(`#comment-${target.id}`))
-        .toHaveClass(highlightedCommentBackgroundClass));
+        .toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true"));
       expect(container.querySelector(`#comment-${root.id}`))
         .toContainElement(container.querySelector(`#comment-${target.id}`) as HTMLElement);
       expect(screen.getAllByText(target.content)).toHaveLength(1);
@@ -345,7 +351,7 @@ describe("IssueDetail (comment navigation)", () => {
       mockApiObj.listTasksByIssue.mockResolvedValue([run]);
       renderIssueDetailWithHighlight(target.id);
       await waitFor(() => expect(document.getElementById(`comment-${target.id}`)).not.toBeNull());
-      await waitFor(() => expect(document.getElementById(`comment-${target.id}`)).toHaveClass(highlightedCommentBackgroundClass));
+      await waitFor(() => expect(document.getElementById(`comment-${target.id}`)).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true"));
     });
     it("lands on the reply above a deleted one when a notification targets it", async () => {
       // A deleted reply renders nothing (#8296 keeps its row only so its own
@@ -364,10 +370,13 @@ describe("IssueDetail (comment navigation)", () => {
       renderIssueDetailWithHighlight(target.id);
 
       await waitFor(() => expect(
-        hasHighlightedCommentBackground(document.getElementById(`comment-${previous.id}`)),
+        hasHighlightedComment(document.getElementById(`comment-${previous.id}`)),
       ).toBe(true));
       // The tombstone itself never renders, so nothing waits on its anchor.
       expect(document.getElementById(`comment-${target.id}`)).toBeNull();
+      await waitFor(() => expect(holdTimelinePositionSpy).toHaveBeenCalledWith(
+        expect.any(HTMLElement), expect.any(HTMLElement), previous.id,
+      ));
     });
 
     it("scrolls to the highlighted comment after both issue and timeline finish loading", async () => {
@@ -386,9 +395,75 @@ describe("IssueDetail (comment navigation)", () => {
       // brand highlight background. Assert the user-facing highlight.
       await waitFor(() => {
         expect(
-          hasHighlightedCommentBackground(document.getElementById("comment-comment-2")),
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
         ).toBe(true);
       });
+    });
+
+    it("holds a landed comment in place while the rows above it mount (MUL-11965)", async () => {
+      renderIssueDetailWithHighlight("comment-2");
+      await waitFor(() => {
+        expect(hasHighlightedComment(document.getElementById("comment-comment-2"))).toBe(true);
+      });
+      await waitFor(() => expect(holdTimelinePositionSpy).toHaveBeenCalledTimes(1));
+      expect(holdTimelinePositionSpy).toHaveBeenCalledWith(expect.any(HTMLElement), expect.any(HTMLElement), "comment-2");
+    });
+
+    it("leaves the scroll alone on a page opened without a comment", async () => {
+      renderIssueDetail();
+      await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
+      // Past the frame and the timer that settle such a page.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+      expect(holdTimelinePositionSpy).not.toHaveBeenCalled();
+    });
+
+    it("clears the landed comment highlight after COMMENT_HIGHLIGHT_DURATION_MS", async () => {
+      const client = createTestQueryClient();
+      const { rerender } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={client}>
+            <IssueDetail issueId="issue-1" />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => {
+        expect(document.getElementById("comment-comment-2")).not.toBeNull();
+      });
+
+      vi.useFakeTimers();
+      try {
+        rerender(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={client}>
+              <IssueDetail issueId="issue-1" highlightCommentId="comment-2" />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+
+        await act(async () => {
+          vi.advanceTimersByTime(16);
+        });
+        expect(
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
+        ).toBe(true);
+
+        await act(async () => {
+          vi.advanceTimersByTime(COMMENT_HIGHLIGHT_DURATION_MS - 1);
+        });
+        expect(
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
+        ).toBe(true);
+
+        await act(async () => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
+        ).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("highlights only the target root comment, not the whole thread", async () => {
@@ -424,13 +499,48 @@ describe("IssueDetail (comment navigation)", () => {
       });
       await waitFor(() => {
         expect(
-          hasHighlightedCommentBackground(document.getElementById("comment-comment-root")),
+          hasHighlightedComment(document.getElementById("comment-comment-root")),
         ).toBe(true);
       });
 
       const reply = document.getElementById("comment-reply-under-root");
       expect(reply).not.toBeNull();
-      expect(hasHighlightedCommentBackground(reply)).toBe(false);
+      expect(hasHighlightedComment(reply)).toBe(false);
+
+      // Multi-reply thread highlights only the root block, not the whole Card.
+      const rootWrap = document.getElementById("comment-comment-root")!;
+      const card = rootWrap.querySelector<HTMLElement>('[data-mc="comment"]')!;
+      const rootBlock = rootWrap.querySelector<HTMLElement>("[data-comment-block]")!;
+      expect(card).not.toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
+      expect(rootBlock).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
+    });
+
+    it("highlights the whole Card for a standalone single comment with no replies", async () => {
+      mockApiObj.listTimeline.mockResolvedValue([
+        {
+          type: "comment",
+          id: "comment-solo",
+          actor_type: "member",
+          actor_id: "user-1",
+          content: "Standalone comment",
+          parent_id: null,
+          created_at: "2026-01-18T00:00:00Z",
+          updated_at: "2026-01-18T00:00:00Z",
+          comment_type: "comment",
+        } as TimelineEntry,
+      ]);
+
+      renderIssueDetailWithHighlight("comment-solo");
+
+      await waitFor(() => {
+        expect(hasHighlightedComment(document.getElementById("comment-comment-solo"))).toBe(true);
+      });
+
+      const soloWrap = document.getElementById("comment-comment-solo")!;
+      const card = soloWrap.querySelector<HTMLElement>('[data-mc="comment"]')!;
+      const rootBlock = soloWrap.querySelector<HTMLElement>("[data-comment-block]")!;
+      expect(card).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
+      expect(rootBlock).not.toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
     });
 
     it("lands on a run that left no comment by its task id", async () => {
@@ -447,7 +557,7 @@ describe("IssueDetail (comment navigation)", () => {
       renderIssueDetailWithHighlight(taskId);
 
       await waitFor(() => {
-        expect(hasHighlightedCommentBackground(document.getElementById(`comment-${taskId}`))).toBe(true);
+        expect(hasHighlightedComment(document.getElementById(`comment-${taskId}`))).toBe(true);
       });
     });
 
@@ -476,7 +586,7 @@ describe("IssueDetail (comment navigation)", () => {
       renderIssueDetailWithHighlight(taskId);
 
       await waitFor(() => {
-        expect(hasHighlightedCommentBackground(document.getElementById(`comment-${taskId}`))).toBe(true);
+        expect(hasHighlightedComment(document.getElementById(`comment-${taskId}`))).toBe(true);
       });
     });
 
@@ -498,7 +608,7 @@ describe("IssueDetail (comment navigation)", () => {
         document.getElementById("comment-comment-2"),
       ).toBeNull();
       // Nothing highlighted while the loading skeleton is up.
-      expect(hasHighlightedCommentBackground(document)).toBe(false);
+      expect(hasHighlightedComment(document)).toBe(false);
 
       resolveIssue(mockIssue);
 
@@ -509,7 +619,7 @@ describe("IssueDetail (comment navigation)", () => {
       });
       await waitFor(() => {
         expect(
-          hasHighlightedCommentBackground(document.getElementById("comment-comment-2")),
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
         ).toBe(true);
       });
     });
@@ -553,7 +663,7 @@ describe("IssueDetail (comment navigation)", () => {
           expect(within(properties).getByText("Due date")).toBeInTheDocument();
 
           await waitFor(() => expect(
-            hasHighlightedCommentBackground(document.getElementById("comment-comment-2")),
+            hasHighlightedComment(document.getElementById("comment-comment-2")),
           ).toBe(true));
           await waitFor(() => expect(contentEditorMounts.count).toBe(1));
           expect(screen.getByTestId("rich-text-editor")).toBe(editor);
@@ -595,7 +705,7 @@ describe("IssueDetail (comment navigation)", () => {
       expect(screen.queryByTestId("comment-composer-shell")).toBeNull();
 
       await waitFor(() => expect(
-        hasHighlightedCommentBackground(document.getElementById("comment-comment-2")),
+        hasHighlightedComment(document.getElementById("comment-comment-2")),
       ).toBe(true));
       expect(await screen.findByTestId("comment-composer-shell")).toBeInTheDocument();
     });
@@ -620,7 +730,7 @@ describe("IssueDetail (comment navigation)", () => {
       expect(screen.queryByTestId("comment-composer-shell")).toBeNull();
 
       await waitFor(() => expect(
-        hasHighlightedCommentBackground(document.getElementById("comment-comment-2")),
+        hasHighlightedComment(document.getElementById("comment-comment-2")),
       ).toBe(true));
       expect(await screen.findByTestId("comment-composer-shell")).toBeInTheDocument();
     });
@@ -692,17 +802,19 @@ describe("IssueDetail (comment navigation)", () => {
 
       // After expansion, the reply must appear in the DOM (inside the now
       // -unfolded CommentCard) and the deep-link effect must land on + highlight
-      // it. The reply highlight renders as a computed bg tint on its row (see
-      // CommentCard's reply branch), so assert the row carries the brand tint.
+      // it with the left accent bar while keeping the card surface untinted.
       await waitFor(() => {
         expect(
           document.getElementById("comment-reply-1"),
         ).not.toBeNull();
       });
       await waitFor(() => {
-        expect(
-          document.getElementById("comment-reply-1")?.className,
-        ).toContain("bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]");
+        const replyEl = document.getElementById("comment-reply-1");
+        expect(replyEl).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
+        expect(replyEl?.className).not.toContain("color-mix");
+        const stickyHeader = replyEl?.querySelector("[data-comment-sticky-header]");
+        expect(stickyHeader).toHaveClass("bg-card");
+        expect(stickyHeader?.className).toContain("after:top-full");
       });
     });
   });
@@ -783,8 +895,6 @@ describe("IssueDetail (comment navigation)", () => {
   });
 
   describe("quick-jump rail replies", () => {
-    const highlightTint = "bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]";
-
     it("unfolds a resolved thread and lands on the reply picked from the rail", async () => {
       mockApiObj.listTimeline.mockResolvedValue([
         ...mockTimeline,
@@ -826,7 +936,7 @@ describe("IssueDetail (comment navigation)", () => {
       fireEvent.click(within(nav).getByRole("button", { name: /: Reply inside resolved thread$/ }));
 
       await waitFor(() => {
-        expect(document.getElementById("comment-reply-1")?.className).toContain(highlightTint);
+        expect(document.getElementById("comment-reply-1")).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
       });
       expect(useResolvedExpandStore.getState().expandedByIssue["issue-1"]?.has("comment-3")).toBe(true);
     });
@@ -876,7 +986,7 @@ describe("IssueDetail (comment navigation)", () => {
       fireEvent.click(within(overview).getByRole("button", { name: "Show in comments" }));
 
       await waitFor(() => {
-        expect(document.getElementById("comment-reply-2")?.className).toContain(highlightTint);
+        expect(document.getElementById("comment-reply-2")).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
       });
       expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "comment-1")).toBe(false);
     });
@@ -926,7 +1036,7 @@ describe("IssueDetail (comment navigation)", () => {
         expect(useResolvedExpandStore.getState().expandedByIssue["issue-1"]?.has("comment-3")).toBe(true);
       });
       await waitFor(() => {
-        expect(hasHighlightedCommentBackground(document.getElementById("comment-comment-3"))).toBe(true);
+        expect(hasHighlightedComment(document.getElementById("comment-comment-3"))).toBe(true);
       });
     });
 
@@ -954,7 +1064,7 @@ describe("IssueDetail (comment navigation)", () => {
       fireEvent.click(within(nav).getByRole("button", { name: /: Pushed a fix$/ }));
 
       await waitFor(() => {
-        expect(document.getElementById("comment-reply-2")?.className).toContain(highlightTint);
+        expect(document.getElementById("comment-reply-2")).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
       });
       expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "comment-1")).toBe(false);
     });
@@ -1331,6 +1441,386 @@ describe("IssueDetail (comment navigation)", () => {
     await waitFor(() => {
       expect(screen.queryByText(/Standalone top-level handoff body/)).not.toBeInTheDocument();
     });
+  });
+
+  it("scrolls directly to the open question card inside a long root comment when clicking the dock pill", async () => {
+    const longQuestion: TimelineEntry = {
+      type: "comment",
+      id: "q-long-root",
+      actor_type: "agent",
+      actor_id: "agent-1",
+      actor_name: "Lambda",
+      content: "Long proposal before question card",
+      parent_id: null,
+      created_at: "2026-01-16T00:00:00Z",
+      updated_at: "2026-01-16T00:00:00Z",
+      comment_type: "comment",
+      question: {
+        text: Array.from({ length: 20 }, (_, i) => `Paragraph ${i + 1} of a long proposal.`).join("\n\n"),
+        questions: [
+          {
+            id: "choice",
+            type: "single",
+            title: "Pick a direction",
+            allow_other: true,
+            options: [
+              { id: "a", label: "Option A", recommended: true },
+              { id: "b", label: "Option B" },
+            ],
+          },
+        ],
+      },
+    };
+    mockApiObj.listTimeline.mockResolvedValue([longQuestion]);
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) {
+        return new DOMRect(0, 0, 1280, 768);
+      }
+      if (this.hasAttribute("data-issue-composer")) {
+        return new DOMRect(0, 677, 1280, 91);
+      }
+      if (this.hasAttribute("data-comment-sticky-header")) {
+        return new DOMRect(0, 0, 760, 44);
+      }
+      if (this.getAttribute("data-open-question-id") === "q-long-root") {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 1231 - scrollTop, 760, 219);
+      }
+      return nativeRect.call(this);
+    });
+
+    try {
+      const { container } = renderIssueDetail("issue-question-long-root");
+      await waitFor(() => {
+        expect(container.querySelector('[data-open-question-id="q-long-root"]')).not.toBeNull();
+      });
+
+      const pill = await screen.findByTestId("issue-question-dock-pill");
+      expect(pill.getAttribute("data-direction")).toBe("below");
+      fireEvent.click(pill);
+
+      // Aligns the question card itself directly below the 44px sticky header + 16px breathing room.
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      await waitFor(() => {
+        expect(scroller.scrollTop).toBe(1171);
+      });
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("keeps the dock pill visible when an open question card is occluded by the sticky composer and jumps it into view", async () => {
+    const occludedQuestion: TimelineEntry = {
+      type: "comment",
+      id: "q-occluded",
+      actor_type: "agent",
+      actor_id: "agent-1",
+      actor_name: "Lambda",
+      content: "Proposal whose card sits behind the sticky composer",
+      parent_id: null,
+      created_at: "2026-01-16T00:00:00Z",
+      updated_at: "2026-01-16T00:00:00Z",
+      comment_type: "comment",
+      question: {
+        text: "Context before occluded card.",
+        questions: [
+          {
+            id: "choice",
+            type: "single",
+            title: "Approve?",
+            allow_other: true,
+            options: [
+              { id: "a", label: "Yes", recommended: true },
+              { id: "b", label: "No" },
+            ],
+          },
+        ],
+      },
+    };
+    mockApiObj.listTimeline.mockResolvedValue([occludedQuestion]);
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) {
+        return new DOMRect(0, 0, 1280, 768);
+      }
+      // Sticky composer starts at y=677; question card sits at y=707..914 (completely behind it).
+      if (this.hasAttribute("data-issue-composer")) {
+        return new DOMRect(0, 677, 1280, 91);
+      }
+      if (this.hasAttribute("data-comment-sticky-header")) {
+        return new DOMRect(0, 0, 760, 44);
+      }
+      if (this.getAttribute("data-open-question-id") === "q-occluded") {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 707 - scrollTop, 760, 207);
+      }
+      return nativeRect.call(this);
+    });
+
+    try {
+      const { container } = renderIssueDetail("issue-question-occluded");
+      const pill = await screen.findByTestId("issue-question-dock-pill");
+      expect(pill.getAttribute("data-direction")).toBe("below");
+      fireEvent.click(pill);
+
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      await waitFor(() => {
+        expect(scroller.scrollTop).toBe(647);
+      });
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("expands a collapsed thread and aligns directly to a nested reply question card when clicking the dock pill", async () => {
+    useCommentCollapseStore.setState({ collapsedByIssue: { "issue-question-nested": ["comment-1"] } });
+    const nestedQuestion: TimelineEntry = {
+      type: "comment",
+      id: "q-nested",
+      actor_type: "agent",
+      actor_id: "agent-1",
+      actor_name: "Lambda",
+      content: "Nested reply question",
+      parent_id: "comment-1",
+      created_at: "2026-01-16T01:00:00Z",
+      updated_at: "2026-01-16T01:00:00Z",
+      comment_type: "comment",
+      question: {
+        text: "Long nested reply context before the card.",
+        questions: [
+          {
+            id: "choice",
+            type: "single",
+            title: "Confirm nested choice",
+            allow_other: true,
+            options: [
+              { id: "a", label: "Yes", recommended: true },
+              { id: "b", label: "No" },
+            ],
+          },
+        ],
+      },
+    };
+    mockApiObj.listTimeline.mockResolvedValue([mockTimeline[0]!, nestedQuestion]);
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) {
+        return new DOMRect(0, 0, 1280, 768);
+      }
+      if (this.hasAttribute("data-issue-composer")) {
+        return new DOMRect(0, 677, 1280, 91);
+      }
+      if (this.hasAttribute("data-comment-sticky-header")) {
+        return new DOMRect(0, 0, 760, 44);
+      }
+      if (this.getAttribute("data-open-question-id") === "q-nested") {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 960 - scrollTop, 760, 220);
+      }
+      return nativeRect.call(this);
+    });
+
+    try {
+      const { container } = renderIssueDetail("issue-question-nested");
+      const pill = await screen.findByTestId("issue-question-dock-pill");
+      expect(container.querySelector('[data-open-question-id="q-nested"]')).toBeNull();
+
+      fireEvent.click(pill);
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-open-question-id="q-nested"]')).not.toBeNull();
+      });
+      expect(useCommentCollapseStore.getState().isCollapsed("issue-question-nested", "comment-1")).toBe(false);
+
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      await waitFor(() => {
+        expect(scroller.scrollTop).toBe(900);
+      });
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it.each(["root", "nested"] as const)(
+    "keeps a %s open question card visible and hides the pill after switching from Activity and Virtuoso re-measures rows",
+    async (kind) => {
+    const activityEntry: TimelineEntry = {
+      type: "activity",
+      id: "act-1",
+      actor_type: "member",
+      actor_id: "user-1",
+      action: "status_changed",
+      details: { from: "todo", to: "in_progress" },
+      created_at: "2026-01-16T00:00:00Z",
+    };
+    const rootStarter: TimelineEntry = {
+      type: "comment",
+      id: "thread-root",
+      actor_type: "member",
+      actor_id: "user-1",
+      content: "Thread root before nested reply question",
+      parent_id: null,
+      created_at: "2026-01-16T00:00:30Z",
+      updated_at: "2026-01-16T00:00:30Z",
+      comment_type: "comment",
+    };
+    const longQuestion: TimelineEntry = {
+      type: "comment",
+      id: `q-from-activity-${kind}`,
+      actor_type: "agent",
+      actor_id: "agent-1",
+      actor_name: "Lambda",
+      content: "Long proposal before question card",
+      parent_id: kind === "nested" ? rootStarter.id : null,
+      created_at: "2026-01-16T00:01:00Z",
+      updated_at: "2026-01-16T00:01:00Z",
+      comment_type: "comment",
+      question: {
+        text: Array.from({ length: 20 }, (_, i) => `Paragraph ${i + 1} of a long proposal.`).join("\n\n"),
+        questions: [
+          {
+            id: "choice",
+            type: "single",
+            title: "Pick a direction",
+            allow_other: true,
+            options: [
+              { id: "a", label: "Option A", recommended: true },
+              { id: "b", label: "Option B" },
+            ],
+          },
+        ],
+      },
+    };
+    const trailingComments: TimelineEntry[] = Array.from({ length: 12 }, (_, i) => ({
+      type: "comment",
+      id: `trailing-${i + 1}`,
+      actor_type: "member",
+      actor_id: "user-1",
+      content: `Trailing comment ${i + 1}`,
+      parent_id: null,
+      created_at: new Date(Date.UTC(2026, 0, 16, 0, i + 2)).toISOString(),
+      updated_at: new Date(Date.UTC(2026, 0, 16, 0, i + 2)).toISOString(),
+      comment_type: "comment",
+    }));
+    mockApiObj.listTimeline.mockResolvedValue(
+      kind === "nested"
+        ? [activityEntry, rootStarter, longQuestion, ...trailingComments]
+        : [activityEntry, longQuestion, ...trailingComments],
+    );
+
+    const rowTop = 450;
+    const cardOffsetInRow = 1175;
+    const observers = new Set<{ cb: IntersectionObserverCallback; targets: Set<Element> }>();
+    const originalIO = globalThis.IntersectionObserver;
+    class TrackingIO implements IntersectionObserver {
+      readonly root: Element | Document | null;
+      readonly rootMargin: string;
+      readonly scrollMargin = "0px";
+      readonly thresholds: ReadonlyArray<number> = [0];
+      private record: { cb: IntersectionObserverCallback; targets: Set<Element> };
+      constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        this.root = options?.root ?? null;
+        this.rootMargin = options?.rootMargin ?? "0px";
+        this.record = { cb, targets: new Set() };
+        observers.add(this.record);
+      }
+      observe(target: Element) { this.record.targets.add(target); }
+      unobserve(target: Element) { this.record.targets.delete(target); }
+      disconnect() { this.record.targets.clear(); observers.delete(this.record); }
+      takeRecords(): IntersectionObserverEntry[] { return []; }
+    }
+    globalThis.IntersectionObserver = TrackingIO as unknown as typeof IntersectionObserver;
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) {
+        return new DOMRect(0, 56, 1280, 712);
+      }
+      if (this.hasAttribute("data-issue-composer")) {
+        return new DOMRect(0, 677, 1280, 91);
+      }
+      if (this.hasAttribute("data-comment-sticky-header")) {
+        return new DOMRect(0, 56, 760, 44);
+      }
+      if (this.hasAttribute("data-item-index") && this.querySelector(`[data-open-question-id="${longQuestion.id}"]`)) {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 56 + rowTop - scrollTop, 760, 1500);
+      }
+      if (this.getAttribute("data-open-question-id") === longQuestion.id) {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 56 + rowTop + cardOffsetInRow - scrollTop, 760, 207);
+      }
+      return nativeRect.call(this);
+    });
+
+    try {
+      const { container } = renderIssueDetail(`issue-question-from-activity-${kind}`);
+      // Switch to Activity filter so the question comment unmounts.
+      fireEvent.click(await screen.findByRole("tab", { name: /^Activity/ }));
+      await waitFor(() => {
+        expect(container.querySelector(`[data-open-question-id="${longQuestion.id}"]`)).toBeNull();
+      });
+
+      const pill = await screen.findByTestId("issue-question-dock-pill");
+      scrollToIndexSpy.mockClear();
+      fireEvent.click(pill);
+
+      const card = await waitFor(() => {
+        const el = container.querySelector<HTMLElement>(`[data-open-question-id="${longQuestion.id}"]`);
+        expect(el).not.toBeNull();
+        return el!;
+      });
+
+      // Wait for scrollToTimelineComment to sync the card's intra-row offset to Virtuoso.
+      await waitFor(() => {
+        expect(scrollToIndexSpy).toHaveBeenCalledWith(
+          expect.objectContaining({ align: "start", offset: 1115 }),
+        );
+      });
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      const lastCall = scrollToIndexSpy.mock.calls.at(-1)![0] as { offset?: number };
+
+      // Simulate Virtuoso re-measuring the 12 trailing comments after landing and
+      // replaying its last recorded scrollToIndex location.
+      act(() => {
+        scroller.scrollTop = rowTop + (lastCall.offset ?? 0);
+        const cr = new DOMRect(0, 56, 1280, 621);
+        const nr = card.getBoundingClientRect();
+        const overlap = Math.max(0, Math.min(nr.bottom, cr.bottom) - Math.max(nr.top, cr.top));
+        for (const rec of observers) {
+          if (!rec.targets.has(card)) continue;
+          rec.cb(
+            [
+              {
+                target: card,
+                isIntersecting: overlap > 0,
+                intersectionRatio: overlap / nr.height,
+                boundingClientRect: nr,
+                intersectionRect: new DOMRect(0, Math.max(nr.top, cr.top), nr.width, overlap),
+                rootBounds: cr,
+                time: 0,
+              } as IntersectionObserverEntry,
+            ],
+            {} as IntersectionObserver,
+          );
+        }
+      });
+
+      // Card remains framed below the sticky header and above the sticky composer, and pill is hidden.
+      const cardRect = card.getBoundingClientRect();
+      expect(cardRect.top).toBe(116);
+      expect(cardRect.bottom).toBeLessThan(677);
+      await waitFor(() => {
+        expect(screen.queryByTestId("issue-question-dock-pill")).toBeNull();
+      });
+    } finally {
+      rectSpy.mockRestore();
+      globalThis.IntersectionObserver = originalIO;
+    }
   });
 
 });

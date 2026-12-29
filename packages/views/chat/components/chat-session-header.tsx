@@ -1,7 +1,8 @@
 "use client";
 
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, ArchiveRestore, Download, MoreHorizontal, PanelRight, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, ChevronDown, Download, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { ChannelSourceBadge, isChannelSessionUndeletable } from "../../zbs/chat"; // zbs
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -32,6 +33,7 @@ import type { Agent, ChatSession } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
+import { V1AgentSidebarMenuItem } from "../../layout/v1-agent-sidebar-toggle";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -81,6 +83,7 @@ export function ChatSessionHeader({
   const isReadOnly = session.read_only === true;
 
   const [editing, setEditing] = useState(false);
+  const [titleMenuOpen, setTitleMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [draft, setDraft] = useState(session.title ?? "");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -97,6 +100,7 @@ export function ChatSessionHeader({
     isComposingRef.current = false;
     commitAfterCompositionRef.current = false;
     setEditing(false);
+    setTitleMenuOpen(false);
     setConfirmDelete(false);
     setDraft(session.title ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset transient header UI only when switching sessions
@@ -128,6 +132,7 @@ export function ChatSessionHeader({
     clearPendingBlurCommit();
     isComposingRef.current = false;
     commitAfterCompositionRef.current = false;
+    setTitleMenuOpen(false);
     setDraft(session.title ?? "");
     setEditing(true);
   };
@@ -153,6 +158,55 @@ export function ChatSessionHeader({
       ? onArchive(session)
       : setArchived.mutate({ sessionId: session.id, archived: true });
   const doUnarchive = () => setArchived.mutate({ sessionId: session.id, archived: false });
+
+  const sessionMenuItems = (
+    <>
+      {!isReadOnly && (
+        <DropdownMenuItem onClick={startRename}>
+          <Pencil className="h-4 w-4" />
+          {t(($) => $.header.rename)}
+        </DropdownMenuItem>
+      )}
+      {agent && (
+        <DropdownMenuItem
+          onClick={() => push(`${wsPaths.agentDetail(agent.id)}?view=general`)}
+        >
+          <Settings2 className="h-4 w-4" />
+          {t(($) => $.header.agent_settings)}
+        </DropdownMenuItem>
+      )}
+      {agent && !session.is_project_main && (
+        <V1AgentSidebarMenuItem
+          entry={{ kind: "agent", agent }}
+          iconClassName="h-4 w-4"
+        />
+      )}
+      <DropdownMenuItem disabled={isExporting} onClick={() => void exportSession(session, agent)}>
+        <Download className="h-4 w-4" />
+        {t(($) => $.header.export)}
+      </DropdownMenuItem>
+      {!isReadOnly && <DropdownMenuSeparator />}
+      {!isReadOnly && (isArchived ? (
+        <>
+          <DropdownMenuItem onClick={doUnarchive}>
+            <ArchiveRestore className="h-4 w-4" />
+            {t(($) => $.header.unarchive)}
+          </DropdownMenuItem>
+          {!isChannelSessionUndeletable(session) && (
+            <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
+              <Trash2 className="h-4 w-4" />
+              {t(($) => $.header.delete)}
+            </DropdownMenuItem>
+          )}
+        </>
+      ) : (
+        <DropdownMenuItem onClick={doArchive}>
+          <Archive className="h-4 w-4" />
+          {t(($) => $.header.archive)}
+        </DropdownMenuItem>
+      ))}
+    </>
+  );
 
   const leaf = editing ? (
     <input
@@ -213,15 +267,29 @@ export function ChatSessionHeader({
   ) : isReadOnly ? (
     <span className="min-w-0 truncate text-body font-medium text-foreground">{title}</span>
   ) : (
-    <TooltipHint label={t(($) => $.header.rename)}>
-      <button
-        type="button"
-        onClick={startRename}
-        className="min-w-0 truncate text-left text-body font-medium text-foreground outline-none hover:text-foreground/80 focus-visible:text-foreground/80"
-      >
-        {title}
-      </button>
-    </TooltipHint>
+    <DropdownMenu modal={false} open={titleMenuOpen} onOpenChange={setTitleMenuOpen}>
+      <TooltipHint label={t(($) => $.header.title_menu_hint)}>
+        <DropdownMenuTrigger
+          render={
+            <button
+              type="button"
+              onDoubleClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                startRename();
+              }}
+              className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm px-1 py-0.5 text-left text-body font-medium text-foreground outline-none transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover"
+            />
+          }
+        >
+          <span className="min-w-0 truncate">{title}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </DropdownMenuTrigger>
+      </TooltipHint>
+      <DropdownMenuContent align="start" className="w-auto">
+        {sessionMenuItems}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 
   return (
@@ -258,65 +326,25 @@ export function ChatSessionHeader({
         }
         actions={
           <div className="flex items-center gap-0.5">
-            <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
-            <ChatTriageHeaderChip sessionId={session.id} />
-            <ChatUsageWidget />
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <IconButton
-                    label={tCommon(($) => $.more_actions)}
-                    tooltipSide="bottom"
-                    className="text-muted-foreground"
-                  />
-                }
-              >
-                <MoreHorizontal className="h-4 w-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-auto">
-                {!isReadOnly && (
-                  <DropdownMenuItem onClick={startRename}>
-                    <Pencil className="h-4 w-4" />
-                    {t(($) => $.header.rename)}
-                  </DropdownMenuItem>
-                )}
-                {agent && (
-                  <DropdownMenuItem
-                    onClick={() => push(`${wsPaths.agentDetail(agent.id)}?view=general`)}
-                  >
-                    <Settings2 className="h-4 w-4" />
-                    {t(($) => $.header.agent_settings)}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem
-                  disabled={isExporting}
-                  onClick={() => void exportSession(session, agent)}
-                >
-                  <Download className="h-4 w-4" />
-                  {t(($) => $.header.export)}
-                </DropdownMenuItem>
-                {!isReadOnly && <DropdownMenuSeparator />}
-                {!isReadOnly && (isArchived ? (
-                  <>
-                    <DropdownMenuItem onClick={doUnarchive}>
-                      <ArchiveRestore className="h-4 w-4" />
-                      {t(($) => $.header.unarchive)}
-                    </DropdownMenuItem>
-                    {!isChannelSessionUndeletable(session) && (
-                      <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
-                        <Trash2 className="h-4 w-4" />
-                        {t(($) => $.header.delete)}
-                      </DropdownMenuItem>
-                    )}
-                  </>
-                ) : (
-                  <DropdownMenuItem onClick={doArchive}>
-                    <Archive className="h-4 w-4" />
-                    {t(($) => $.header.archive)}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+          <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
+          <ChatTriageHeaderChip sessionId={session.id} />
+          <ChatUsageWidget />
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <IconButton
+                  label={tCommon(($) => $.more_actions)}
+                  tooltipSide="bottom"
+                  className="text-muted-foreground"
+                />
+              }
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-auto">
+              {sessionMenuItems}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <ChatSidebarToggle />
           </div>
         }
@@ -360,11 +388,13 @@ function SidebarButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: 
       label={t(($) => $.detail.sidebar_tooltip)}
       shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
       tooltipSide="bottom"
-      variant={collapsed ? "ghost" : "secondary"}
+      variant="ghost"
+      className={collapsed ? "text-muted-foreground" : "text-foreground"}
       aria-expanded={!collapsed}
+      data-sidebar-open={!collapsed ? "true" : "false"}
       onClick={onToggle}
     >
-      <PanelRight />
+      <SidebarToggleIcon side="right" open={!collapsed} />
     </IconButton>
   );
 }

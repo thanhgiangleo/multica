@@ -14,6 +14,7 @@ import type {
 
 const mocks = vi.hoisted(() => ({
   useQuery: (vi.fn() as Mock),
+  memberRole: "owner" as "owner" | "admin" | "member" | "guest",
   checkout: (vi.fn() as Mock),
   portal: (vi.fn() as Mock),
   previewSeats: (vi.fn() as Mock),
@@ -44,6 +45,8 @@ const mocks = vi.hoisted(() => ({
   summaryPending: false,
   summaryFetching: false,
   summaryError: false,
+  // A failed background refresh: the error comes with the last good summary.
+  summaryErrorKeepsData: false,
   summaryMalformed: false,
   purchasePending: false,
   usagePending: false,
@@ -198,6 +201,15 @@ vi.mock("../billing/autopilot-addon-dialog", () => ({
     open ? <div role="dialog" aria-label="Buy more autopilot runs" /> : null,
 }));
 
+vi.mock("@multica/core/permissions", () => ({
+  useCurrentMember: () => ({ userId: "user-1", role: mocks.memberRole, member: null, isLoading: false }),
+}));
+
+vi.mock("../billing/storage-cleanup-dialog", () => ({
+  StorageCleanupDialog: ({ open }: { open: boolean }) =>
+    open ? <div role="dialog" aria-label="Free up attachment storage" /> : null,
+}));
+
 vi.mock("../billing/autopilot-addon-return-notice", () => ({
   AutopilotAddonReturnNotice: ({ sessionId }: { sessionId: string | null }) => (
     <div role="status" aria-label="Add-on return">{sessionId}</div>
@@ -286,6 +298,7 @@ export function resetBillingTabTestState(): void {
   vi.clearAllMocks();
   navigationState.search = "tab=billing";
   mocks.workspaceId = "workspace-1";
+  mocks.memberRole = "owner";
   mocks.prices = {
     pro: {
       month: {
@@ -324,6 +337,7 @@ export function resetBillingTabTestState(): void {
   mocks.summaryPending = false;
   mocks.summaryFetching = false;
   mocks.summaryError = false;
+  mocks.summaryErrorKeepsData = false;
   mocks.summaryMalformed = false;
   mocks.purchasePending = false;
   mocks.usagePending = false;
@@ -343,6 +357,7 @@ export function resetBillingTabTestState(): void {
     version: 0,
   });
   Object.assign(mocks.summary, {
+    storageUpgrade: null,
     entitlement: mocks.entitlements,
     billingInterval: null,
     humanMembers: 3,
@@ -393,6 +408,9 @@ export function resetBillingTabTestState(): void {
       return { data: mocks.members, isPending: false, isError: false };
     }
     if (queryKey?.length === 3 && queryKey[0] === "workspaces" && queryKey[2] === "invitations") {
+      if ((options as { enabled?: boolean }).enabled === false) {
+        return { data: undefined, isPending: false, isError: false };
+      }
       return { data: mocks.invitations, isPending: false, isError: false };
     }
     if (queryKey?.[queryKey.length - 1] === "limit") {
@@ -409,7 +427,7 @@ export function resetBillingTabTestState(): void {
     }
     if (queryKey?.[queryKey.length - 1] === "summary") {
       return {
-        data: mocks.summaryError
+        data: mocks.summaryError && !mocks.summaryErrorKeepsData
           ? undefined
           : mocks.summaryMalformed
             ? null

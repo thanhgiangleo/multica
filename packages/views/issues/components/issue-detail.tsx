@@ -13,6 +13,7 @@ import { latestSquadHandoffRound, type ActivityT } from "./activity-text";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useId, memo, Fragment, type ComponentProps, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
@@ -23,18 +24,16 @@ import { IssueStandbyBanner } from "./issue-standby-banner";
 import {
   AlertTriangle,
   CalendarClock,
-  Eye,
-  EyeOff,
   FolderKanban,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
   FileQuestion,
+  ListTree,
   Loader2,
   Lock,
   Milestone,
   MoreHorizontal,
-  PanelRight,
   Plus,
   SlidersHorizontal,
   Tag,
@@ -45,8 +44,10 @@ import {
 import { BreadcrumbHeader, type BreadcrumbSegment } from "../../layout/breadcrumb-header";
 import { Card } from "@multica/ui/components/ui/card";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { Button } from "@multica/ui/components/ui/button";
+import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
@@ -54,7 +55,7 @@ import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useDocCollab, type DocCollaborator } from "../../docs/components/use-doc-collab";
 import { composerFocusFor } from "./composer-focus";
 import { ImageReplyContext, ReplyComposer, useImageReply } from "../../editor/image-reply";
-import { usePreviewDock } from "../../editor/preview-dock";
+import { PreviewBack, usePreviewDock } from "../../editor/preview-dock";
 import { ContentEditor, ReadonlyContent, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence, ImageThumbnailsProvider } from "../../editor";
 import type { ImageSequenceBlock } from "@multica/core/attachments/image-sequence";
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
@@ -76,7 +77,7 @@ import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, Command
 import { AvatarGroup, AvatarGroupCount } from "@multica/ui/components/ui/avatar";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
-import { ComposerDock, JumpToLatestButton } from "./composer-dock";
+import { ComposerDock, JumpToLatestButton, OpenQuestionDockPill } from "./composer-dock";
 import { InboxIssueActions, IssueBarActions } from "./inbox-issue-actions";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -119,9 +120,19 @@ import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
-import { IssueQuestionHeaderChip } from "./agent-question-card";
+import { COMMENT_HIGHLIGHT_DURATION_MS } from "./comment-highlight";
+import { isOpenQuestion } from "./agent-question-card";
+import {
+  OpenQuestionVisibilityProvider,
+  useOffscreenOpenQuestion,
+} from "../hooks/use-offscreen-open-question";
 import { useCommentBodyFoldStore, useCommentDraftStore } from "@multica/core/issues/stores";
-import { isPendingCommentId, usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
+import {
+  resolvedServerCommentId,
+  stableCommentKey,
+  usePendingCommentsStore,
+} from "@multica/core/issues/stores/pending-comments-store";
+import { compareTimelineTimestamps } from "@multica/core/issues/timeline-sort";
 import { EMPTY_COMMENT_RUNS, orderVisibleThreadRows, type CommentRun } from "./comment-runs";
 import { TopLevelHandoffCollapseBar, TopLevelHandoffFoldBar } from "./handoff-fold-bar";
 import { ActivityStreamItem, ProcessActivityBlock } from "./process-activity-block";
@@ -133,7 +144,10 @@ import {
   type ProcessEvent,
   type UnifiedTimelineGroup,
 } from "../utils/process-timeline";
-import { issueTasksOptions } from "@multica/core/issues/queries";
+import {
+  issueTasksOptions,
+  useIssueRealtimeFallbackPolling,
+} from "@multica/core/issues/queries";
 import { SourceContextBadge } from "./source-context-viewer";
 import { AutopilotDescriptionBlock } from "./autopilot-description-block";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
@@ -159,6 +173,7 @@ import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
 import { DeliverablesSection } from "./deliverables/deliverables-section";
 import { IssueAppsSection } from "./issue-apps-section";
 import { DeliverablesOverview } from "./deliverables/deliverables-overview";
+import { IssueTreeDialog } from "./issue-tree-dialog";
 import {
   DESCRIPTION_BLOCK_ID,
   useDeliverableDetails,
@@ -172,7 +187,8 @@ import {
   useDeliverableLinkSession,
   useFreshTimelineRead,
 } from "./deliverables/deliverable-link";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useIssueReadState } from "@multica/core/issues/read-state";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
@@ -184,7 +200,7 @@ import {
 import { useRecentContextStore } from "@multica/core/chat";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useModalStore } from "@multica/core/modals";
-import { issueListOptions, issueDetailOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
+import { issueListOptions, issueDetailOptions, issueIdentifierOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { issueLabelsOptions } from "@multica/core/labels";
@@ -222,6 +238,14 @@ import {
   useCreateIssueSurfaceSelection,
   useIssueSurfaceSelection,
 } from "../surface/selection-context";
+import {
+  IssuePeekAnchorScope,
+  useIssuePeekActions,
+  useIssuePeekHostRef,
+  useIssuePeekId,
+  useIssuePeekReturnPreview,
+} from "../surface/peek-context";
+import { extractMentionedIssueRefs, resolveMentionedIssueIds } from "../surface/mentioned-issues";
 import { useIssueTimeline } from "../hooks/use-issue-timeline";
 import { useIssueReactions } from "../hooks/use-issue-reactions";
 import { useIssueSubscribers } from "../hooks/use-issue-subscribers";
@@ -256,6 +280,8 @@ import { useT } from "../../i18n";
 import { useIssueDetailScrollRestore } from "../hooks/use-issue-detail-scroll-restore";
 import { useIssueTimelineAnchor } from "../hooks/use-issue-timeline-anchor";
 import { captureCommentViewportAnchor, restoreCommentViewportAnchor, type CommentViewportAnchor } from "../utils/comment-viewport-anchor";
+import { revealPostedComment } from "../utils/reveal-posted-comment";
+import { holdTimelinePosition } from "../utils/hold-timeline-position";
 import { revealTimelineList, scrollToTimelineComment } from "../utils/scroll-to-timeline-comment";
 import { buildTimelineFindUnits, type TimelineFindUnit } from "../utils/timeline-find-units";
 import { estimateTimelineItemHeights, timelineCharsPerLine } from "../utils/timeline-height-estimates";
@@ -1118,7 +1144,7 @@ interface IssueDetailProps {
    * properties sidebar, and `trailingActions` where the sidebar toggle sits.
    */
   variant?: "page" | "peek";
-  /** Peek only: host controls at the end of the header (open full page, close). */
+  /** Peek only: host controls at the end of the header (e.g. close). */
   trailingActions?: ReactNode;
   /**
    * Read the viewer's inbox notifications on this issue while it is on screen
@@ -1451,11 +1477,81 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
   }, [isMobile]);
   const imageReply = useImageReply();
-  const dock = usePreviewDock(desktopSidebarOpen, { compact: isMobile });
-  const previewing = !isPeek && !isMobile && dock.active;
-  const sidebarOpen = isMobile ? mobileSidebarOpen : previewing ? !dock.collapsed : desktopSidebarOpen;
+  const outerPeek = useIssuePeekActions();
+  const outerPeekId = useIssuePeekId();
+  const outerPeekHostRef = useIssuePeekHostRef();
+  const reportReturnPreview = useIssuePeekReturnPreview();
+  const outerPeekOpen = !isPeek && !!outerPeekId;
+  const [returnPeekId, setReturnPeekId] = useState<string | null>(null);
+  const returnPeekRef = useIssueRouteRef(wsId, returnPeekId ?? "");
+  const peekFallbackRef = useIssueRouteRef(wsId, isPeek ? id : "");
+  const dock = usePreviewDock(desktopSidebarOpen || !!returnPeekId, {
+    compact: isMobile,
+    covered: outerPeekOpen,
+    measureHostRef: !isPeek && outerPeekHostRef ? outerPeekHostRef : undefined,
+    onBeforeStart:
+      !isPeek && outerPeek
+        ? () => {
+            if (outerPeekId) {
+              setReturnPeekId(outerPeekId);
+              outerPeek.close();
+            }
+          }
+        : undefined,
+    renderBack: returnPeekId
+      ? (close) => (
+          <PreviewBack
+            label={returnPeekRef === returnPeekId ? t(($) => $.peek.panel_label) : returnPeekRef}
+            onBack={() => {
+              const target = returnPeekId;
+              setReturnPeekId(null);
+              close();
+              outerPeek?.open(target);
+            }}
+          />
+        )
+      : undefined,
+  });
+  useEffect(() => {
+    if (!dock.active) setReturnPeekId(null);
+  }, [dock.active]);
+  useEffect(() => {
+    if (isPeek || !reportReturnPreview) return;
+    reportReturnPreview(outerPeekOpen && dock.active ? dock.filename : null);
+    return () => reportReturnPreview(null);
+  }, [isPeek, reportReturnPreview, outerPeekOpen, dock.active, dock.filename]);
+  const reduceMotion = useReducedMotion();
+  const previewing = !isPeek && !isMobile && dock.active && !outerPeekOpen;
+  const sidebarYielded = !isPeek && !isMobile && outerPeekOpen && desktopSidebarOpen;
+  // While the outer peek's marginRight eases back to 0 (200ms), keep the
+  // panel group's minSize/persistence unlocked so the transiently narrow
+  // container never clamps the user's saved sidebar width.
+  const [prevSidebarYielded, setPrevSidebarYielded] = useState(sidebarYielded);
+  const [restoringFromPeek, setRestoringFromPeek] = useState(false);
+  if (sidebarYielded !== prevSidebarYielded) {
+    setPrevSidebarYielded(sidebarYielded);
+    if (prevSidebarYielded && !sidebarYielded && !reduceMotion) {
+      setRestoringFromPeek(true);
+    } else if (sidebarYielded) {
+      setRestoringFromPeek(false);
+    }
+  }
+  useEffect(() => {
+    if (!restoringFromPeek) return;
+    const timer = window.setTimeout(() => setRestoringFromPeek(false), 240);
+    return () => window.clearTimeout(timer);
+  }, [restoringFromPeek]);
+  const sidebarOpen = isMobile
+    ? mobileSidebarOpen
+    : sidebarYielded
+      ? false
+      : previewing
+        ? !dock.collapsed
+        : desktopSidebarOpen;
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [parentIssueOpen, setParentIssueOpen] = useState(true);
+  const [treeOpen, setTreeOpen] = useState(false);
+  useEffect(() => setTreeOpen(false), [id]);
   // An empty section the reader picked from the add row, shown until its form closes.
   const [sidebarReveal, setSidebarReveal] = useState<IssueSidebarAddable | null>(null);
   useEffect(() => setSidebarReveal(null), [id]);
@@ -1538,6 +1634,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Bottom comment composer. Measured when scrolling a freshly posted comment
   // into view so its bottom lands above the composer rather than behind it.
   const composerRef = useRef<HTMLDivElement | null>(null);
+  const [composerEl, setComposerEl] = useState<HTMLDivElement | null>(null);
+  const attachComposer = useCallback((el: HTMLDivElement | null) => {
+    composerRef.current = el;
+    setComposerEl(el);
+  }, []);
   // Pull-based scroll restoration (MUL-4741): the platform serves the offset
   // captured when this route was last left. The ref-attach assignment covers
   // content that is already there; useIssueDetailScrollRestore applies it
@@ -1599,7 +1700,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // first frame. Only defer hidden controls and the thread minimap.
   const [landingChromeHeld, setLandingChromeHeld] = useState(() => stageFirstPaint);
   const releaseLandingChrome = useCallback(() => setLandingChromeHeld(false), []);
-  const reduceMotion = useReducedMotion();
   const pendingInboxTransition = useInboxSelectionStore((s) =>
     wsId ? s.transitionByWorkspace[wsId] : undefined,
   );
@@ -1642,24 +1742,68 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   onHighlightLandedRef.current = onHighlightLanded;
   const writeViewState = useViewStateWriter();
   const rightSidebarShortcutTargetRef = useRef<HTMLDivElement | null>(null);
-  const [pendingPostedCommentId, setPendingPostedCommentId] = useState<string | null>(null);
-  const scrollToTimelineBottom = useCallback((commentId: string) => {
+  const [pendingReveal, setPendingReveal] = useState<{
+    issueId: string;
+    targetId: string;
+    rootId: string;
+    kind: "comment" | "reply";
+  } | null>(null);
+  const scrollToTimelineBottom = useCallback((commentId: string, rootId?: string) => {
     // Posting a comment while filtered to Activity-only reveals it in All.
     setTimelineFilter((prev) => (prev === "activity" ? "all" : prev));
     // Keep the user's freshly posted comment expanded for the current session.
-    useCommentBodyFoldStore.getState().expand(commentId);
-    setPendingPostedCommentId(commentId);
-  }, []);
+    useCommentBodyFoldStore.getState().expand(commentId, { instant: true });
+    setPendingReveal({
+      issueId: id,
+      targetId: commentId,
+      rootId: rootId ?? commentId,
+      kind: rootId ? "reply" : "comment",
+    });
+  }, [id]);
   const handleOptimisticCommentAccepted = useCallback((commentId: string) => {
     // Transfer expanded-body state from the optimistic bubble to the server id.
-    useCommentBodyFoldStore.getState().expand(commentId);
-    // Only retarget an in-flight scroll for the optimistic bubble (fast network);
-    // if the initial scroll already finished during a slow send, leave the
-    // user's current scroll position alone.
-    setPendingPostedCommentId((prev) =>
-      prev && isPendingCommentId(prev) ? commentId : prev,
-    );
+    useCommentBodyFoldStore.getState().expand(commentId, { instant: true });
   }, []);
+  // Context already shown expanded in this session (a trailing process-activity
+  // block, or the previous latest long comment under auto-fold) must not
+  // collapse in front of the reader just because they posted below it
+  // (MUL-11749). Keyed by `id` so switching issues in Inbox resets synchronously.
+  const [preservedContext, setPreservedContext] = useState<{
+    issueId: string;
+    trailingActivityIds: ReadonlySet<string>;
+    latestCommentIds: ReadonlySet<string>;
+  }>(() => ({
+    issueId: id,
+    trailingActivityIds: EMPTY_EXEMPT_IDS,
+    latestCommentIds: EMPTY_EXEMPT_IDS,
+  }));
+  const preservedTrailingActivityIds =
+    preservedContext.issueId === id ? preservedContext.trailingActivityIds : EMPTY_EXEMPT_IDS;
+  const preservedLatestCommentIds =
+    preservedContext.issueId === id ? preservedContext.latestCommentIds : EMPTY_EXEMPT_IDS;
+  const lastActivityGroupIdRef = useRef<string | null>(null);
+  const latestCommentIdRef = useRef<string | null>(null);
+  const preserveVisibleContextBeforeSend = useCallback(
+    (kind: "comment" | "reply") => {
+      const trailingId = kind === "comment" ? lastActivityGroupIdRef.current : null;
+      const prevLatestId = useCommentComposerStore.getState().autoFoldLongComments
+        ? latestCommentIdRef.current
+        : null;
+      if (!trailingId && !prevLatestId) return;
+      setPreservedContext((prev) => {
+        const sameIssue = prev.issueId === id;
+        const prevTrailing = sameIssue ? prev.trailingActivityIds : EMPTY_EXEMPT_IDS;
+        const prevLatest = sameIssue ? prev.latestCommentIds : EMPTY_EXEMPT_IDS;
+        const addTrailing = !!trailingId && !prevTrailing.has(trailingId);
+        const addLatest = !!prevLatestId && !prevLatest.has(prevLatestId);
+        if (sameIssue && !addTrailing && !addLatest) return prev;
+        const nextTrailing = addTrailing ? new Set(prevTrailing).add(trailingId) : prevTrailing;
+        const nextLatest = addLatest ? new Set(prevLatest).add(prevLatestId) : prevLatest;
+        return { issueId: id, trailingActivityIds: nextTrailing, latestCommentIds: nextLatest };
+      });
+    },
+    [id],
+  );
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   // User preference: pin the bottom comment bar to the scroll viewport. Off
   // below `md` regardless of the preference — see the hook.
@@ -1673,7 +1817,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const expandAllHandoffs = useHandoffExpandStore((s) => s.expandAll);
   const collapseAllHandoffs = useHandoffExpandStore((s) => s.collapseAll);
   const handleHandoffExpandChange = useCallback(
-    (commentIds: readonly string[], expand: boolean) => {
+    (commentIds: readonly string[], expand: boolean, topLevelGroupId?: string) => {
+      if (topLevelGroupId) {
+        recentResolvedToggleRef.current.add(topLevelGroupId);
+        if (expand) {
+          for (const cid of commentIds) recentResolvedToggleRef.current.add(cid);
+        }
+      }
       setHandoffsExpanded(id, commentIds, expand);
     },
     [id, setHandoffsExpanded],
@@ -1898,10 +2048,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   } : undefined, [canAnnotateDescription, t, descriptionAnnotations.addSelection]);
   const openCommentSubIssue = useCallback((commentId: string, prompt?: string) => {
     if (!issue) return;
-    openModal("quick-create-issue", {
+    openModal("create-issue", {
       ...subIssueCreateDefaults(issue),
       anchor_comment_id: commentId,
-      ...(prompt ? { prompt } : {}),
+      ...(prompt ? { initial_description: prompt } : {}),
     });
   }, [issue, openModal]);
 
@@ -1962,8 +2112,25 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     retryPendingComment, editPendingComment, discardPendingComment,
     editComment, deleteComment, toggleResolveComment, togglePinComment, toggleReaction: handleToggleReaction,
   } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId);
+  const handleSubmitComment = useCallback<typeof submitComment>(
+    (...args) => {
+      preserveVisibleContextBeforeSend("comment");
+      return submitComment(...args);
+    },
+    [preserveVisibleContextBeforeSend, submitComment],
+  );
+  const handleSubmitReply = useCallback<typeof submitReply>(
+    (...args) => {
+      preserveVisibleContextBeforeSend("reply");
+      return submitReply(...args);
+    },
+    [preserveVisibleContextBeforeSend, submitReply],
+  );
 
   const { data: fetchedTasks, isLoading: commentTasksLoading } = useQuery({ ...issueTasksOptions(id), enabled: !guest });
+  // Keep open issue views (full page, inbox detail, docked side preview)
+  // advancing when the realtime socket is unavailable; zero cost while connected.
+  useIssueRealtimeFallbackPolling(wsId, id, !guest && !!issue);
   // A disabled observer can still return earlier member data from Query.
   const commentTasks = guest ? undefined : fetchedTasks;
   const handoffRound = useMemo(() => latestSquadHandoffRound(timeline), [timeline]);
@@ -2332,6 +2499,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     () => trailingProcessGroupId(timelineView.groups),
     [timelineView.groups],
   );
+  lastActivityGroupIdRef.current = lastActivityGroupId;
 
   // Latest visible comment across the issue — exempt from auto-folding so
   // opening an issue always shows the newest reply without an extra click.
@@ -2339,12 +2507,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     let latest: TimelineEntry | null = null;
     for (const e of displayTimeline) {
       if (e.type !== "comment" || isDeletedComment(e)) continue;
-      if (!latest || e.created_at >= latest.created_at) {
+      if (!latest || compareTimelineTimestamps(e.created_at, latest.created_at) >= 0) {
         latest = e;
       }
     }
     return latest?.id ?? null;
   }, [displayTimeline]);
+  latestCommentIdRef.current = latestCommentId;
 
   // Map of reply-comment id → root-comment id, so a deep-link to a reply
   // (which lives inside a CommentCard, not in the flat items array) can fall
@@ -2499,6 +2668,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           const display = resolveProcessGroupDisplay({
             events,
             isTrailing: itemId === lastActivityGroupId,
+            preserveExpanded: preservedTrailingActivityIds.has(itemId),
             manuallyExpanded: expandedActivityIds.has(itemId),
             manuallyCollapsed: collapsedActivityIds.has(itemId),
             showOlder: showOlderActivityIds.has(itemId),
@@ -2509,7 +2679,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     );
   }, [timelineMeasured, scrollContainerWidth, items, timelineView.threadReplies, commentRuns, expandedResolved,
     collapsedThreadIds, expandedHandoffs, autoFoldAgentHandoffs, handoffsByComment, commentTasks, handoffExemptIds,
-    expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId]);
+    expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId, preservedTrailingActivityIds]);
   // Whether Virtuoso can place a row by index. Without estimates it needs one
   // measured row first: the timeline is scrolled into view to get it. With
   // estimates it already can, and that detour would mount the top of the
@@ -2522,11 +2692,41 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const timelineItemCountRef = useRef(items.length);
   timelineItemCountRef.current = items.length;
   const [timelineTail, setTimelineTail] = useState({ issueId: id, pending: false });
+  const [timelineRangeState, setTimelineRangeState] = useState<{
+    issueId: string;
+    startIndex: number;
+    endIndex: number;
+  } | null>(null);
   const handleTimelineRangeChanged = useCallback((range: ListRange) => {
     const pending = range.endIndex < timelineItemCountRef.current - 1;
     setTimelineTail((prev) => (prev.issueId === id && prev.pending === pending ? prev : { issueId: id, pending }));
+    setTimelineRangeState((prev) =>
+      prev && prev.issueId === id && prev.startIndex === range.startIndex && prev.endIndex === range.endIndex
+        ? prev
+        : { issueId: id, startIndex: range.startIndex, endIndex: range.endIndex },
+    );
   }, [id]);
   const timelineTailPending = timelineTail.issueId === id && timelineTail.pending;
+  const timelineVisibleRange = timelineRangeState && timelineRangeState.issueId === id
+    ? { startIndex: timelineRangeState.startIndex, endIndex: timelineRangeState.endIndex }
+    : null;
+  const openQuestions = useMemo(() => normalizedTimeline.filter(isOpenQuestion), [normalizedTimeline]);
+  const openQuestionTargetRowIndex = useMemo(() => {
+    const first = openQuestions[0];
+    if (!first) return -1;
+    const rootId = replyToRoot.get(first.id) ?? first.id;
+    return items.findIndex((item) => item.id === rootId);
+  }, [openQuestions, replyToRoot, items]);
+  const offscreenOpenQuestion = useOffscreenOpenQuestion({
+    issueId: id,
+    openQuestions,
+    scrollContainerEl,
+    occludingBottomEl: stickyComposer ? composerEl : null,
+    targetRowIndex: openQuestionTargetRowIndex,
+    visibleRange: timelineVisibleRange,
+    timelineItemCount: items.length,
+    enabled: !guest && !timelineLoading,
+  });
   // Mobile shows it only near the top of the page, where it covers the text
   // column the least; desktop shows it whenever the latest entry is more than
   // a screen away.
@@ -2575,7 +2775,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }, [holdingWithoutTarget, releaseLandingChrome, releaseLandingOverscan]);
   // Capture the initial target. Consuming a highlight updates the memento
   // synchronously, while its virtual row may still be settling.
-  const [opensOnComment] = useState(() => desktopPage && (landingAtMount || !!readingAnchor));
+  const [landsOnComment] = useState(() => landingAtMount || !!readingAnchor);
+  // Keep the resolved target after the highlight or reading anchor is consumed.
+  const landedCommentIdRef = useRef<string | undefined>(undefined);
+  const opensOnComment = desktopPage && landsOnComment;
   const hideUnalignedLanding = (landingAtMount || opensOnComment) && !landingAligned && landingChromeHeld;
   // Virtuoso can spend a frame with no rows. If the timeline fits above
   // the composer, show the column immediately. The normal landing still
@@ -2634,63 +2837,89 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const list = virtualTimelineRef.current;
       return list ? revealTimelineList(container, list, completeAnchorRestore) : undefined;
     }
+    const landingId = commentLandingTarget(readingAnchor.commentId, rootId, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES);
     return scrollToTimelineComment({
       container, virtualizer: virtuosoRef.current, index,
-      commentId: commentLandingTarget(readingAnchor.commentId, rootId, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES),
+      commentId: landingId,
       offset: readingAnchor.offset,
       onMounted: () => {
+        landedCommentIdRef.current = landingId;
         setLandingAligned(true);
         requestAnimationFrame(() => window.setTimeout(releaseLandingChrome, 0));
       },
+      onUserCancel: () => { landedCommentIdRef.current = undefined; },
       onComplete: completeAnchorRestore,
     });
   }, [readingAnchor, scrollContainerEl, issueLoading, timelineLoading, commentTasksLoading, replyToRoot, commentRuns, items, timelineSized, timelineView.threadReplies, completeAnchorRestore, releaseLandingChrome]);
-  // Scroll a freshly posted comment into view, aligned so its bottom sits just
-  // above the sticky composer (never behind it). A reply lives inside its root
-  // CommentCard, so the containing top-level row is the scroll target.
-  // Virtuoso owns the scroll. The first jump materializes the row at its
-  // estimated height; once measured, the repeat aligns using the real height.
-  // The extra `offset` lifts the row's bottom clear of the sticky composer.
-  // `scrollContainerEl` stays out of the deps: a container re-measure would
-  // cancel the scroll mid-flight.
+  // Once landed, the overscan grows back; the rows it mounts above the target
+  // must not push it away. A layout effect, so the hold is in place before the
+  // first step, which waits for an idle period.
+  useLayoutEffect(() => {
+    const timeline = virtualTimelineRef.current;
+    if (!landsOnComment || !landingSettled || !scrollContainerEl || !timeline) return;
+    return holdTimelinePosition(scrollContainerEl, timeline, landedCommentIdRef.current);
+  }, [landsOnComment, landingSettled, scrollContainerEl]);
+  // Reveal a freshly posted comment or reply only if it sits outside the
+  // unobstructed viewport, using a single measured scroll instead of forcing
+  // visible threads down to the composer or running a blind 100ms second jump.
   const scrollContainerElRef = useRef<HTMLDivElement | null>(null);
   scrollContainerElRef.current = scrollContainerEl;
-  useEffect(() => {
-    if (!pendingPostedCommentId) return;
-    const rootId = replyToRoot.get(pendingPostedCommentId) ?? pendingPostedCommentId;
-    const index = items.findIndex((item) => item.id === rootId);
-    if (index < 0) return;
-    let timer: number | undefined;
-    let cancelled = false;
-    const scrollEnd = () => {
-      if (cancelled) return;
-      const composer = composerRef.current;
-      const offset = composer?.getBoundingClientRect().height ?? 0;
-      virtuosoRef.current?.scrollToIndex({ index, align: "end", offset });
-    };
+  const activeRevealRef = useRef<{ request: typeof pendingReveal; stop: () => void } | null>(null);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const replyToRootRef = useRef(replyToRoot);
+  replyToRootRef.current = replyToRoot;
+
+  useEffect(() => () => {
+    activeRevealRef.current?.stop();
+    activeRevealRef.current = null;
+  }, [id]);
+
+  useLayoutEffect(() => {
+    if (!pendingReveal || pendingReveal.issueId !== id) return;
+    if (activeRevealRef.current?.request === pendingReveal) return;
     const container = scrollContainerElRef.current;
-    const stopOnUserInput = () => {
-      cancelled = true;
-      cancelAnimationFrame(frame);
-      if (timer !== undefined) window.clearTimeout(timer);
-      setPendingPostedCommentId(null);
+    if (!container) return;
+
+    const resolvedRootId =
+      resolvedServerCommentId(pendingReveal.rootId) ??
+      replyToRootRef.current.get(pendingReveal.targetId) ??
+      pendingReveal.rootId;
+    const index = itemsRef.current.findIndex(
+      (item) => item.id === pendingReveal.rootId || item.id === resolvedRootId,
+    );
+    if (index < 0) return;
+
+    activeRevealRef.current?.stop();
+    const request = pendingReveal;
+    const findByCommentId = (commentId: string): HTMLElement | null => {
+      const serverId = resolvedServerCommentId(commentId);
+      const el =
+        (serverId ? container.querySelector<HTMLElement>(`[id="comment-${serverId}"]`) : null) ??
+        container.querySelector<HTMLElement>(`[id="comment-${commentId}"]`);
+      return el && container.contains(el) ? el : null;
     };
-    const userEvents = ["wheel", "touchstart", "pointerdown"] as const;
-    for (const type of userEvents) container?.addEventListener(type, stopOnUserInput, { passive: true });
-    const frame = requestAnimationFrame(() => {
-      scrollEnd();
-      timer = window.setTimeout(() => {
-        scrollEnd();
-        setPendingPostedCommentId(null);
-      }, 100);
+    let completed = false;
+    const stop = revealPostedComment({
+      container,
+      virtualizer: virtuosoRef.current,
+      index,
+      kind: request.kind,
+      findTarget: () => findByCommentId(request.targetId),
+      findRootCard: () => findByCommentId(request.rootId),
+      getStickyComposer: () => composerRef.current,
+      onComplete: () => {
+        completed = true;
+        if (activeRevealRef.current?.request === request) {
+          activeRevealRef.current = null;
+        }
+        setPendingReveal((prev) => (prev === request ? null : prev));
+      },
     });
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(frame);
-      if (timer !== undefined) window.clearTimeout(timer);
-      for (const type of userEvents) container?.removeEventListener(type, stopOnUserInput);
-    };
-  }, [pendingPostedCommentId, items, replyToRoot]);
+    if (!completed) {
+      activeRevealRef.current = { request, stop };
+    }
+  }, [pendingReveal, id, items]);
   const jumpFlashTimerRef = useRef<number | null>(null);
   useEffect(
     () => () => {
@@ -2701,7 +2930,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Flash the landed comment the same way inbox deep-links do, so the eye has
   // an anchor after the instant jump. (Folded resolved bars don't take the
   // highlight prop — the scroll itself is the feedback there.)
-  const flashJumpTarget = useCallback((commentId: string, duration = 2000) => {
+  const flashJumpTarget = useCallback((commentId: string, duration = COMMENT_HIGHLIGHT_DURATION_MS) => {
     setHighlightedId(commentId);
     if (jumpFlashTimerRef.current !== null) window.clearTimeout(jumpFlashTimerRef.current);
     jumpFlashTimerRef.current = window.setTimeout(() => setHighlightedId(null), duration);
@@ -2829,6 +3058,83 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     setPendingCommentJumpId(null);
     jumpToMinimapTarget(target);
   }, [pendingCommentJumpId, effectiveTimelineFilter, jumpToMinimapTarget]);
+
+  // Jump directly to an open AgentQuestionCard (MUL-11773). Unlike a plain
+  // comment jump, a long proposal above the card can place the card itself
+  // hundreds of pixels below `#comment-${id}`; expand any obscuring thread or
+  // filter layers, then delegate to scrollToTimelineComment so Virtuoso's
+  // post-mount row-height corrections stay pinned to the card rather than
+  // snapping back to the top of the comment.
+  const questionJumpTokenRef = useRef(0);
+  const [pendingQuestionJump, setPendingQuestionJump] = useState<{
+    commentId: string;
+    rootId: string;
+    token: number;
+  } | null>(null);
+  const jumpToOpenQuestion = useCallback(
+    (commentId: string) => {
+      const rootId = replyToRoot.get(commentId) ?? commentId;
+      const isReply = rootId !== commentId;
+      const collapse = useCommentCollapseStore.getState();
+      if (collapse.isCollapsed(id, rootId)) collapse.toggle(id, rootId);
+      useCommentBodyFoldStore.getState().expand(commentId, { instant: true });
+      expandHandoffGroupFor(rootId);
+      if (isReply) expandHandoffGroupFor(commentId);
+      const rootItem = ungroupedItems.find((it) => it.id === rootId);
+      if (!expandedResolved.has(rootId)) {
+        if (!isReply) {
+          if (rootItem?.kind === "resolved-bar" || (rootItem?.kind === "run" && rootItem.entry?.resolved_at)) {
+            toggleResolvedExpand(rootId, true);
+          }
+        } else {
+          const root = rootItem && "entry" in rootItem ? rootItem.entry : undefined;
+          if (root) {
+            const resolution = deriveThreadResolution(root, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES);
+            if (resolution.kind === "root" || (resolution.kind === "reply" && resolution.resolutionId !== commentId)) {
+              toggleResolvedExpand(rootId, true);
+            }
+          }
+        }
+      }
+
+      if (effectiveTimelineFilter === "activity") {
+        setTimelineFilter("all");
+      }
+      setPendingQuestionJump({ commentId, rootId, token: ++questionJumpTokenRef.current });
+    },
+    [
+      id,
+      ungroupedItems,
+      replyToRoot,
+      effectiveTimelineFilter,
+      expandedResolved,
+      timelineView.threadReplies,
+      toggleResolvedExpand,
+      expandHandoffGroupFor,
+    ],
+  );
+  useEffect(() => {
+    const container = scrollContainerEl;
+    if (!pendingQuestionJump || !container) return;
+    if (effectiveTimelineFilter === "activity") return;
+    const { commentId, rootId } = pendingQuestionJump;
+    const index = items.findIndex((it) => it.id === rootId);
+    if (index < 0) return;
+    if (!timelineSized) {
+      const list = virtualTimelineRef.current;
+      return list ? revealTimelineList(container, list, () => setPendingQuestionJump(null)) : undefined;
+    }
+    return scrollToTimelineComment({
+      container,
+      virtualizer: virtuosoRef.current,
+      index,
+      commentId,
+      selector: `[data-open-question-id="${commentId}"]`,
+      align: "start",
+      onMounted: () => flashJumpTarget(commentId),
+      onComplete: () => setPendingQuestionJump((current) => (current === pendingQuestionJump ? null : current)),
+    });
+  }, [pendingQuestionJump, items, effectiveTimelineFilter, scrollContainerEl, timelineSized, flashJumpTarget]);
 
   // A pinned root that is resolved shows as a folded bar, and one the reader
   // collapsed shows only its header; open it so the jump lands on the comment
@@ -3016,11 +3322,18 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   // Sub-issue queries
   const parentIssueId = issue?.parent_issue_id;
-  const { data: parentIssue = null } = useQuery({
+  // A list row names the parent without a request, but it is shown as is and
+  // never written to the detail cache: it has no description, and the parent's
+  // page and hover card read that entry as a hydrated issue.
+  const parentListRow = parentIssueId ? allIssues.find((i) => i.id === parentIssueId) : undefined;
+  const { data: parentDetail } = useQuery({
     ...issueDetailOptions(wsId, parentIssueId ?? ""),
-    enabled: !!parentIssueId,
-    initialData: () => allIssues.find((i) => i.id === parentIssueId),
+    // A detail entry that already exists is preferred below, so it has to stay
+    // observed: an invalidation only refetches a query that has an enabled
+    // observer, and a disabled one would keep showing the entry's old title.
+    enabled: (query) => !!parentIssueId && (!parentListRow || query.state.data !== undefined),
   });
+  const parentIssue = parentDetail ?? parentListRow ?? null;
 
   // Project segment in the breadcrumb. The issue's project_id is the source of
   // truth — same URL renders the same breadcrumb regardless of entry path.
@@ -3191,6 +3504,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         const display = resolveProcessGroupDisplay({
           events: groupItem.events,
           isTrailing: groupItem.id === lastActivityGroupId,
+          preserveExpanded: preservedTrailingActivityIds.has(groupItem.id),
           manuallyExpanded: expandedActivityIds.has(groupItem.id),
           manuallyCollapsed: collapsedActivityIds.has(groupItem.id),
           showOlder: showOlderActivityIds.has(groupItem.id),
@@ -3251,6 +3565,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (targetIdx < 0) return;
     const markUserCancelled = () => {
       completed = true;
+      landedCommentIdRef.current = undefined;
       cancelActiveLandingRef.current = null;
       interruptedLandingRef.current = null;
       didHighlightRef.current = highlightCommentId;
@@ -3282,6 +3597,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       container, virtualizer: virtuosoRef.current,
       index: targetIdx, commentId: landingId,
       onMounted: () => {
+        landedCommentIdRef.current = landingId;
         setLandingAligned(true);
         // After the frame that paints the target, not inside it.
         requestAnimationFrame(() => window.setTimeout(releaseLandingChrome, 0));
@@ -3290,7 +3606,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         onHighlightLandedRef.current?.();
         // Timer owned outside this effect, so a re-run cannot leave the
         // highlight on.
-        flashJumpTarget(landingId, 2500);
+        flashJumpTarget(landingId);
       },
       onComplete: () => {
         completed = true;
@@ -3313,7 +3629,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         interruptedLandingRef.current = highlightCommentId;
       }
     };
-  }, [highlightCommentId, highlightTargetId, highlightProcessRowId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, expandHandoffGroupFor, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
+  }, [highlightCommentId, highlightTargetId, highlightProcessRowId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, preservedTrailingActivityIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, expandHandoffGroupFor, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
 
   // Land on the comment in-page find stepped to, the way a deep link lands.
   useEffect(() => {
@@ -3413,6 +3729,51 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     () => mergeDeliverableSources(deliverableInventory, timeline),
     [deliverableInventory, timeline],
   );
+  // Publish every other issue mentioned in the description or comments (in
+  // reading order) so an enclosing IssuePeekHost can step through them with
+  // J / K and show "In this issue N / M". Bare workspace identifiers resolve
+  // reactively from the cache that RichContent already populates (zero extra
+  // network requests).
+  const mentionRefs = useMemo(
+    () =>
+      isPeek || !outerPeek
+        ? { tokens: [], bareIdentifiers: [] }
+        : extractMentionedIssueRefs([
+            issue?.description,
+            ...deliverableSources.map((entry) => entry.content),
+          ]),
+    [isPeek, outerPeek, issue?.description, deliverableSources],
+  );
+  const resolvedBareQueries = useQueries({
+    queries: mentionRefs.bareIdentifiers.map((identifier) => ({
+      ...issueIdentifierOptions(wsId, identifier),
+      enabled: false,
+    })),
+  });
+  const resolvedBareMap = useMemo(() => {
+    const map = new Map<string, string>();
+    mentionRefs.bareIdentifiers.forEach((identifier, index) => {
+      const resolvedId = resolvedBareQueries[index]?.data?.id;
+      if (resolvedId) map.set(identifier, resolvedId);
+    });
+    return map;
+  }, [mentionRefs.bareIdentifiers, resolvedBareQueries]);
+  const mentionedIssueIds = useMemo(
+    () =>
+      resolveMentionedIssueIds(mentionRefs.tokens, {
+        excludeId: id,
+        resolveIdentifier: (identifier) => resolvedBareMap.get(identifier),
+      }),
+    [mentionRefs.tokens, id, resolvedBareMap],
+  );
+  const mentionedIssueIdsKey = mentionedIssueIds.join(",");
+  useEffect(() => {
+    if (isPeek || !outerPeek) return;
+    outerPeek.publishColumns(mentionedIssueIds.length > 0 ? [mentionedIssueIds] : null);
+    return () => outerPeek.publishColumns(null);
+    // Keyed by resolved content so unrelated timeline churn never republishes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPeek, outerPeek, mentionedIssueIdsKey]);
   const previewSequence = useMemo(() => {
     const blocks: ImageSequenceBlock[] = [
       {
@@ -3567,6 +3928,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Called before the `if (!issue)` early return so hook order stays stable.
   const actions = useIssueActions(issue);
   const handleUpdateField = actions.updateField;
+  const handleUpdateFieldRef = useRef(handleUpdateField);
+  handleUpdateFieldRef.current = handleUpdateField;
+  const handleCommentUpdateIssue = useCallback(
+    (
+      updates: Partial<UpdateIssueRequest>,
+      options?: { skipRunConfirm?: boolean },
+    ) => handleUpdateFieldRef.current(updates, options),
+    [],
+  );
   // The Inbox page owns archive and restore for the notification it has open.
   const archivedInboxItemId = useArchivedInboxItemId(id, !inbox);
   const pageMenu = useIssuePageMenu();
@@ -3674,6 +4044,19 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   const toggleDock = dock.toggle;
   const handleToggleSidebar = useCallback(() => {
+    if (outerPeekOpen) {
+      outerPeek?.close();
+      if (!isMobile && !desktopSidebarOpen) {
+        const panel = sidebarRef.current;
+        if (panel) {
+          beginDesktopSidebarToggle(true);
+          window.requestAnimationFrame(() => {
+            panel.expand();
+          });
+        }
+      }
+      return;
+    }
     if (previewing) {
       toggleDock();
       return;
@@ -3691,7 +4074,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       if (nextOpen) panel.expand();
       else panel.collapse();
     });
-  }, [beginDesktopSidebarToggle, isMobile, sidebarRef, previewing, toggleDock]);
+  }, [beginDesktopSidebarToggle, desktopSidebarOpen, isMobile, outerPeek, outerPeekOpen, sidebarRef, previewing, toggleDock]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
@@ -3730,12 +4113,37 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [resolvedIssueId, resolvedIssueIdentifier],
   );
 
+  const peekOpenFullPageLabel = t(($) => $.peek.open_full_page);
+  // While peek has not rendered its loaded header identifier link (loading,
+  // load error, or missing issue), keep a trailing fallback link so users can
+  // still navigate to the full issue page.
+  const peekFallbackTrailing = isPeek ? (
+    <>
+      <TooltipHint label={peekOpenFullPageLabel} side="bottom">
+        <AppLink
+          href={paths.issueDetail(peekFallbackRef)}
+          aria-label={
+            peekFallbackRef !== id
+              ? `${peekFallbackRef}: ${peekOpenFullPageLabel}`
+              : peekOpenFullPageLabel
+          }
+          className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "text-muted-foreground")}
+        >
+          <ArrowUpRight aria-hidden="true" />
+        </AppLink>
+      </TooltipHint>
+      {trailingActions}
+    </>
+  ) : (
+    trailingActions
+  );
+
   if (issueReadState.loadFailed) {
     return (
       <IssueLoadError
         showBackLink={!onDelete}
         leading={leadingAction}
-        trailing={trailingActions}
+        trailing={peekFallbackTrailing}
         onRetry={issueReadState.retry}
         isRetrying={issueReadState.isRetrying}
       />
@@ -3748,7 +4156,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return (
       <IssueDetailSkeleton
         leading={leadingAction}
-        trailing={trailingActions}
+        trailing={peekFallbackTrailing}
         sidebar={!isPeek && desktopSidebarOpen}
         layoutId={layoutId}
         inboxItem={inbox?.item}
@@ -3757,7 +4165,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }
 
   if (!issue) {
-    return <IssueNotFound showBackLink={!onDelete} leading={leadingAction} trailing={trailingActions} />;
+    return <IssueNotFound showBackLink={!onDelete} leading={leadingAction} trailing={peekFallbackTrailing} />;
   }
 
   const requesterName =
@@ -4094,7 +4502,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     parent: parentIssue && (
         <div>
           <IssueSidebarSectionHeader title={t(($) => $.detail.section_parent_issue)} open={parentIssueOpen} onOpenChange={setParentIssueOpen}
-            actions={<IconButton size="icon-xs" label={t(($) => $.actions.remove_parent_issue)} onClick={() => actions.removeParent()}><Unlink /></IconButton>} />
+            actions={
+              <>
+                <IconButton size="icon-xs" label={t(($) => $.detail.task_tree_view)} onClick={() => setTreeOpen(true)}>
+                  <ListTree className="size-3.5" />
+                </IconButton>
+                <IconButton size="icon-xs" label={t(($) => $.actions.remove_parent_issue)} onClick={() => actions.removeParent()}>
+                  <Unlink />
+                </IconButton>
+              </>
+            } />
           <IssueSidebarCollapsible open={parentIssueOpen}><div className="px-2">
             <div className="flex items-center gap-0.5 rounded-md px-2 hover:bg-accent/50 transition-colors group">
               <AppLink
@@ -4179,6 +4596,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // addressed by its task id, which the sidebar's unread link lands on.
   const threadContainsComment = (rootId: string, replies: readonly TimelineEntry[], targetId: string | null | undefined) =>
     !!targetId && (targetId === rootId || replies.some((r) => r.id === targetId));
+  const threadPreservedExemptIds = (rootId: string, replies: readonly TimelineEntry[]) => {
+    if (preservedLatestCommentIds.size === 0) return undefined;
+    if (preservedLatestCommentIds.has(rootId) || replies.some((r) => preservedLatestCommentIds.has(r.id))) {
+      return preservedLatestCommentIds;
+    }
+    return undefined;
+  };
 
   const renderItem = (index: number, item: TimelineItem): React.ReactElement => {
     if (item.kind === "run") {
@@ -4191,10 +4615,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           highlightedId={highlightedId}
           commentProps={reply ? {
             issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: runReplies,
-            currentUserId: user?.id, canModerate: canModerateComments, onReply: submitReply,
+            currentUserId: user?.id, canModerate: canModerateComments, onReply: handleSubmitReply,
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
             onResolveToggle: handleResolveToggle,
+            onUpdateIssue: guest ? undefined : handleCommentUpdateIssue,
             onPinToggle: handlePinToggle,
             onCopyLink: actions.copyCommentLink, onJumpToComment: jumpToComment,
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
@@ -4203,6 +4628,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             expandedHandoffIds: expandedHandoffs, onHandoffExpandChange: handleHandoffExpandChange,
             highlightedCommentId: highlightedId,
             latestCommentId: threadContainsComment(reply.id, runReplies, latestCommentId) ? latestCommentId ?? undefined : undefined,
+            preservedExemptIds: threadPreservedExemptIds(reply.id, runReplies),
             deepLinkTargetId: threadContainsComment(reply.id, runReplies, highlightTargetId) ? highlightTargetId : undefined,
             runs: commentRuns.get(reply.id) ?? EMPTY_COMMENT_RUNS,
             earlierLogs: earlierLogs.get(reply.id),
@@ -4211,23 +4637,25 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       </div>;
     }
     if (item.kind === "handoff-fold-bar") {
+      const groupId = item.commentIds[0] ?? item.id;
       return (
-        <div className="pb-3" id={item.id}>
+        <ResolvedToggleReveal id={`handoff-top:${groupId}`} toggledRef={recentResolvedToggleRef} className="pb-3" domId={item.id}>
           <TopLevelHandoffFoldBar
             summary={item.summary}
-            onExpand={() => handleHandoffExpandChange(item.commentIds, true)}
+            onExpand={() => handleHandoffExpandChange(item.commentIds, true, `handoff-top:${groupId}`)}
           />
-        </div>
+        </ResolvedToggleReveal>
       );
     }
     if (item.kind === "handoff-collapse-bar") {
+      const groupId = item.commentIds[0] ?? item.id;
       return (
-        <div className="pb-2" id={item.id}>
+        <ResolvedToggleReveal id={`handoff-top:${groupId}`} toggledRef={recentResolvedToggleRef} className="pb-2" domId={item.id}>
           <TopLevelHandoffCollapseBar
             summary={item.summary}
-            onCollapse={() => handleHandoffExpandChange(item.commentIds, false)}
+            onCollapse={() => handleHandoffExpandChange(item.commentIds, false, `handoff-top:${groupId}`)}
           />
-        </div>
+        </ResolvedToggleReveal>
       );
     }
     if (item.kind === "resolved-bar") {
@@ -4246,7 +4674,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const cardReplies = timelineView.threadReplies.get(item.id) ?? EMPTY_REPLIES;
       return (
         <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3" domId={`comment-${item.id}`}>
-          <CommentCard
+          <IssuePeekAnchorScope scope={item.id}>
+            <CommentCard
             issueId={id}
             replyScrollParent={scrollContainerEl}
             runs={commentRuns.get(item.id) ?? EMPTY_COMMENT_RUNS}
@@ -4256,7 +4685,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             replies={cardReplies}
             currentUserId={user?.id}
             canModerate={canModerateComments}
-            onReply={submitReply}
+            onReply={handleSubmitReply}
             onReplyAccepted={scrollToTimelineBottom}
             onRetryPendingComment={retryPendingComment}
             onEditPendingComment={editPendingComment}
@@ -4266,6 +4695,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onToggleReaction={handleToggleReaction}
             onCreateSubIssue={guest ? undefined : openCommentSubIssue}
             onResolveToggle={handleResolveToggle}
+            onUpdateIssue={guest ? undefined : handleCommentUpdateIssue}
             onPinToggle={handlePinToggle}
             onCopyLink={actions.copyCommentLink}
             onJumpToComment={jumpToComment}
@@ -4279,8 +4709,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onHandoffExpandChange={handleHandoffExpandChange}
             highlightedCommentId={highlightedId}
             latestCommentId={threadContainsComment(item.id, cardReplies, latestCommentId) ? latestCommentId ?? undefined : undefined}
+            preservedExemptIds={threadPreservedExemptIds(item.id, cardReplies)}
             deepLinkTargetId={threadContainsComment(item.id, cardReplies, highlightTargetId) ? highlightTargetId : undefined}
           />
+          </IssuePeekAnchorScope>
         </ResolvedToggleReveal>
       );
     }
@@ -4313,6 +4745,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         wakeupText={wakeupText}
         events={item.events}
         isTrailing={item.id === lastActivityGroupId}
+        preserveExpanded={preservedTrailingActivityIds.has(item.id)}
         manuallyExpanded={expandedActivityIds.has(item.id)}
         manuallyCollapsed={collapsedActivityIds.has(item.id)}
         showOlder={showOlderActivityIds.has(item.id)}
@@ -4361,9 +4794,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   const titleSizeClass = isPeek ? "text-title-lg font-semibold" : ISSUE_PAGE_TITLE_CLASS;
 
-  // What the header names the issue: the identifier only in a peek, where the
-  // title is right below it; identifier and title on the page.
-  const headerLeafLabel = isPeek ? issue.identifier : `${issue.identifier} ${issue.title}`;
+  const headerLeafLabel = `${issue.identifier} ${issue.title}`;
   const openHeaderMoreMenu = () => pageMenu.rowMenu.setMenu({ open: true, point: null });
   const inboxBar = inbox?.bar({ openMoreMenu: openHeaderMoreMenu, guest });
   const jumpToLatestButton = jumpToLatest.visible ? (
@@ -4375,6 +4806,26 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       animateEnter={jumpToLatest.animateEnter}
     />
   ) : null;
+  const openQuestionDockPill = offscreenOpenQuestion.visible && offscreenOpenQuestion.target ? (() => {
+    const target = offscreenOpenQuestion.target;
+    const askerName = target.actor_name || getActorName(target.actor_type, target.actor_id);
+    const label = offscreenOpenQuestion.count === 1 && askerName
+      ? t(($) => $.comment.question.dock_single, { name: askerName })
+      : t(($) => $.comment.question.dock_count, { count: offscreenOpenQuestion.count });
+    return (
+      <OpenQuestionDockPill
+        key="open-question"
+        direction={offscreenOpenQuestion.direction}
+        label={label}
+        actionLabel={t(($) => $.comment.question.dock_action)}
+        animateEnter={offscreenOpenQuestion.animateEnter}
+        onClick={() => {
+          jumpToLatest.cancel();
+          jumpToOpenQuestion(target.id);
+        }}
+      />
+    );
+  })() : null;
 
   const showHeaderIssueActions = !inbox && !guest && !isPeek && !isMobile && (previewing || !sidebarOpen);
   const showInboxInlineMeta = !!inbox && !guest && !isPeek && !isMobile && !sidebarOpen;
@@ -4433,16 +4884,27 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           leading={leadingAction}
           segments={breadcrumbSegments}
           leaf={
-            inbox ? (
-              // On the Inbox page the H1 title sits directly below the header,
-              // so default to the compact identifier link (opening the full
-              // issue page) and fade the title in only once the H1 has
-              // scrolled completely out of the scroll container.
-              <TooltipHint label={t(($) => $.detail.open_issue_page)} side="bottom">
+            inbox || isPeek ? (
+              // On Inbox and peek surfaces the H1 title sits directly below the
+              // header, so keep the leaf to a compact identifier link that opens
+              // the full issue page (hover background, trailing arrow, tooltip).
+              // Inbox also fades the title in once the H1 has scrolled completely
+              // out of the scroll container.
+              <TooltipHint
+                label={isPeek ? peekOpenFullPageLabel : t(($) => $.detail.open_issue_page)}
+                side="bottom"
+              >
                 <AppLink
                   href={paths.issueDetail(issueRouteRef(issue))}
-                  aria-label={t(($) => $.detail.open_issue_page)}
-                  className="group inline-flex min-w-0 max-w-full overflow-hidden items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent @[28rem]/issue-header:-ml-1.5"
+                  aria-label={
+                    isPeek
+                      ? `${issue.identifier}: ${peekOpenFullPageLabel}`
+                      : t(($) => $.detail.open_issue_page)
+                  }
+                  className={cn(
+                    "group inline-flex min-w-0 max-w-full overflow-hidden items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent",
+                    inbox ? "@[28rem]/issue-header:-ml-1.5" : breadcrumbSegments.length > 0 && "-ml-1.5",
+                  )}
                 >
                   <span
                     className={cn(
@@ -4471,7 +4933,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   </AnimatePresence>
                   <ArrowUpRight
                     aria-hidden="true"
-                    className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 @max-[28rem]/issue-header:hidden"
+                    className={cn(
+                      "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
+                      !isPeek && "@max-[28rem]/issue-header:hidden",
+                    )}
                   />
                 </AppLink>
               </TooltipHint>
@@ -4507,7 +4972,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     onJump={jumpToCollaborator}
                   />
                 )}
-                <IssueQuestionHeaderChip timeline={timeline} onJump={jumpToPinnedComment} />
                 <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
               </div>
             )}
@@ -4584,11 +5048,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
                 tooltipSide="bottom"
                 aria-expanded={sidebarOpen}
-                variant={sidebarOpen ? "secondary" : "ghost"}
-                className={sidebarOpen ? "" : "text-muted-foreground"}
+                data-sidebar-open={sidebarOpen ? "true" : "false"}
+                variant="ghost"
+                className={sidebarOpen ? "text-foreground" : "text-muted-foreground"}
                 onClick={handleToggleSidebar}
               >
-                <PanelRight />
+                <SidebarToggleIcon side="right" open={sidebarOpen} />
               </IconButton>
             )}
             </>
@@ -4799,12 +5264,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               {parentChildIssues.length > 0 && (() => {
                 const done = parentChildIssues.filter((c) => issueBehavesAs(c, "done")).length;
                 return (
-                  <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 shrink-0">
+                  <Badge variant="neutral" size="sm" className="ml-1 gap-1 bg-muted/60">
                     <ProgressRing done={done} total={parentChildIssues.length} size={11} animated={parentChildCountKnown} />
-                    <span className="tabular-nums text-micro font-medium">
+                    <span>
                       {done}/{parentChildIssues.length}
                     </span>
-                  </span>
+                  </Badge>
                 );
               })()}
             </AppLink>
@@ -4859,6 +5324,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 }}
               >
                 {descriptionAnnotations.popup}
+                <IssuePeekAnchorScope scope="description">
                 <div ref={descContentRef} data-comment-content={descriptionSourceId}>
                   {guest ? (
                     <ReadonlyContent
@@ -4938,10 +5404,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   </>
                   )}
                 </div>
+                </IssuePeekAnchorScope>
                 {descStorageRefusal && (
                   <StorageLimitNotice
                     refusal={descStorageRefusal}
                     onDismiss={dismissDescStorageRefusal}
+                    onRetry={(file) => descEditorRef.current?.uploadFile(file)}
                     className="mt-2"
                   />
                 )}
@@ -5009,17 +5477,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   <button
                     type="button"
                     onClick={() => setSubIssuesCollapsed((v) => !v)}
-                    className="flex items-center gap-1.5 text-body font-medium text-foreground hover:text-foreground/80 transition-colors"
+                    className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-body font-medium text-foreground hover:text-foreground/80 transition-colors motion-reduce:transition-none"
                   >
                     <ChevronDown
                       className={cn(
-                        "h-3.5 w-3.5 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                        "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
                         subIssuesCollapsed && "-rotate-90",
                       )}
                     />
                     <span>{t(($) => $.detail.sub_issues_label)}</span>
                   </button>
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5">
+                  <div className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5">
                     <ProgressRing done={doneChildCount} total={childIssues.length} size={11} animated={childCountKnown} />
                     <span className="text-micro text-muted-foreground tabular-nums font-medium">
                       {doneChildCount}/{childIssues.length}
@@ -5045,7 +5513,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       <SystemWakeupChips workspaceId={wsId} issueId={issue.id} issueStatus={issue.status} />
                     </span>
                   )}
-                  <div className="ml-auto flex items-center gap-0.5">
+                  <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors motion-reduce:transition-none"
+                            onClick={() => setTreeOpen(true)}
+                            aria-label={t(($) => $.detail.task_tree_view)}
+                          >
+                            <ListTree className="h-3.5 w-3.5" />
+                          </button>
+                        }
+                      />
+                      <TooltipContent side="bottom">{t(($) => $.detail.task_tree_view)}</TooltipContent>
+                    </Tooltip>
                     <SubIssueDisplayPopover workspaceProperties={activeWorkspaceProperties} />
                     {!guest && <Tooltip>
                       <TooltipTrigger
@@ -5197,25 +5680,18 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       }}
                       className="h-7 gap-1.5 px-2 text-caption text-muted-foreground hover:text-foreground"
                     >
-                      {handoffFoldIndex.foldedNowCount === 0 ? (
-                        <>
-                          <EyeOff className="size-3.5" aria-hidden />
-                          <span>{t(($) => $.comment.handoff_fold.hide_all)}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Eye className="size-3.5" aria-hidden />
-                          <span>
-                            {handoffFoldIndex.foldedNowCount < handoffFoldIndex.allFoldableIds.length
-                              ? t(($) => $.comment.handoff_fold.show_remaining, {
-                                  count: handoffFoldIndex.foldedNowCount,
-                                })
-                              : t(($) => $.comment.handoff_fold.show_all, {
-                                  count: handoffFoldIndex.foldedNowCount,
-                                })}
-                          </span>
-                        </>
-                      )}
+                      <VisibilityToggleIcon visible={handoffFoldIndex.foldedNowCount === 0} className="size-3.5" />
+                      <span>
+                        {handoffFoldIndex.foldedNowCount === 0
+                          ? t(($) => $.comment.handoff_fold.hide_all)
+                          : handoffFoldIndex.foldedNowCount < handoffFoldIndex.allFoldableIds.length
+                            ? t(($) => $.comment.handoff_fold.show_remaining, {
+                                count: handoffFoldIndex.foldedNowCount,
+                              })
+                            : t(($) => $.comment.handoff_fold.show_all, {
+                                count: handoffFoldIndex.foldedNowCount,
+                              })}
+                      </span>
                     </Button>
                   )}
                 {/* A delegated subscription is one the user never opted into
@@ -5397,6 +5873,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <TimelineSkeleton />
               ) : (
                 <ImageThumbnailsProvider enabled={commentImageLayout === "thumbnails"}>
+                  <OpenQuestionVisibilityProvider value={offscreenOpenQuestion.registerCard}>
                   <div ref={virtualTimelineRef} className="mt-4" data-activity-stream={effectiveTimelineFilter === "activity" || undefined}>
                     <Virtuoso
                       key={timelineKey}
@@ -5407,7 +5884,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       increaseViewportBy={timelineOverscan}
                       totalListHeightChanged={handleTimelineHeightChange}
                       rangeChanged={handleTimelineRangeChanged}
-                      computeItemKey={(_i, item) => `${item.kind}:${item.kind === "run" ? item.run.task.id : item.id}`}
+                      computeItemKey={(_i, item) =>
+                        `${item.kind}:${item.kind === "run" ? item.run.task.id : item.kind === "comment" ? stableCommentKey(item.id) : item.id}`
+                      }
                       // Also load-bearing for long threads: keepThreadRowAnchored
                       // corrects after Virtuoso's resize handling in the same frame.
                       skipAnimationFrameInResizeObserver
@@ -5418,6 +5897,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       itemContent={renderItem}
                     />
                   </div>
+                  </OpenQuestionVisibilityProvider>
                 </ImageThumbnailsProvider>
               )
             )}
@@ -5450,11 +5930,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             <div aria-hidden className="grow" />
           ) : (
             <div className="sticky bottom-6 z-10 h-0 max-md:above-chat-launcher">
-              <ComposerDock className="bottom-0" jump={jumpToLatestButton} />
+              <ComposerDock className="bottom-0" question={openQuestionDockPill} jump={jumpToLatestButton} />
             </div>
           )}
           <div
-            ref={composerRef}
+            ref={attachComposer}
             data-issue-composer=""
             data-sticky-composer={stickyComposer || undefined}
             data-comment-images={commentImageLayout}
@@ -5472,14 +5952,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 next keystroke would flush it into the new issue's
                 draft key. */}
             {stickyComposer && (
-              <ComposerDock className="bottom-full mb-3" jump={jumpToLatestButton} />
+              <ComposerDock className="bottom-full mb-3" question={openQuestionDockPill} jump={jumpToLatestButton} />
             )}
             {(desktopPage || !landingChromeHeld) && (
               <ReplyComposer reply={isPeek ? null : imageReply}>
                 <CommentInput
                   key={id}
                   issueId={id}
-                  onSubmit={submitComment}
+                  onSubmit={handleSubmitComment}
                   optimistic
                   onOptimisticSend={() => {
                     imageReply.dismiss.current?.();
@@ -5564,6 +6044,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           onLocate={locateOrigin}
           onCopyLink={copyDeliverableLink}
         />
+        <IssueTreeDialog
+          wsId={wsId}
+          issueId={id}
+          rootIdentifierHint={parentIssue?.identifier ?? issue.identifier}
+          open={treeOpen}
+          onOpenChange={setTreeOpen}
+        />
       </PreviewSequenceProvider>
     </ImageReplyContext>
   );
@@ -5592,31 +6079,39 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     );
   }
 
+  const sidebarOverridden = previewing || sidebarYielded;
+  const sidebarGuard = sidebarOverridden || restoringFromPeek;
   return withPreview(
     <div ref={dock.hostRef} className="group/preview relative flex min-h-0 min-w-0 flex-1">
-      {/* A preview borrows the existing column. Keep the properties scroller
-          mounted and its saved layout untouched, even when originally collapsed. */}
+      {/* A preview or outer issue peek borrows the right slot. Keep the
+          properties scroller mounted and its saved layout untouched, even
+          when originally collapsed. */}
       <ResizablePanelGroup
         orientation="horizontal"
         className={cn(
           "flex-1 min-h-0",
-          previewing && [
+          sidebarOverridden && [
             "[&>[data-right-sidebar-panel]]:flex-[0_0_var(--preview-width)]!",
             "[&>[data-right-sidebar-panel]]:transition-[flex-basis,flex-grow] [&>[data-right-sidebar-panel]]:duration-200 [&>[data-right-sidebar-panel]]:ease-ui-out",
             "motion-reduce:[&>[data-right-sidebar-panel]]:transition-none group-data-[preview-resizing]/preview:[&>[data-right-sidebar-panel]]:transition-none",
           ],
         )}
-        style={previewing ? { "--preview-width": dock.collapsed ? "0px" : dock.width } as React.CSSProperties : undefined}
-        disabled={previewing}
+        style={
+          sidebarOverridden
+            ? ({ "--preview-width": sidebarYielded || dock.collapsed ? "0px" : dock.width } as React.CSSProperties)
+            : undefined
+        }
+        disabled={sidebarGuard}
         defaultLayout={defaultLayout}
-        onLayoutChanged={previewing ? undefined : onLayoutChanged}
+        onLayoutChanged={sidebarGuard ? undefined : onLayoutChanged}
       >
-        {/* While docked the CSS split enforces its own content minimum. A
-            transiently narrow host must not clamp the saved sidebar width. */}
-        <ResizablePanel id="content" minSize={previewing ? 0 : "50%"}>
+        {/* While docked, yielded, or easing back from a peek, keep minSize
+            unlocked so a transiently narrow host never clamps the saved
+            sidebar width. */}
+        <ResizablePanel id="content" minSize={sidebarGuard ? 0 : "50%"}>
           {detailContent}
         </ResizablePanel>
-        <ResizableHandle className={previewing ? "invisible" : undefined} />
+        <ResizableHandle className={sidebarOverridden ? "invisible" : undefined} />
         <ResizablePanel
           id="sidebar"
           {...rightSidebarPanelMotionProps}
@@ -5627,7 +6122,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           collapsible
           groupResizeBehavior="preserve-pixel-size"
           panelRef={sidebarRef}
-          onResize={previewing ? undefined : handleDesktopSidebarResize}
+          onResize={sidebarGuard ? undefined : handleDesktopSidebarResize}
         >
           {/* Sections inset their own bodies and rows, so the panel itself only
               needs a narrow gutter. pt-2.5 centres the first 28px section
@@ -5635,7 +6130,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           <AnimatedRightSidebar
             open={desktopSidebarVisualOpen}
             motionEnabled={desktopSidebarMotionEnabled}
-            className={previewing ? "invisible" : undefined}
+            className={sidebarOverridden ? "invisible" : undefined}
             contentClassName="px-2 pt-2.5 pb-4"
           >
             {sidebarContent}

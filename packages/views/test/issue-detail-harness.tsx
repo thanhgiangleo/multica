@@ -40,6 +40,7 @@ const emptyDraftAttachments = vi.hoisted(() => [] as unknown[]);
 
 vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => mockViewport.isMobile,
+  useIsCompact: () => mockViewport.isMobile,
 }));
 
 // useWorkspaceId() derives from useCurrentWorkspace (relative import inside
@@ -344,6 +345,7 @@ export interface IssueDetailMockApi {
   rerunIssue: Mock;
   listTaskMessages: Mock;
   listChildIssues: Mock;
+  getIssueTree: Mock;
   getChildIssueProgress: Mock;
   getAgentTaskSnapshot: Mock;
   getWorkspaceWorkingAgents: Mock;
@@ -387,6 +389,7 @@ const mockApiObj: IssueDetailMockApi = vi.hoisted(() => ({
   rerunIssue: vi.fn(),
   listTaskMessages: vi.fn().mockResolvedValue([]),
   listChildIssues: vi.fn().mockResolvedValue({ issues: [] }),
+  getIssueTree: vi.fn().mockResolvedValue({ root_id: "issue-1", current_id: "issue-1", nodes: [], truncated: false }),
   getChildIssueProgress: vi.fn().mockResolvedValue({ progress: [] }),
   getAgentTaskSnapshot: vi.fn().mockResolvedValue([]),
   // The sub-issues header chip reads this narrowed to the parent issue.
@@ -571,13 +574,14 @@ const mockVirtualWindow = vi.hoisted(() => ({
 
 vi.mock("react-virtuoso", () => ({
   Virtuoso: forwardRef(function MockVirtuoso(
-    { data, itemContent, computeItemKey, customScrollParent, initialScrollTop, totalListHeightChanged }: {
+    { data, itemContent, computeItemKey, customScrollParent, initialScrollTop, totalListHeightChanged, rangeChanged }: {
       data: unknown[];
       itemContent: (i: number, item: unknown) => unknown;
       computeItemKey: (i: number, item: unknown) => React.Key;
       customScrollParent?: HTMLElement;
       initialScrollTop?: number;
       totalListHeightChanged?: (height: number) => void;
+      rangeChanged?: (range: { startIndex: number; endIndex: number }) => void;
     },
     ref: any,
   ) {
@@ -654,6 +658,11 @@ vi.mock("react-virtuoso", () => ({
     }));
     const start = mockVirtualWindow.enabled ? windowStart : 0;
     const visible = mockVirtualWindow.enabled ? data.slice(start, start + 8) : data;
+    const visibleEnd = visible.length > 0 ? start + visible.length - 1 : -1;
+    useEffect(() => {
+      if (visibleEnd < start) return;
+      rangeChanged?.({ startIndex: start, endIndex: visibleEnd });
+    }, [rangeChanged, start, visibleEnd]);
     return (
       <div data-testid="virtuoso-mock">
         {visible.map((item, i) => (
@@ -866,19 +875,16 @@ export function renderIssueDetailWithHighlight(
   return { ...result, queryClient };
 }
 
-export const highlightedCommentBackgroundClass =
-  "bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]";
+export const COMMENT_HIGHLIGHTED_ATTR = "data-comment-highlighted";
 
-export function hasHighlightedCommentBackground(root: ParentNode | null): boolean {
+export function isCommentHighlighted(el: Element | null): boolean {
+  return el?.getAttribute(COMMENT_HIGHLIGHTED_ATTR) === "true";
+}
+
+export function hasHighlightedComment(root: ParentNode | null): boolean {
   if (!root) return false;
-
-  const elements = root instanceof Element
-    ? [root, ...Array.from(root.querySelectorAll("[class]"))]
-    : Array.from(root.querySelectorAll("[class]"));
-
-  return elements.some(
-    (el) => typeof el.className === "string" && el.className.includes(highlightedCommentBackgroundClass),
-  );
+  if (root instanceof Element && isCommentHighlighted(root)) return true;
+  return root.querySelector(`[${COMMENT_HIGHLIGHTED_ATTR}="true"]`) !== null;
 }
 
 // ---------------------------------------------------------------------------
@@ -909,6 +915,7 @@ export function resetIssueDetailTestState(): void {
   mockApiObj.listIssueReactions.mockResolvedValue([]);
   mockApiObj.listIssueSubscribers.mockResolvedValue([]);
   mockApiObj.listChildIssues.mockResolvedValue({ issues: [] });
+  mockApiObj.getIssueTree.mockResolvedValue({ root_id: "issue-1", current_id: "issue-1", nodes: [], truncated: false });
   mockApiObj.getChildIssueProgress.mockResolvedValue({ progress: [] });
   mockApiObj.listIssueSystemWakeups.mockResolvedValue([]);
   mockApiObj.getAgentTaskSnapshot.mockResolvedValue([]);

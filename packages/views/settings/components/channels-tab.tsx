@@ -14,7 +14,6 @@ import { IntegrationChannelIcon } from "./integration-channel-icon";
 import {
   SETTINGS_ANCHOR_ATTR,
   SettingsCard,
-  SettingsSection,
   SettingsTab,
 } from "./settings-layout";
 import { useZbsChannelEntries, type ZbsChannelIntegration } from "../../zbs/channels"; // zbs
@@ -45,6 +44,15 @@ export interface ChannelEntry {
 const hasActiveInstallation = (data: {
   installations?: { status: string }[];
 }) => data.installations?.some((inst) => inst.status === "active") ?? false;
+
+// Channels where an agent owner (not only a workspace admin) can connect/manage
+// their own agent's bot — mirrors `useMessagingChannels().canManage`.
+const OWNER_OR_ADMIN_CHANNELS = new Set<ChannelIntegration>([
+  "lark",
+  "slack",
+  "dingtalk",
+  "weixin",
+]);
 
 export function ChannelsTab() {
   const { t } = useT("settings");
@@ -103,10 +111,17 @@ export function ChannelsTab() {
               className="flex flex-wrap items-center gap-3 px-4 py-4 scroll-mt-6 transition-colors duration-700 data-[flash=true]:bg-surface-selected"
             >
               <IntegrationChannelIcon channel={id} />
-              <span className="w-24 shrink-0 text-body font-medium">
-                {t(($) => $[channelId].section_title)}
-              </span>
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <div className="min-w-0 shrink-0">
+                <span className="block text-body font-medium leading-5">
+                  {t(($) => $[channelId].section_title)}
+                </span>
+                <span className="block text-caption leading-4 text-muted-foreground">
+                  {OWNER_OR_ADMIN_CHANNELS.has(id)
+                    ? t(($) => $.channels.owner_or_admin)
+                    : t(($) => $.channels.admin_only)}
+                </span>
+              </div>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2.5 gap-y-1 text-right">
                 {query.isError || agentsQuery.isError ? (
                   <span
                     role="alert"
@@ -134,6 +149,10 @@ export function ChannelsTab() {
                       <span className="max-w-32 truncate">{agent.name}</span>
                     </AppLink>
                   ))
+                ) : !query.data?.configured && isAdmin ? (
+                  <span className="text-caption text-muted-foreground">
+                    {t(($) => $.channels.unavailable)}
+                  </span>
                 ) : (
                   <span className="text-caption text-muted-foreground">
                     {t(($) => $.integrations.status_not_connected)}
@@ -154,12 +173,13 @@ export function ChannelsTab() {
                     </Button>
                   </span>
                 ))}
-                {!query.isPending &&
+                {(connectedAgents.length > 0 || orphaned.length > 0) &&
+                !query.isPending &&
                 !query.isError &&
                 !query.data?.configured &&
                 isAdmin ? (
                   <span className="text-caption text-muted-foreground">
-                    {t(($) => $.channels.unavailable)}
+                    · {t(($) => $.channels.unavailable)}
                   </span>
                 ) : null}
               </div>
@@ -212,30 +232,6 @@ export function ChannelsTab() {
           </div>
         ))}
       </SettingsCard>
-      <SettingsSection title={t(($) => $.channels.permissions_title)}>
-        <SettingsCard>
-          <div className="flex flex-wrap justify-between gap-2 px-4 py-3 text-caption">
-            <span>
-              {t(($) => $.lark.section_title)},{" "}
-              {t(($) => $.slack.section_title)},{" "}
-              {t(($) => $.dingtalk.section_title)}
-            </span>
-            <span className="text-muted-foreground">
-              {t(($) => $.channels.owner_or_admin)}
-            </span>
-          </div>
-          <div className="flex flex-wrap justify-between gap-2 px-4 py-3 text-caption">
-            <span>
-              {t(($) => $.wecom.section_title)},{" "}
-              {t(($) => $.telegram.section_title)},{" "}
-              {t(($) => $.weixin.section_title)}
-            </span>
-            <span className="text-muted-foreground">
-              {t(($) => $.channels.admin_only)}
-            </span>
-          </div>
-        </SettingsCard>
-      </SettingsSection>
       <ChannelConnectDialog
         key={connecting ?? "closed"}
         agents={agents}
