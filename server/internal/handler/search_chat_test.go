@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -101,12 +102,19 @@ func TestSearchChatMessages_FindsAcrossSessionsAndSkipsHiddenKinds(t *testing.T)
 	agentID := createHandlerTestAgent(t, "ChatSearchAgent", []byte("[]"))
 	olderSession := createHandlerTestChatSession(t, agentID)
 	newerSession := createHandlerTestChatSession(t, agentID)
+	// A project's main chat lives in the Workbench, not on the Chats page, so
+	// a hit there would open nothing.
+	mainSession := createHandlerTestChatSession(t, agentID)
+	if _, err := testPool.Exec(context.Background(), `UPDATE chat_session SET is_project_main = TRUE WHERE id = $1`, mainSession); err != nil {
+		t.Fatalf("mark project main: %v", err)
+	}
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 
 	// A token unique to this test so unrelated rows in the shared test DB
 	// cannot widen the result set.
 	const token = "zqchatsearchprobe"
 
+	insertChatMessageRole(t, mainSession, "user", token+" in the workbench", "message", false, base.Add(4*time.Second))
 	insertChatMessageRole(t, olderSession, "user", "the "+token+" rollout plan", "message", false, base)
 	insertChatMessageRole(t, olderSession, "user", "/issue "+token+" hidden command", "channel_command", false, base.Add(time.Second))
 	insertChatMessageRole(t, newerSession, "assistant", token+" is ready", "message", false, base.Add(2*time.Second))

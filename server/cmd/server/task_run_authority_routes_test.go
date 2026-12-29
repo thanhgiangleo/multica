@@ -361,11 +361,32 @@ func TestTaskRunCannotReadItsRuntimeOwnersChats(t *testing.T) {
 	})
 	db.Insert(t, "task_message", dbfx.Cols{"task_id": chatTask, "seq": 1, "type": "text", "content": "owner's private chat reply"})
 
+	// zbs: a run reads only the chat it belongs to, so the control is a run
+	// bound to this session rather than any owner-triggered run.
+	bound := func(originator string) string {
+		return mintInboxTaskToken(t, db, db.Task(t, f.agentA, dbfx.Cols{
+			"runtime_id": f.runtimeID, "status": "running", "chat_session_id": session,
+			"originator_user_id": originator, "accountable_user_id": originator,
+		}), f.agentA)
+	}
+	human, err := generateTestJWT(db.UserID, "owner@example.test", "Owner")
+	if err != nil {
+		t.Fatalf("generate JWT: %v", err)
+	}
+
 	messages := "/api/tasks/" + chatTask + "/messages"
-	f.want(t, "member-triggered run reading the owner's chat transcript",
-		f.call(t, f.byMember, http.MethodGet, messages, nil), http.StatusNotFound)
-	if rec := f.call(t, f.byOwner, http.MethodGet, messages, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "private chat reply") {
-		t.Errorf("owner-triggered control: status %d, want 200 with the transcript: %s", rec.Code, rec.Body)
+	for name, token := range map[string]string{
+		"member-triggered run":                   f.byMember,
+		"member-triggered run bound to the chat": bound(f.memberB),
+		"owner-triggered run outside this chat":  f.byOwner,
+	} {
+		f.want(t, name+" reading the owner's chat transcript",
+			f.call(t, token, http.MethodGet, messages, nil), http.StatusForbidden)
+	}
+	for name, token := range map[string]string{"the owner": human, "owner-triggered run bound to the chat": bound(db.UserID)} {
+		if rec := f.call(t, token, http.MethodGet, messages, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "private chat reply") {
+			t.Errorf("control %s: status %d, want 200 with the transcript: %s", name, rec.Code, rec.Body)
+		}
 	}
 
 	resultFor := func(token string) any {
@@ -385,14 +406,16 @@ func TestTaskRunCannotReadItsRuntimeOwnersChats(t *testing.T) {
 				return task.Result
 			}
 		}
-		t.Fatal("the chat task is missing from the agent's task list")
 		return nil
 	}
-	if result := resultFor(f.byMember); result != nil {
-		t.Errorf("member-triggered run sees the owner's chat reply in the task list: %v", result)
+	// zbs: machine credentials never see chat tasks in the agent's task list.
+	for name, token := range map[string]string{"member-triggered": f.byMember, "owner-triggered": f.byOwner} {
+		if result := resultFor(token); result != nil {
+			t.Errorf("%s run sees the owner's chat reply in the task list: %v", name, result)
+		}
 	}
-	if result := resultFor(f.byOwner); result == nil {
-		t.Error("owner-triggered control: the owner's own chat reply is redacted")
+	if result := resultFor(human); result == nil {
+		t.Error("control: the owner no longer sees their own chat reply")
 	}
 }
 
@@ -452,7 +475,7 @@ func TestEveryIntegrationRouteRefusesTaskTokens(t *testing.T) {
 		return strings.HasPrefix(pattern, "/api/integrations/composio/")
 	})
 	params := map[string]string{"id": f.db.WorkspaceID}
-	for _, name := range []string{"installationId", "sessionId", "loginId", "conversationId"} {
+	for _, name := range []string{"installationId", "sessionId", "loginId", "conversationId", "inviteId", "shadowUserId"} {
 		params[name] = uuid.NewString()
 	}
 	for _, route := range routes {

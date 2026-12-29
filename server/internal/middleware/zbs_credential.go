@@ -14,7 +14,7 @@ import (
 
 // rejectShadowCredential checks the current account on every credential path
 // that has not already verified it: a PAT cache hit carries that verdict (see
-// auth.PATCache.Get) and skips this lookup. Production always wires queries;
+// auth.PATCache.GetEntry) and skips this lookup. Production always wires queries;
 // nil occurs only in parser-only tests that have no database.
 //
 // It fails closed: the request is never authenticated without a positive

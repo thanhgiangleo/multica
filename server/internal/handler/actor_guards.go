@@ -44,7 +44,7 @@ func isMachineCredentialActor(r *http.Request) bool {
 	switch r.Header.Get("X-Actor-Source") {
 	// zbs: cloud node PATs are machine credentials too; ZBS guest/chat
 	// endpoints must keep rejecting them at the handler backstop.
-	case "task_token", "cloud_pat":
+	case "task_token", "cloud_pat", "mcp":
 		return true
 	default:
 		return false

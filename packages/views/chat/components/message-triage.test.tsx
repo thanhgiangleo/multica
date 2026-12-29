@@ -42,10 +42,6 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
   return {
     ...actual,
     useQuery: () => ({ data: queryData.current }),
-    useInfiniteQuery: () => ({
-      data: messagesData.current,
-      fetchNextPage: messagesQuery.fetchNextPage,
-    }),
   };
 });
 
@@ -60,6 +56,7 @@ vi.mock("@multica/core/chat/mutations", () => ({
   useHandleAllOpenChatMessages: () => ({ mutate: mutate.handleAll, isPending: false }),
 }));
 
+import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
 import type { ChatMessage } from "@multica/core/types";
 import {
   ChatTriageBar,
@@ -91,6 +88,14 @@ function reply(id: string, content: string): ChatMessage {
     content,
     created_at: "2026-11-26T09:00:00Z",
   } as ChatMessage;
+}
+
+function messageSource() {
+  return {
+    pages: messagesData.current?.pages as ChatAnnotationPagesSource["pages"],
+    hasNextPage: Boolean(messagesData.current?.pages.at(-1)?.has_more),
+    fetchNextPage: messagesQuery.fetchNextPage,
+  };
 }
 
 beforeEach(() => {
@@ -172,13 +177,13 @@ describe("decision markers", () => {
 describe("session-level triage", () => {
   it("hides the bar when nothing is outstanding", () => {
     queryData.current = { states: [], open_count: 0 };
-    renderWithI18n(<ChatTriageBar sessionId="s1" />);
+    renderWithI18n(<ChatTriageBar source={messageSource()} sessionId="s1" />);
     expect(screen.queryByText(enChat.window.triage_handle_all)).not.toBeInTheDocument();
   });
 
   it("shows the outstanding count and discharges it all", () => {
     queryData.current = { states: [flaggedRow()], open_count: 1 };
-    renderWithI18n(<ChatTriageBar sessionId="s1" />);
+    renderWithI18n(<ChatTriageBar source={messageSource()} sessionId="s1" />);
     fireEvent.click(screen.getByRole("button", { name: enChat.window.triage_handle_all }));
     expect(mutate.handleAll).toHaveBeenCalledWith("s1");
   });
@@ -201,8 +206,8 @@ describe("session-level triage", () => {
       return <span data-testid="target">{target?.messageId ?? "none"}</span>;
     }
     renderWithI18n(
-      <ChatTriageJumpProvider>
-        <ChatTriageBar sessionId="s1" />
+      <ChatTriageJumpProvider source={messageSource()}>
+        <ChatTriageBar source={messageSource()} sessionId="s1" />
         <Target />
       </ChatTriageJumpProvider>,
     );
@@ -222,8 +227,8 @@ describe("session-level triage", () => {
     queryData.current = { states: [flaggedRow()], open_count: 1 };
     messagesData.current = { pages: [{ messages: [] }] };
     renderWithI18n(
-      <ChatTriageJumpProvider>
-        <ChatTriageBar sessionId="s1" />
+      <ChatTriageJumpProvider source={messageSource()}>
+        <ChatTriageBar source={messageSource()} sessionId="s1" />
       </ChatTriageJumpProvider>,
     );
 
@@ -255,8 +260,8 @@ describe("session-level triage", () => {
       return <span data-testid="target">{target?.messageId ?? "none"}</span>;
     }
     renderWithI18n(
-      <ChatTriageJumpProvider sessionId="s1">
-        <ChatTriageBar sessionId="s1" />
+      <ChatTriageJumpProvider source={messageSource()} sessionId="s1">
+        <ChatTriageBar source={messageSource()} sessionId="s1" />
         <Target />
       </ChatTriageJumpProvider>,
     );
@@ -275,8 +280,8 @@ describe("session-level triage", () => {
       pages: [{ messages: [], limit: 50, has_more: false, next_cursor: null }],
     };
     renderWithI18n(
-      <ChatTriageJumpProvider sessionId="s1">
-        <ChatTriageBar sessionId="s1" />
+      <ChatTriageJumpProvider source={messageSource()} sessionId="s1">
+        <ChatTriageBar source={messageSource()} sessionId="s1" />
       </ChatTriageJumpProvider>,
     );
 
@@ -303,8 +308,8 @@ describe("session-level triage", () => {
     };
     messagesQuery.fetchNextPage.mockRejectedValue(new Error("network down"));
     renderWithI18n(
-      <ChatTriageJumpProvider sessionId="s1">
-        <ChatTriageBar sessionId="s1" />
+      <ChatTriageJumpProvider source={messageSource()} sessionId="s1">
+        <ChatTriageBar source={messageSource()} sessionId="s1" />
       </ChatTriageJumpProvider>,
     );
 
@@ -337,8 +342,8 @@ describe("session-level triage", () => {
       return <span data-testid="target">{target?.messageId ?? "none"}</span>;
     }
     const view = renderWithI18n(
-      <ChatTriageJumpProvider sessionId="s1">
-        <ChatTriageBar sessionId="s1" />
+      <ChatTriageJumpProvider source={messageSource()} sessionId="s1">
+        <ChatTriageBar source={messageSource()} sessionId="s1" />
         <Target />
       </ChatTriageJumpProvider>,
     );
@@ -348,7 +353,7 @@ describe("session-level triage", () => {
     await waitFor(() => expect(messagesQuery.fetchNextPage).toHaveBeenCalled());
 
     view.rerender(
-      <ChatTriageJumpProvider sessionId="s2">
+      <ChatTriageJumpProvider source={messageSource()} sessionId="s2">
         <Target />
       </ChatTriageJumpProvider>,
     );

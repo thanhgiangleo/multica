@@ -92,6 +92,7 @@ function AgentChannelContact({
 
 export function AgentChannelsSection({ agent }: { agent: Agent }) {
   const { t } = useT("settings");
+  const { t: tAgents } = useT("agents");
   const { queries, connections, canManage, available, isAdmin } =
     useMessagingChannels();
   const wsId = useWorkspaceId();
@@ -141,7 +142,7 @@ export function AgentChannelsSection({ agent }: { agent: Agent }) {
         action={
           canAdd ? (
             <ObjectSectionAction icon={Plus} onClick={() => setOpen(true)}>
-              {t(($) => $.channels.add)}
+              {tAgents(($) => $.sections.add)}
             </ObjectSectionAction>
           ) : undefined
         }
@@ -162,11 +163,10 @@ export function AgentChannelsSection({ agent }: { agent: Agent }) {
               />
             ))}
           </div>
-        ) : canAdd ? (
-          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-            <Plus />
-            {t(($) => $.channels.add)}
-          </Button>
+        ) : failed.length === 0 ? (
+          <p className="text-body text-muted-foreground">
+            {t(($) => $.channels.empty)}
+          </p>
         ) : null}
         {failed.map((id) => (
           <div

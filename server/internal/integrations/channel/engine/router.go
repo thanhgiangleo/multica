@@ -221,7 +221,8 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 	// while every title test stays green. lark and telegram are today's only
 	// enriching adapters and both comply: lark maps the decoder's
 	// pre-enrichment CommandBody, telegram the cleaned instruction captured
-	// before enrichWithQuotedMessage.
+	// before enrichWithQuotedMessage (or the file's placeholder when it came
+	// without a caption).
 	if msg.CommandText == "" {
 		msg.CommandText = msg.Text
 	}
@@ -478,13 +479,19 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			var beforeCommit func(context.Context, pgx.Tx, db.ChatSession) error
 			if persistStartedMessage && !msg.SkipAgentRun {
 				prepared, prepareErr := r.prepareStartedRun(ctx, inst, identity)
-				if prepareErr != nil {
+				switch {
+				case errors.Is(prepareErr, service.ErrChatTaskAgentNoRuntime), errors.Is(prepareErr, service.ErrChatTaskAgentArchived):
+					// Not a failure: redelivering the message cannot help. Start the
+					// Chat without a task and let the debounced trigger below tell the
+					// sender, as for any other message to an unavailable agent.
+				case prepareErr != nil:
 					return Result{}, finalizeRelease, prepareErr
-				}
-				beforeCommit = func(ctx context.Context, tx pgx.Tx, session db.ChatSession) error {
-					var enqueueErr error
-					startedTask, enqueueErr = r.enqueuePreparedStartedRun(ctx, tx, session, inst, identity, prepared)
-					return enqueueErr
+				default:
+					beforeCommit = func(ctx context.Context, tx pgx.Tx, session db.ChatSession) error {
+						var enqueueErr error
+						startedTask, enqueueErr = r.enqueuePreparedStartedRun(ctx, tx, session, inst, identity, prepared)
+						return enqueueErr
+					}
 				}
 			}
 			started, err = set.Session.StartSession(ctx, StartSessionParams{
@@ -929,6 +936,7 @@ func (r *Router) resolveAndBindMedia(set ResolverSet, inst ResolvedInstallation,
 		Body:                 resolved.Text,
 		MediaRefs:            resolved.MediaRefs,
 		UploaderType:         uploaderType,
+		PersistBody:          resolveRemote && resolved.Text != msg.Text,
 	})
 	if bindErr == nil && bindRes.InitialTitle != "" && r.lifecycle != nil {
 		creatorID := identity.UserID
