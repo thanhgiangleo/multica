@@ -280,3 +280,23 @@ describe("ChatThinkingStream", () => {
     expect(codeEls[2]?.textContent).toBe("python3 - <<'PY'");
   });
 });
+
+describe("ChatThinkingStream model chip", () => {
+  const route = { model: "openai/cc/claude-sonnet-5-5", thinking: "high", fallback: false, source: "reported" };
+  const view = (status: "running" | "queued") =>
+    wrap(
+      <ChatThinkingStream
+        foldKey="task-chip"
+        items={[]}
+        pendingTask={{ task_id: "task-chip", status, model_route: route }}
+        availability="online"
+        isStreaming
+        isActivePhase
+      />,
+    );
+
+  it("shows the reported model and thinking while the task is running", () => {
+    render(view("running"));
+    expect(screen.getByText("claude-sonnet-5-5 · high")).toBeInTheDocument();
+  });
+});
