@@ -606,7 +606,8 @@ export function ChatMessageList({
   const renderItemsRef = useRef(renderItems);
   renderItemsRef.current = renderItems;
   useEffect(() => {
-    if (!jumpTarget || jumpTarget.nonce === consumedJumpNonce.current) return;
+    // Wait until the list has revealed the rows withheld during its opening scroll.
+    if (!active || !hasReachedLiveEnd || !jumpTarget || jumpTarget.nonce === consumedJumpNonce.current) return;
     const { messageId, nonce } = jumpTarget;
     disengage();
     const retries = [0, 120, 320];
@@ -616,9 +617,13 @@ export function ChatMessageList({
       const index = renderItemsRef.current.findIndex(
         (item) => item.kind === "message" && item.message.id === messageId,
       );
-      if (index !== -1) {
+      const virtuoso = virtuosoRef.current;
+      if (index !== -1 && virtuoso) {
         consumedJumpNonce.current = nonce;
-        virtuosoRef.current?.scrollToIndex({ index, align: "center", behavior: "smooth" });
+        runExplicitScroll(() => {
+          // Prepend corrections can interrupt a smooth scroll to an older page.
+          virtuoso.scrollToIndex({ index, align: "center", behavior: "auto" });
+        });
         setFlashMessageId(messageId);
         return;
       }
@@ -634,7 +639,7 @@ export function ChatMessageList({
     return () => {
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [jumpTarget, disengage, t]);
+  }, [active, hasReachedLiveEnd, jumpTarget, disengage, runExplicitScroll, t]);
   useEffect(() => {
     if (!flashMessageId) return;
     const timer = window.setTimeout(() => setFlashMessageId(null), 2000);
