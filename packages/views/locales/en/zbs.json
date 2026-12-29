@@ -216,7 +216,7 @@
     "kind_human": "Human",
     "kind_script": "Script",
     "lane_script": "no AI",
-    "lane_human": "approval, decision",
+    "lane_human": "approval",
     "note": "Description",
     "label": "Arrow label in",
     "return_label": "Return arrow label",

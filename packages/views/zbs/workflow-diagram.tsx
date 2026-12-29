@@ -10,7 +10,7 @@ import {
   actualModel, durationSeconds, formatDuration, layout, modelMismatch, taskState, type StepState,
 } from "./workflow-model";
 
-const GUTTER = 116;
+const GUTTER = 132;
 const COLUMN = 152;
 const WIDTH = 132;
 const LANE = 132;
@@ -80,7 +80,7 @@ export function WorkflowDiagram({ steps, runs, asked, modelOf, agentName, select
     const forward = previous.map((from, i) => ({
       key: `${from.column}-${from.row}-${to.column}-${to.row}`,
       d: `M${left(from.column) + WIDTH} ${top(from.row) + HEIGHT / 2} H${elbow} V${y2} H${x2 - 1}`,
-      live, back: false, label: i === 0 ? to.step.label : "", x: elbow, y: y2 - 6,
+      live, back: false, label: i === 0 ? to.step.label : "", x: x2 + WIDTH / 2, y: top(to.row) - 3,
     }));
     // Work goes back to the last agent that had it, past any script or approval.
     const earlier = nodes.filter((from) => from.column < to.column);
@@ -91,7 +91,7 @@ export function WorkflowDiagram({ steps, runs, asked, modelOf, agentName, select
     return [...forward, {
       key: `back-${to.column}-${to.row}`,
       d: `M${left(to.column) + 24} ${top(to.row) + HEIGHT} V${bottom} H${left(target.column) + WIDTH - 24} V${top(target.row) + HEIGHT + 1}`,
-      live: false, back: true, label: to.step.return_label, x: elbow, y: bottom - 3,
+      live: false, back: true, label: to.step.return_label, x: left(to.column) + WIDTH / 2, y: bottom + 2,
     }];
   });
 
@@ -107,7 +107,7 @@ export function WorkflowDiagram({ steps, runs, asked, modelOf, agentName, select
             <div className="flex h-full flex-col justify-center px-3" style={{ width: GUTTER }}>
               <span className="text-body font-semibold">{kindLabel[lane.kind]}</span>
               <span className="truncate font-mono text-caption text-muted-foreground" title={lane.model}>
-                {lane.kind === "agent" ? lane.model : lane.kind === "script" ? t(($) => $.workflow.lane_script) : t(($) => $.workflow.lane_human)}
+                {lane.kind === "agent" ? lane.model.slice(lane.model.lastIndexOf("/") + 1) : lane.kind === "script" ? t(($) => $.workflow.lane_script) : t(($) => $.workflow.lane_human)}
               </span>
             </div>
           </div>
@@ -133,7 +133,7 @@ export function WorkflowDiagram({ steps, runs, asked, modelOf, agentName, select
                 {edge.live && <animate attributeName="stroke-dashoffset" from="20" to="0" dur="0.8s" repeatCount="indefinite" />}
               </path>
               {edge.label && (
-                <text x={edge.x} y={edge.y} textAnchor="middle" className="fill-foreground text-caption">{edge.label}</text>
+                <text x={edge.x} y={edge.y} textAnchor="middle" paintOrder="stroke" strokeWidth="4" className="fill-foreground stroke-card text-caption font-medium">{edge.label}</text>
               )}
             </g>
           ))}
