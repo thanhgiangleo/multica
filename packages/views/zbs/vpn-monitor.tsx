@@ -136,13 +136,13 @@ export function VPNMonitorPage() {
             <span className={cn("relative size-2.5 rounded-full", old ? "bg-muted-foreground" : (LAMP[target.state] ?? "bg-muted-foreground"))} />
           </span>
           <span className="truncate font-mono font-medium" title={target.label}>{who}</span>
+        </p>
+        <p className={cn("flex items-center justify-between gap-1 text-caption", !old && down ? "text-destructive" : "text-muted-foreground")}>
           {target.signal && (
-            <span className={cn("ml-auto shrink-0 rounded-full px-1.5 text-caption font-semibold", target.signal === "live" ? "bg-success-soft text-success" : "bg-warning-soft text-warning")}>
+            <span className={cn("shrink-0 rounded-full px-1.5 text-caption font-semibold", target.signal === "live" ? "bg-success-soft text-success" : "bg-warning-soft text-warning")}>
               {target.signal === "live" ? t(($) => $.vpn_monitor.live) : t(($) => $.vpn_monitor.lost)}
             </span>
           )}
-        </p>
-        <p className={cn("flex items-center justify-between gap-1 text-caption", !old && down ? "text-destructive" : "text-muted-foreground")}>
           <span className={cn("truncate", up && !old && "sr-only", target.signal === "lost" && "sr-only")}>
             {old ? t(($) => $.vpn_monitor.last_known, { state: stateLabel(target.state) }) : stateLabel(target.state)}
           </span>
