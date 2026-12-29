@@ -115,7 +115,8 @@ export type ActivityEvent = { id: string; at: string; kind: WorkflowStep["kind"]
 );
 
 export function plainText(markdown: string) {
-  return markdown.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[#>\s-]+|[*`]/gm, "").trim();
+  const flat = markdown.replace(/^\s*\|?[\s:|-]*-{3}[\s:|-]*$\n?/gm, "").replace(/^\s*\||\|\s*$/gm, "").replace(/\s*\|\s*/g, " · ");
+  return flat.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[#>\s-]+|[*`]/gm, "").trim();
 }
 
 /** What happened on an issue, oldest first: each agent run with what it wrote, and what people and the system did. */

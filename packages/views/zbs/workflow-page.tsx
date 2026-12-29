@@ -164,7 +164,8 @@ export function WorkflowPage() {
               ))}
             </dl>
             {latest && (
-              <p className="line-clamp-3 rounded-md bg-muted px-3 py-2 text-body">
+              <div className="rounded-md bg-muted px-3 py-2">
+                <p className="line-clamp-3 text-body">
                 <span className="font-semibold">
                   {t(($) => $.workflow.latest, {
                     who: latest.type === "run" ? agentName(latest.run.agent_id) : latest.kind === "human" ? memberName(latest.actorId) : agentName(latest.actorId),
@@ -173,6 +174,7 @@ export function WorkflowPage() {
                 </span>{" "}
                 {latest.type === "run" ? latest.output : latest.type === "comment" ? latest.text : ""}
               </p>
+              </div>
             )}
             {steps.length > 0 && (
               <div className="space-y-1">
