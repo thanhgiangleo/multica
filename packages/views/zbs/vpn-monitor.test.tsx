@@ -22,6 +22,7 @@ function renderBoard(age: number) {
     targets: [
       { label: "Lab/edge-01", owner: "alice", group: "Lab", engine: "OpenVPN 2", state: "connected" },
       { label: "edge-02", group: "Lab", engine: "OpenVPN 3", state: "disconnected" },
+      { label: "edge-03", group: "Lab", engine: "OpenVPN 3", state: "connected", signal: "live" },
     ],
   } });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -36,8 +37,8 @@ describe("VPN monitor board", () => {
 
   it("counts machines and lists disconnected ones first", async () => {
     renderBoard(30);
-    expect(await screen.findByTestId("vpn-count-connected")).toHaveTextContent("1");
-    expect(screen.getByTestId("vpn-count-total")).toHaveTextContent("2");
+    expect(await screen.findByTestId("vpn-count-connected")).toHaveTextContent("2");
+    expect(screen.getByTestId("vpn-count-total")).toHaveTextContent("3");
     expect(screen.getByRole("region", { name: "Needs attention" })).toHaveTextContent("edge-02");
     expect(screen.getByRole("region", { name: "Lab" })).toHaveTextContent(/alice.*edge-01/);
   });
@@ -46,5 +47,6 @@ describe("VPN monitor board", () => {
     renderBoard(3600);
     expect(await screen.findByText(/Unknown now \(last: VPN connected\)/)).toBeInTheDocument();
     expect(screen.getByText(/could not scan node-b/)).toBeInTheDocument();
+    expect(screen.getByText("Live").closest("li")).not.toHaveTextContent("Unknown now");
   });
 });

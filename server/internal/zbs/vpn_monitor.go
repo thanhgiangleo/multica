@@ -31,6 +31,8 @@ type vpnMonitorTarget struct {
 	Owner  string `json:"owner"`
 	Engine string `json:"engine"`
 	State  string `json:"state"`
+	// Signal is empty for scanned machines, else "live" or "lost".
+	Signal string `json:"signal,omitempty"`
 }
 
 type fleetVPNTarget struct {
@@ -151,7 +153,9 @@ func (h *Handler) GetVPNMonitor(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireProjectVisible(w, r, workspace.String(), projectID) {
 		return
 	}
+	snap := readVPNMonitorSnapshot(path)
+	applyVPNHeartbeats(snap, vpnHeartbeatTokens(path))
 	handler.WriteJSON(w, http.StatusOK, struct {
 		Snapshot *vpnMonitorSnapshot `json:"snapshot"`
-	}{readVPNMonitorSnapshot(path)})
+	}{snap})
 }

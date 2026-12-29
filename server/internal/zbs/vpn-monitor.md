@@ -13,4 +13,8 @@ Mount a read-only snapshot directory (not the single file, since the scanner rep
 
 The board polls every 15 seconds while open in the foreground. Source freshness is limited by the scanner schedule, not the poll interval. The fleet feed reports connection status; it does not establish whether a separate legacy monitor process is running or what its configured interval is. These fields are intentionally not inferred.
 
+## Live heartbeats (optional)
+
+A machine can report itself through `vpn-heartbeat/agent.c`, which keeps one WebSocket open to `/api/zbs/vpn-heartbeat`. Put `heartbeat-tokens.json` beside the snapshot, mapping the SHA-256 hex of each machine's random token to its target label. A listed machine shows its own report ("live") or "no signal" after 16 seconds of silence, never the older scan result. Reports are held in memory on one backend replica.
+
 After enabling, check the owner can open VPN Monitor from the rail and see the measurement timestamp. Verify the timestamp advances after the next scanner pass. Verify an unrelated private project and a second account cannot obtain the data, including by direct API access. To disable, remove the VPN Monitor settings and the mount from the backend deployment.

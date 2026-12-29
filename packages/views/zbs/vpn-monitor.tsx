@@ -95,7 +95,8 @@ export function VPNMonitorPage() {
   const { t } = useT("zbs");
   const workspace = useWorkspaceId();
   const user = useAuthStore((s) => s.user?.id);
-  const monitor = useQuery({ ...vpnMonitorOptions(workspace, user), refetchInterval: 15_000 });
+  const monitor = useQuery({ ...vpnMonitorOptions(workspace, user), refetchInterval: (query) =>
+    query.state.data?.snapshot?.targets.some((x) => x.signal) ? 3_000 : 15_000 });
   const board = useRef<HTMLDivElement>(null);
   const now = useNow();
   const snapshot = monitor.isError ? null : (monitor.data?.snapshot ?? null);
@@ -118,25 +119,32 @@ export function VPNMonitorPage() {
     const name = target.label.startsWith(`${target.group}/`) ? target.label.slice(target.group.length + 1) : target.label;
     const who = target.owner || name;
     const machine = who === name ? "" : name;
+    // A reporting machine stays current even when the fleet scan is old.
+    const old = stale && !target.signal;
     return (
       <li
         key={target.label}
         className={cn(
           "min-w-0 rounded-xl border px-3 py-2",
-          stale ? "bg-muted opacity-70" : (TILE[target.state] ?? "border-dashed bg-muted"),
-          !stale && changed.has(target.label) && "ring-2 ring-warning",
+          old ? "bg-muted opacity-70" : (TILE[target.state] ?? "border-dashed bg-muted"),
+          !old && changed.has(target.label) && "ring-2 ring-warning",
         )}
       >
         <p className="flex items-center gap-2">
           <span aria-hidden="true" className="relative flex size-2.5 shrink-0">
-            {!stale && down && <span className="absolute inset-0 rounded-full bg-destructive opacity-60 motion-safe:animate-ping" />}
-            <span className={cn("relative size-2.5 rounded-full", stale ? "bg-muted-foreground" : (LAMP[target.state] ?? "bg-muted-foreground"))} />
+            {!old && down && <span className="absolute inset-0 rounded-full bg-destructive opacity-60 motion-safe:animate-ping" />}
+            <span className={cn("relative size-2.5 rounded-full", old ? "bg-muted-foreground" : (LAMP[target.state] ?? "bg-muted-foreground"))} />
           </span>
           <span className="truncate font-mono font-medium" title={target.label}>{who}</span>
+          {target.signal && (
+            <span className={cn("ml-auto shrink-0 rounded-full px-1.5 text-caption font-semibold", target.signal === "live" ? "bg-success-soft text-success" : "bg-warning-soft text-warning")}>
+              {target.signal === "live" ? t(($) => $.vpn_monitor.live) : t(($) => $.vpn_monitor.lost)}
+            </span>
+          )}
         </p>
-        <p className={cn("flex items-center justify-between gap-1 text-caption", !stale && down ? "text-destructive" : "text-muted-foreground")}>
-          <span className={cn("truncate", up && !stale && "sr-only")}>
-            {stale ? t(($) => $.vpn_monitor.last_known, { state: stateLabel(target.state) }) : stateLabel(target.state)}
+        <p className={cn("flex items-center justify-between gap-1 text-caption", !old && down ? "text-destructive" : "text-muted-foreground")}>
+          <span className={cn("truncate", up && !old && "sr-only", target.signal === "lost" && "sr-only")}>
+            {old ? t(($) => $.vpn_monitor.last_known, { state: stateLabel(target.state) }) : stateLabel(target.state)}
           </span>
           <span className="ml-auto shrink-0 text-muted-foreground">
             {machine && <span className="font-mono">{machine} · </span>}{target.engine}
