@@ -566,14 +566,14 @@ export function ChatTriageHeaderChip({ sessionId }: { sessionId: string | null |
 }
 
 /**
- * Left rail on a flagged reply: a 2px amber edge on the row, so the reply is
+ * Left rail on a flagged reply: a 2px amber edge in the gutter beside the row, so the reply is
  * findable while scrolling past it without reading a word.
  */
 export function TriageRail() {
   return (
     <span
       aria-hidden="true"
-      className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-warning"
+      className="absolute inset-y-1.5 -left-3 w-0.5 rounded-full bg-warning"
     />
   );
 }
