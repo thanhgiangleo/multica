@@ -15,7 +15,8 @@
     "settings": "Settings",
     "views": "Views",
     "docs": "Docs",
-    "terminal": "Terminal"
+    "terminal": "Terminal",
+    "monitor": "VPN"
   },
   "tab": {
     "issue": "Issue",
@@ -137,7 +138,8 @@
     "workspace_meta_one": "{{slug}} · {{count}} member",
     "workspace_meta_other": "{{slug}} · {{count}} members",
     "docs": "Docs",
-    "terminal": "Terminal"
+    "terminal": "Terminal",
+    "monitor": "VPN"
   },
   "bottom_bar": {
     "label": "Status bar",

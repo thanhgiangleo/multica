@@ -15,7 +15,8 @@
     "settings": "Ajustes",
     "views": "Vistas",
     "docs": "Documentos",
-    "terminal": "Terminal"
+    "terminal": "Terminal",
+    "monitor": "VPN"
   },
   "tab": {
     "issue": "Tarea",
@@ -137,7 +138,8 @@
     "workspace_meta_one": "{{slug}} · {{count}} miembro",
     "workspace_meta_other": "{{slug}} · {{count}} miembros",
     "docs": "Docs",
-    "terminal": "Terminal"
+    "terminal": "Terminal",
+    "monitor": "VPN"
   },
   "bottom_bar": {
     "label": "Barra de estado",

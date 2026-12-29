@@ -32,6 +32,7 @@ import { useInboxSnoozeWake } from "@multica/core/inbox/use-snooze-wake";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { resolveRailOrder, useRailOrderStore } from "@multica/core/navigation";
 import { useCurrentMember, useIsGuest } from "@multica/core/permissions";
+import { useVPNMonitorAvailable } from "../zbs/vpn-monitor";
 import type { ShortcutActionId } from "@multica/core/shortcuts";
 import {
   RAIL_SPACES,
@@ -440,9 +441,13 @@ export function AppRail({
   const setOrder = useRailOrderStore((s) => s.setOrder);
   const { role } = useCurrentMember(wsId ?? "");
   // The terminal is owner-only; the server enforces it, this hides the entry.
+  // The fork's VPN monitor likewise answers only its configured viewer.
+  const monitorAvailable = useVPNMonitorAvailable(guest ? undefined : wsId);
   const order = useMemo(
-    () => resolveRailOrder(savedOrder).filter((id) => id !== "terminal" || role === "owner"),
-    [savedOrder, role],
+    () => resolveRailOrder(savedOrder).filter(
+      (id) => (id !== "terminal" || role === "owner") && (id !== "monitor" || monitorAvailable),
+    ),
+    [savedOrder, role, monitorAvailable],
   );
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const { arm: armClickGuard, release: releaseClickGuard } = useDragClickGuard();
@@ -493,6 +498,12 @@ export function AppRail({
       icon: routeIconForPath(p.terminal()),
       label: t(($) => $.rail.terminal),
       fullLabel: t(($) => $.nav.terminal),
+    },
+    monitor: {
+      href: p.monitor(),
+      icon: routeIconForPath(p.monitor()),
+      label: t(($) => $.rail.monitor),
+      fullLabel: t(($) => $.nav.monitor),
     },
     autopilots: {
       href: p.autopilots(),

@@ -28,7 +28,6 @@ import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { ProjectInsights } from "./project-insights";
 import { ProjectPropertiesPanel } from "./project-properties";
 import { ProjectActivityPage } from "./project-activity";
-import { VPN_MONITOR_TAB, VPNMonitorPanel, useVPNMonitor, useVPNMonitorTitle, vpnMonitorDenied } from "../../zbs/vpn-monitor";
 import { getIssueSurfaceViewStore } from "@multica/core/issues/stores";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { ProjectOverviewBody, ProjectOverviewHeader, ProjectTabs } from "./project-overview";
@@ -315,15 +314,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // Overview / Issues. An explicit ?tab= wins and is remembered; otherwise the
   // project opens on the tab this person last left it on.
   const tabParam = router.searchParams.get("tab");
-  const vpnTitle = useVPNMonitorTitle();
-  const vpnMonitor = useVPNMonitor(wsId, guest ? undefined : project, userId, tabParam === VPN_MONITOR_TAB);
-  const vpnAvailable = !guest && !vpnMonitorDenied(vpnMonitor.error) && vpnMonitor.data !== undefined && project?.visibility === "private" && project.lead_id === userId;
-  const showVPN = tabParam === VPN_MONITOR_TAB && vpnAvailable;
-  const openVPN = () => {
-    const params = new URLSearchParams(router.searchParams);
-    params.set("tab", VPN_MONITOR_TAB);
-    router.replace(`${router.pathname}?${params.toString()}`);
-  };
   const rememberedTab = useProjectTabStore((s) => s.lastTab[projectId]);
   const rememberTab = useProjectTabStore((s) => s.remember);
   const tab: ProjectTab = isProjectTab(tabParam)
@@ -506,22 +496,10 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // Preserve direct `?tab=activity` links and the workbench Activity menu item
   // by rendering the full ProjectActivityPage with a one-click return to Chat.
   const showActivityOverride = canOpenWorkbench && tabParam === "activity";
-  const showWorkbench = canOpenWorkbench && !showActivityOverride && !showVPN;
+  const showWorkbench = canOpenWorkbench && !showActivityOverride;
 
   const projectMenu = (
     <>
-      {vpnAvailable && !showVPN && (
-        <DropdownMenuItem onClick={openVPN}>
-          <Activity className="h-3.5 w-3.5" />
-          {vpnTitle}
-        </DropdownMenuItem>
-      )}
-      {showVPN && canOpenWorkbench && (
-        <DropdownMenuItem onClick={handleReturnToWorkbench}>
-          <MessageSquare className="h-3.5 w-3.5" />
-          {tChat(($) => $.page.title)}
-        </DropdownMenuItem>
-      )}
       {!guest && (
         <DropdownMenuItem
           onClick={() =>
@@ -674,21 +652,12 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   );
 
   const projectTabs = (
-    <ProjectTabs
-      tab={showVPN ? VPN_MONITOR_TAB : tab}
-      onTabChange={handleTabChange}
-      issueCount={project.issue_count}
-      extraTab={vpnAvailable ? {
-        value: VPN_MONITOR_TAB,
-        label: vpnTitle,
-        onSelect: openVPN,
-      } : undefined}
-    />
+    <ProjectTabs tab={tab} onTabChange={handleTabChange} issueCount={project.issue_count} />
   );
 
   const detailContent = (
     <div ref={rightSidebarShortcutTargetRef} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      {showVPN || tab !== "issues" ? (
+      {tab !== "issues" ? (
         <>
           <ProjectOverviewHeader
             project={project}
@@ -702,7 +671,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
               <ArchivedProjectNotice project={project} readOnly={guest} />
             </div>
           )}
-          {showVPN ? <VPNMonitorPanel monitor={vpnMonitor} /> : tab === "overview" ? (
+          {tab === "overview" ? (
             <ProjectOverviewBody
               project={project}
               onUpdate={handleUpdateField}

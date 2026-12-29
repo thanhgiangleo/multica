@@ -1,9 +1,11 @@
 {
   "vpn_monitor": {
     "title": "VPN Monitor",
-    "last_measurement": "Last fleet measurement: {{at}}",
-    "unavailable": "unavailable",
-    "refresh": "Refresh",
+    "total": "Machines",
+    "attention": "Needs attention",
+    "changes": "Changes since you opened the board",
+    "fullscreen": "Full screen",
+    "timing": "Measured {{at}} ({{age}} ago) · next scan in about {{next}}",
     "stale": "No recent measurement. Current status is unknown; last known states are shown.",
     "last_known": "Unknown now (last: {{state}})",
     "incomplete": "Incomplete: could not scan {{sources}}. Machines from there are missing below.",

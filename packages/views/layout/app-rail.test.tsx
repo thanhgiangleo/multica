@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   chatSessions: [] as { id: string; unread_count?: number }[],
   chat: { activeSessionId: null as string | null, isOpen: false },
   stuck: [] as unknown[],
+  monitor: true,
   role: "owner" as "owner" | "member",
   desktop: false,
   markAllInboxRead: vi.fn(),
@@ -99,6 +100,7 @@ vi.mock("../common/use-app-foreground", () => ({
 vi.mock("./panels/team-status", () => ({
   useTeamAgentStatus: () => ({ stuck: state.stuck }),
 }));
+vi.mock("../zbs/vpn-monitor", () => ({ useVPNMonitorAvailable: () => state.monitor }));
 vi.mock("./rail-workspaces", () => ({ RailWorkspaces: () => null }));
 vi.mock("./help-launcher", () => ({ HelpLauncher: () => null }));
 vi.mock("./account-menu", () => ({ AccountMenu: () => null }));
@@ -154,6 +156,7 @@ beforeEach(() => {
   state.pathname = "/acme/issues";
   state.search = "";
   state.role = "owner";
+    state.monitor = true;
   state.guest = false;
   state.inboxItems = undefined;
   state.appForeground = true;
@@ -184,17 +187,24 @@ describe("AppRail global actions", () => {
 describe("AppRail order", () => {
   it("lists the spaces in the default order", () => {
     renderRail();
-    expect(railOrder()).toEqual(["work", "docs", "team", "chat", "autopilots", "terminal"]);
+    expect(railOrder()).toEqual(["work", "docs", "team", "chat", "autopilots", "terminal", "monitor"]);
   });
 
   it("hides the owner-only Terminal space from other roles", () => {
     state.role = "member";
+    state.monitor = false;
     renderRail();
     expect(railOrder()).toEqual(["work", "docs", "team", "chat", "autopilots"]);
   });
 
+  it("hides the VPN monitor when the server does not offer it", () => {
+    state.monitor = false;
+    renderRail();
+    expect(railOrder()).not.toContain("monitor");
+  });
+
   it("follows the saved order", () => {
-    const order = ["chat", "work", "docs", "team", "autopilots", "terminal"] as const;
+    const order = ["chat", "work", "docs", "team", "autopilots", "terminal", "monitor"] as const;
     useRailOrderStore.getState().setOrder(order);
     renderRail();
     expect(railOrder()).toEqual(order);

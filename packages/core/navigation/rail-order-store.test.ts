@@ -11,11 +11,11 @@ describe("resolveRailOrder", () => {
   it("inserts Docs into a saved layout from before Docs existed", () => {
     expect(
       resolveRailOrder(["chat", "inbox", "work", "team", "autopilots", "terminal"]),
-    ).toEqual(["chat", "work", "docs", "team", "autopilots", "terminal"]);
+    ).toEqual(["chat", "work", "docs", "team", "autopilots", "terminal", "monitor"]);
   });
 
   it("keeps a saved order", () => {
-    const saved = ["chat", "work", "docs", "team", "autopilots", "terminal"];
+    const saved = ["chat", "work", "docs", "team", "autopilots", "terminal", "monitor"];
     expect(resolveRailOrder(saved)).toEqual(saved);
   });
 
@@ -32,13 +32,13 @@ describe("resolveRailOrder", () => {
         "autopilots",
         "terminal",
       ]),
-    ).toEqual(["chat", "work", "docs", "team", "autopilots", "terminal"]);
+    ).toEqual(["chat", "work", "docs", "team", "autopilots", "terminal", "monitor"]);
   });
 
   it("drops the retired Inbox space from an order saved before it moved into Work", () => {
     expect(
       resolveRailOrder(["chat", "inbox", "work", "docs", "team", "autopilots", "terminal"]),
-    ).toEqual(["chat", "work", "docs", "team", "autopilots", "terminal"]);
+    ).toEqual(["chat", "work", "docs", "team", "autopilots", "terminal", "monitor"]);
   });
 
   it("puts a space missing from the saved order after its default neighbour", () => {
@@ -46,6 +46,7 @@ describe("resolveRailOrder", () => {
       "chat",
       "autopilots",
       "terminal",
+      "monitor",
       "work",
       "docs",
       "team",
@@ -57,6 +58,7 @@ describe("resolveRailOrder", () => {
       "team",
       "autopilots",
       "terminal",
+      "monitor",
     ]);
   });
 });
@@ -67,7 +69,7 @@ describe("useRailOrderStore", () => {
   });
 
   it("saves a custom order", () => {
-    const order = ["chat", "work", "docs", "team", "autopilots", "terminal"] as const;
+    const order = ["chat", "work", "docs", "team", "autopilots", "terminal", "monitor"] as const;
     useRailOrderStore.getState().setOrder(order);
     expect(useRailOrderStore.getState().order).toEqual(order);
   });

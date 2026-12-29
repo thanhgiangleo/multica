@@ -15,7 +15,8 @@
     "settings": "Paramètres",
     "views": "Vues",
     "docs": "Documents",
-    "terminal": "Terminal"
+    "terminal": "Terminal",
+    "monitor": "VPN"
   },
   "tab": {
     "issue": "Tâche",
@@ -137,7 +138,8 @@
     "workspace_meta_one": "{{slug}} · {{count}} membre",
     "workspace_meta_other": "{{slug}} · {{count}} membres",
     "docs": "Docs",
-    "terminal": "Terminal"
+    "terminal": "Terminal",
+    "monitor": "VPN"
   },
   "bottom_bar": {
     "label": "Barre d'état",

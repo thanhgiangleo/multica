@@ -20,9 +20,9 @@ type vpnMonitorScope struct {
 	workspace, project, owner uuid.UUID
 }
 
-func (s vpnMonitorScope) permits(workspace, project, user string) bool {
+func (s vpnMonitorScope) permits(workspace, user string) bool {
 	return s.workspace != uuid.Nil && s.project != uuid.Nil && s.owner != uuid.Nil &&
-		s.workspace.String() == workspace && s.project.String() == project && s.owner.String() == user
+		s.workspace.String() == workspace && s.owner.String() == user
 }
 
 type vpnMonitorTarget struct {
@@ -134,7 +134,7 @@ func (h *Handler) GetVPNMonitor(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !filepath.IsAbs(path) || !scope.permits(chi.URLParam(r, "id"), chi.URLParam(r, "projectId"), user) {
+	if !filepath.IsAbs(path) || !scope.permits(chi.URLParam(r, "id"), user) {
 		handler.WriteError(w, http.StatusNotFound, "not found")
 		return
 	}

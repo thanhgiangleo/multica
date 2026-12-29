@@ -21,7 +21,6 @@ const mocks = vi.hoisted(() => ({
   copyTextAndHtml: vi.fn(),
   deleteProject: vi.fn(),
   getProject: vi.fn(),
-  zbsRequest: vi.fn(),
   getProjectMembers: vi.fn(),
   getProjectSubscription: vi.fn(),
   setProjectSubscription: vi.fn(),
@@ -394,9 +393,7 @@ beforeEach(() => {
   mocks.getProjectMembers.mockReset().mockResolvedValue({ members: [], manager_id: null });
   mocks.getProjectSubscription.mockReset().mockResolvedValue(false);
   mocks.setProjectSubscription.mockReset().mockImplementation(async (_id: string, subscribed: boolean) => subscribed);
-  mocks.zbsRequest.mockReset().mockResolvedValue({ snapshot: null });
   setApiInstance({
-    zbsRequest: mocks.zbsRequest,
     deleteProject: mocks.deleteProject,
     getProject: mocks.getProject,
     getProjectMembers: mocks.getProjectMembers,
@@ -517,47 +514,6 @@ describe("ProjectDetail lead permissions", () => {
     expect(screen.getByRole("button", { name: "No lead" })).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: "No lead" }));
     expect(screen.getByPlaceholderText("Assign lead...")).toBeInTheDocument();
-  });
-});
-
-describe("VPN Monitor project tab", () => {
-  it("renders fleet data on a direct tab link for the configured private project", async () => {
-    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
-      ...PROJECT, visibility: "private", lead_id: "user-1",
-    });
-    mocks.zbsRequest.mockResolvedValue({ snapshot: {
-      measured_at: new Date().toISOString(),
-      age_seconds: 30,
-      incomplete: [],
-      targets: [{ label: "edge-01", group: "Lab", engine: "OpenVPN 2", state: "connected" }],
-    } });
-    renderProjectDetail("tab=vpn-monitor");
-    expect(await screen.findByRole("tab", { name: "VPN Monitor", selected: true })).toBeInTheDocument();
-    expect(screen.getByText("edge-01")).toBeInTheDocument();
-    expect(screen.getByText("VPN connected")).toBeInTheDocument();
-  });
-
-  it("does not present old or partial data as current", async () => {
-    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
-      ...PROJECT, visibility: "private", lead_id: "user-1",
-    });
-    mocks.zbsRequest.mockResolvedValue({ snapshot: {
-      measured_at: new Date().toISOString(),
-      age_seconds: 3600,
-      incomplete: ["node-b"],
-      targets: [{ label: "edge-01", group: "Lab", engine: "OpenVPN 2", state: "connected" }],
-    } });
-    renderProjectDetail("tab=vpn-monitor");
-    expect(await screen.findByText("Unknown now (last: VPN connected)")).toBeInTheDocument();
-    expect(screen.queryByText("VPN connected")).not.toBeInTheDocument();
-    expect(screen.getByText(/could not scan node-b/)).toBeInTheDocument();
-  });
-
-  it("does not load VPN data for a regular project", async () => {
-    renderProjectDetail("tab=vpn-monitor");
-    await screen.findByRole("tab", { name: "Overview" });
-    expect(screen.queryByRole("tab", { name: "VPN Monitor" })).not.toBeInTheDocument();
-    expect(mocks.zbsRequest).not.toHaveBeenCalled();
   });
 });
 

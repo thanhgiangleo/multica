@@ -2,6 +2,7 @@ import { lazy, useLayoutEffect } from "react";
 import { createMemoryRouter, Outlet, useLocation } from "react-router-dom";
 import type { RouteObject } from "react-router-dom";
 import { TerminalPage } from "@multica/views/terminal";
+import { VPNMonitorPage } from "@multica/views/zbs/vpn-monitor";
 import { WorkspaceRouteLayout } from "./components/workspace-route-layout";
 import { DesktopRouteErrorPage } from "./components/route-error-page";
 import { IssueViewUrlSync } from "./platform/issue-view-tabs";
@@ -136,6 +137,7 @@ export const appRoutes: RouteObject[] = [
             ),
           },
           { path: "terminal", element: <TerminalPage /> },
+          { path: "monitor", element: <VPNMonitorPage /> },
           { path: "runtimes", element: <DesktopRuntimesPage /> },
           { path: "runtimes/:id", element: <RuntimeDetailPage /> },
           {

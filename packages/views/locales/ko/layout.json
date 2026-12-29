@@ -15,7 +15,8 @@
     "settings": "설정",
     "views": "뷰",
     "docs": "문서",
-    "terminal": "터미널"
+    "terminal": "터미널",
+    "monitor": "VPN"
   },
   "tab": {
     "issue": "태스크",
@@ -134,7 +135,8 @@
     "copy_workspace_link": "작업 공간 링크 복사",
     "workspace_meta_other": "{{slug}} · 멤버 {{count}}명",
     "docs": "문서",
-    "terminal": "터미널"
+    "terminal": "터미널",
+    "monitor": "VPN"
   },
   "bottom_bar": {
     "label": "상태 표시줄",

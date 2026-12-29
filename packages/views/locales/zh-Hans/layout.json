@@ -15,7 +15,8 @@
     "settings": "设置",
     "views": "视图",
     "docs": "知识库",
-    "terminal": "终端"
+    "terminal": "终端",
+    "monitor": "VPN"
   },
   "tab": {
     "issue": "任务",
@@ -134,7 +135,8 @@
     "copy_workspace_link": "复制工作区链接",
     "workspace_meta_other": "{{slug}} · {{count}} 位成员",
     "docs": "知识库",
-    "terminal": "终端"
+    "terminal": "终端",
+    "monitor": "VPN"
   },
   "bottom_bar": {
     "label": "状态栏",

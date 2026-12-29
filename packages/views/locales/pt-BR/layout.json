@@ -15,7 +15,8 @@
     "settings": "Configurações",
     "views": "Visualizações",
     "docs": "Documentos",
-    "terminal": "Terminal"
+    "terminal": "Terminal",
+    "monitor": "VPN"
   },
   "tab": {
     "issue": "Tarefa",
@@ -137,7 +138,8 @@
     "workspace_meta_one": "{{slug}} · {{count}} membro",
     "workspace_meta_other": "{{slug}} · {{count}} membros",
     "docs": "Docs",
-    "terminal": "Terminal"
+    "terminal": "Terminal",
+    "monitor": "VPN"
   },
   "bottom_bar": {
     "label": "Barra de status",

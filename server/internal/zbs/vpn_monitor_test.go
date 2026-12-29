@@ -16,13 +16,11 @@ import (
 
 func TestVPNMonitorScope(t *testing.T) {
 	s := vpnMonitorScope{workspace: uuid.New(), project: uuid.New(), owner: uuid.New()}
-	ws, proj, owner := s.workspace.String(), s.project.String(), s.owner.String()
-	if !s.permits(ws, proj, owner) || s.permits(ws, proj, "") || s.permits(ws, proj, uuid.NewString()) ||
-		s.permits(ws, uuid.NewString(), owner) || s.permits(uuid.NewString(), proj, owner) {
+	ws, owner := s.workspace.String(), s.owner.String()
+	if !s.permits(ws, owner) || s.permits(ws, "") || s.permits(ws, uuid.NewString()) || s.permits(uuid.NewString(), owner) {
 		t.Fatal("unexpected scope decision")
 	}
-	off := vpnMonitorScope{}
-	if off.permits(uuid.Nil.String(), uuid.Nil.String(), uuid.Nil.String()) {
+	if (vpnMonitorScope{}).permits(uuid.Nil.String(), uuid.Nil.String()) {
 		t.Fatal("unconfigured scope must deny")
 	}
 }
@@ -47,16 +45,15 @@ func TestVPNMonitorAccess(t *testing.T) {
 		Register(r, testZBSHandler, testHandler.Queries)
 	})
 	for _, tc := range []struct {
-		name, user, project, source string
-		status                      int
+		name, user, source string
+		status             int
 	}{
-		{"owner", testUserID, project, "", http.StatusOK},
-		{"other admin", other, project, "", http.StatusNotFound},
-		{"wrong project", testUserID, uuid.NewString(), "", http.StatusNotFound},
-		{"machine credential", testUserID, project, "task_token", http.StatusForbidden},
+		{"owner", testUserID, "", http.StatusOK},
+		{"other admin", other, "", http.StatusNotFound},
+		{"machine credential", testUserID, "task_token", http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/workspaces/"+testWorkspaceID+"/zbs/projects/"+tc.project+"/vpn-monitor", nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/workspaces/"+testWorkspaceID+"/zbs/vpn-monitor", nil)
 			req.Header.Set("X-User-ID", tc.user)
 			req.Header.Set("X-Actor-Source", tc.source)
 			rec := httptest.NewRecorder()

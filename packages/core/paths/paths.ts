@@ -104,6 +104,7 @@ function workspaceScoped(slug: string) {
     myAgents: () => `${ws}/my-issues?scope=${MY_AGENTS_SCOPE}`,
     views: () => `${ws}/views`,
     terminal: () => `${ws}/terminal`,
+    monitor: () => `${ws}/monitor`,
     runtimes: () => `${ws}/runtimes`,
     runtimeDetail: (id: string) => `${ws}/runtimes/${encode(id)}`,
     runtimeSettings: (machineId: string, runtimeId: string) =>

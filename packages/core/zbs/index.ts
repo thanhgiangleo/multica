@@ -6,4 +6,4 @@ export * from "./telegram-guests/queries";
 export * from "./telegram-guests/mutations";
 export { agentAllowsGuests } from "./guests";
 export { zbsRealtimeHandlers } from "./realtime";
-export { getVPNMonitor } from "./vpn-monitor";
+export { getVPNMonitor, vpnMonitorOptions, type VPNMonitorSnapshot } from "./vpn-monitor";
