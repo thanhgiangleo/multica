@@ -1,6 +1,6 @@
 # ZBS VPN Monitor
 
-This fork-only rail page is disabled unless configured on the backend. It does not run probes or modify the scanner or VPN. It reads the scanner's atomically replaced Fleet Watch JSON and returns only the measurement timestamp and age, the names of sources that could not be scanned, and the target label, group, engine, and connection state.
+This fork-only rail page is disabled unless configured on the backend. It does not run probes or modify the scanner or VPN. It reads the scanner's atomically replaced Fleet Watch JSON and returns only the measurement timestamp and age, the names of sources that could not be scanned, and the target label, owner username, group, engine, and connection state.
 
 Configure the backend with:
 

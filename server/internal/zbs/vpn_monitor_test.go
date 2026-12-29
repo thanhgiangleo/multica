@@ -74,7 +74,7 @@ func TestVPNMonitorSnapshot(t *testing.T) {
 		t.Fatal("missing snapshot should be unavailable")
 	}
 	input := `{"vpn":{"generated_at":"2026-01-01T00:00:00Z","coverage_errors":{"node-b":"private detail"},"targets":[
-		{"label":"a","platform":"lab","status":"ok","host":"example.invalid","sessions":[{"path":"private-session"}],"before":{"connected":1}},
+		{"label":"a","owner":"alice","platform":"lab","status":"ok","host":"example.invalid","sessions":[{"path":"private-session"}],"before":{"connected":1}},
 		{"label":"b","platform":"lab","status":"ok","before":{"connected":0},"openvpn2_company":{"LoadState":"loaded","ActiveState":"active","tun_up":false}},
 		{"label":"c","platform":"lab","status":"skipped","before":{"connected":1}},
 		{"label":"d","platform":"lab","status":"ok","openvpn2_company":{"LoadState":"loaded","ActiveState":"active"}},
@@ -91,6 +91,9 @@ func TestVPNMonitorSnapshot(t *testing.T) {
 		if got := snap.Targets[i].State; got != want {
 			t.Errorf("target %d: got %s, want %s", i, got, want)
 		}
+	}
+	if snap.Targets[0].Owner != "alice" {
+		t.Fatalf("owner not projected: %+v", snap.Targets[0])
 	}
 	if len(snap.Incomplete) != 1 || snap.Incomplete[0] != "node-b" || snap.AgeSeconds <= 0 {
 		t.Fatalf("unexpected coverage or age: %+v", snap)

@@ -8,7 +8,7 @@ const schema = z.object({
     measured_at: z.iso.datetime({ offset: true }),
     age_seconds: z.number(),
     incomplete: z.array(z.string()),
-    targets: z.array(z.object({ label: z.string(), group: z.string(), engine: z.string(), state: z.string() })),
+    targets: z.array(z.object({ label: z.string(), group: z.string(), owner: z.string().optional(), engine: z.string(), state: z.string() })),
   }).nullable(),
 });
 

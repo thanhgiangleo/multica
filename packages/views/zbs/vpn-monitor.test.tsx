@@ -20,7 +20,7 @@ function renderBoard(age: number) {
     age_seconds: age,
     incomplete: age > 600 ? ["node-b"] : [],
     targets: [
-      { label: "edge-01", group: "Lab", engine: "OpenVPN 2", state: "connected" },
+      { label: "Lab/edge-01", owner: "alice", group: "Lab", engine: "OpenVPN 2", state: "connected" },
       { label: "edge-02", group: "Lab", engine: "OpenVPN 3", state: "disconnected" },
     ],
   } });
@@ -39,6 +39,7 @@ describe("VPN monitor board", () => {
     expect(await screen.findByTestId("vpn-count-connected")).toHaveTextContent("1");
     expect(screen.getByTestId("vpn-count-total")).toHaveTextContent("2");
     expect(screen.getByRole("region", { name: "Needs attention" })).toHaveTextContent("edge-02");
+    expect(screen.getByRole("region", { name: "Lab" })).toHaveTextContent(/alice.*edge-01/);
   });
 
   it("does not present old or partial data as current", async () => {

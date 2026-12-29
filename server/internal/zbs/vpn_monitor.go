@@ -28,11 +28,13 @@ func (s vpnMonitorScope) permits(workspace, user string) bool {
 type vpnMonitorTarget struct {
 	Label  string `json:"label"`
 	Group  string `json:"group"`
+	Owner  string `json:"owner"`
 	Engine string `json:"engine"`
 	State  string `json:"state"`
 }
 
 type fleetVPNTarget struct {
+	Owner    string `json:"owner"`
 	Label    string `json:"label"`
 	Platform string `json:"platform"`
 	Status   string `json:"status"`
@@ -50,7 +52,7 @@ type fleetVPNTarget struct {
 }
 
 func (t fleetVPNTarget) project() vpnMonitorTarget {
-	row := vpnMonitorTarget{Label: t.Label, Group: t.Platform, Engine: "Unknown", State: "unmeasured"}
+	row := vpnMonitorTarget{Label: t.Label, Group: t.Platform, Owner: t.Owner, Engine: "Unknown", State: "unmeasured"}
 	if t.Status != "ok" {
 		return row
 	}

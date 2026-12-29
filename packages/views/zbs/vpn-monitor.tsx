@@ -11,7 +11,7 @@ import { PageHeader } from "../layout/page-header";
 import { useT } from "../i18n";
 
 type Target = VPNMonitorSnapshot["targets"][number];
-type Change = { at: string; label: string; state: string };
+type Change = { at: string; label: string; owner?: string; state: string };
 
 const SCAN_SECONDS = 5 * 60;
 // Past nine minutes a five-minute scan was missed.
@@ -82,7 +82,7 @@ function useChanges(snapshot: VPNMonitorSnapshot | null) {
     for (const target of snapshot.targets) {
       const before = previous.current.get(target.label);
       if (before && before !== target.state) {
-        found.push({ at: snapshot.measured_at, label: target.label, state: target.state });
+        found.push({ at: snapshot.measured_at, label: target.label, owner: target.owner, state: target.state });
       }
       previous.current.set(target.label, target.state);
     }
@@ -116,6 +116,8 @@ export function VPNMonitorPage() {
     const up = target.state === "connected";
     const down = target.state === "disconnected";
     const name = target.label.startsWith(`${target.group}/`) ? target.label.slice(target.group.length + 1) : target.label;
+    const who = target.owner || name;
+    const machine = who === name ? "" : name;
     return (
       <li
         key={target.label}
@@ -130,13 +132,15 @@ export function VPNMonitorPage() {
             {!stale && down && <span className="absolute inset-0 rounded-full bg-destructive opacity-60 motion-safe:animate-ping" />}
             <span className={cn("relative size-2.5 rounded-full", stale ? "bg-muted-foreground" : (LAMP[target.state] ?? "bg-muted-foreground"))} />
           </span>
-          <span className="truncate font-mono font-medium" title={target.label}>{name}</span>
+          <span className="truncate font-mono font-medium" title={target.label}>{who}</span>
         </p>
         <p className={cn("flex items-center justify-between gap-1 text-caption", !stale && down ? "text-destructive" : "text-muted-foreground")}>
           <span className={cn("truncate", up && !stale && "sr-only")}>
             {stale ? t(($) => $.vpn_monitor.last_known, { state: stateLabel(target.state) }) : stateLabel(target.state)}
           </span>
-          <span className="ml-auto shrink-0 text-muted-foreground">{target.engine}</span>
+          <span className="ml-auto shrink-0 text-muted-foreground">
+            {machine && <span className="font-mono">{machine} · </span>}{target.engine}
+          </span>
         </p>
       </li>
     );
@@ -245,7 +249,7 @@ export function VPNMonitorPage() {
                 <h2 className="text-body font-semibold">{t(($) => $.vpn_monitor.changes)}</h2>
                 <ul className="font-mono text-caption">
                   {changes.map((c) => (
-                    <li key={`${c.at}-${c.label}`}>{new Date(c.at).toLocaleTimeString()} · {c.label} → {stateLabel(c.state)}</li>
+                    <li key={`${c.at}-${c.label}`}>{new Date(c.at).toLocaleTimeString()} · {c.owner ? `${c.owner} (${c.label})` : c.label} → {stateLabel(c.state)}</li>
                   ))}
                 </ul>
               </section>
