@@ -1138,6 +1138,11 @@ func (c *Client) handleFrame(raw []byte) {
 		}
 	case "ping":
 		c.sendJSON(map[string]string{"type": "pong"})
+	case "auth":
+		// The connection is already authenticated (by cookie). A client that
+		// also holds a stored token sends this frame and stays "connecting"
+		// until it is acknowledged. The frame's token is not used.
+		c.sendJSON(map[string]string{"type": "auth_ack"})
 	default:
 		// Unknown frame — ignore silently for forward compat.
 		slog.Debug("ws inbound: unknown frame", "type", f.Type, "user_id", c.userID)
