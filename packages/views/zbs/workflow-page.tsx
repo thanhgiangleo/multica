@@ -185,7 +185,7 @@ export function WorkflowPage() {
           aria-pressed={chosen?.agent_id === step.agent_id}
           onClick={() => setSelected(step.agent_id)}
           className={cn(
-            "w-56 shrink-0 space-y-1 rounded-2xl border p-3 text-left shadow-surface",
+            "flex w-56 shrink-0 flex-col justify-start gap-1 rounded-2xl border p-3 text-left shadow-surface",
             NODE[state],
             chosen?.agent_id === step.agent_id && "outline-2 outline-offset-2 outline-ring",
           )}
@@ -220,8 +220,8 @@ export function WorkflowPage() {
     const n = tokens(task);
     const cost = (task.usage ?? []).reduce((sum, u) => sum + estimateCost(u), 0);
     return (
-      <tr key={task.id} className="border-t align-top">
-        <td className="whitespace-nowrap py-1.5 pr-3 tabular-nums">{new Date(task.created_at).toLocaleString()}</td>
+      <tr key={task.id} className="border-t align-top [&>td]:py-1.5">
+        <td className="whitespace-nowrap pr-3 tabular-nums">{new Date(task.created_at).toLocaleString()}</td>
         <td className="pr-3">{a?.step_name || agentName(task.agent_id)}</td>
         <td className="pr-3">
           <span className="whitespace-nowrap">{stateLabel(taskState(task.status))}</span>
@@ -300,7 +300,7 @@ export function WorkflowPage() {
           )}
         </section>
         {chosen && canEdit && (
-          <section className="grid gap-3 rounded-2xl border bg-card p-4 shadow-surface md:grid-cols-4" aria-label={t(($) => $.workflow.step_settings)}>
+          <section className="grid items-start gap-3 rounded-2xl border bg-card p-4 shadow-surface md:grid-cols-4" aria-label={t(($) => $.workflow.step_settings)}>
             <label className="space-y-1">
               <span className="text-caption text-muted-foreground">{t(($) => $.workflow.step_name)}</span>
               <Input value={chosen.name} maxLength={80} onChange={(e) => patchStep(chosen.agent_id, { name: e.target.value })} />
@@ -322,7 +322,7 @@ export function WorkflowPage() {
                 {["low", "medium", "high"].map((level) => <option key={level} value={level}>{level}</option>)}
               </select>
             </label>
-            <div className="flex items-end gap-2">
+            <div className="flex items-center gap-2 self-center">
               <Button size="sm" variant="outline" disabled={steps[0]?.agent_id === chosen.agent_id} onClick={() => move(steps.indexOf(chosen), -1)}>←</Button>
               <Button size="sm" variant="outline" disabled={steps.at(-1)?.agent_id === chosen.agent_id} onClick={() => move(steps.indexOf(chosen), 1)}>→</Button>
               <Button size="sm" variant="ghost" onClick={() => change(steps.filter((s) => s.agent_id !== chosen.agent_id))}>{t(($) => $.workflow.remove)}</Button>
