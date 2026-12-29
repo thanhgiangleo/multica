@@ -2,7 +2,6 @@
   "vpn_monitor": {
     "title": "VPN Monitor",
     "total": "Machines",
-    "attention": "Needs attention",
     "changes": "Changes since you opened the board",
     "fullscreen": "Full screen",
     "timing": "Measured {{at}} ({{age}} ago) · next scan in about {{next}}",

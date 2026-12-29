@@ -220,26 +220,8 @@ export function VPNMonitorPage() {
               </div>
             </div>
             {targets.length === 0 && <p className="text-muted-foreground">{t(($) => $.vpn_monitor.empty)}</p>}
-            {down.length > 0 && (
-              <section
-                className={cn("space-y-3 rounded-2xl border p-4", stale ? "bg-card" : "border-destructive/40 bg-destructive-soft")}
-                aria-label={t(($) => $.vpn_monitor.attention)}
-              >
-                <h2 className={cn("text-body font-semibold", !stale && "text-destructive")}>{t(($) => $.vpn_monitor.attention)} ({down.length})</h2>
-                {groups.map((group) => {
-                  const rows = down.filter((x) => x.group === group);
-                  return rows.length === 0 ? null : (
-                    <div key={group} className="space-y-1">
-                      <h3 className="text-muted-foreground text-caption">{group}</h3>
-                      <ul className={GRID}>{rows.map(tile)}</ul>
-                    </div>
-                  );
-                })}
-              </section>
-            )}
             {groups.map((group) => {
               const all = targets.filter((x) => x.group === group);
-              const rows = all.filter((x) => x.state !== "disconnected");
               const ok = all.filter((x) => x.state === "connected").length;
               return (
                 <section key={group} className="space-y-3 rounded-2xl border bg-card p-4 shadow-surface" aria-label={group}>
@@ -248,7 +230,7 @@ export function VPNMonitorPage() {
                     <Meter value={ok / all.length} className={stale ? "fill-muted-foreground" : "fill-success"} />
                     <span className="shrink-0 font-mono text-caption text-muted-foreground tabular-nums">{ok}/{all.length}</span>
                   </div>
-                  {rows.length > 0 && <ul className={GRID}>{rows.map(tile)}</ul>}
+                  <ul className={GRID}>{all.map(tile)}</ul>
                 </section>
               );
             })}
