@@ -92,6 +92,7 @@ func TestWorkflow(t *testing.T) {
 	if _, err := testPool.Exec(context.Background(), `UPDATE member SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, member); err != nil {
 		t.Fatal(err)
 	}
-	call(http.MethodPut, url, member, "", `{"base_version":3,"steps":[]}`, http.StatusOK)
+	// Keeping each agent's model as it is, so no agent permission is involved.
+	call(http.MethodPut, url, member, "", `{"base_version":3,"steps":[{"kind":"agent","name":"Review","agent_id":"`+agent+`","model":"test/model-b","thinking_level":"high"}]}`, http.StatusOK)
 	call(http.MethodPut, "/zbs/workflows/"+other, member, "", `{"base_version":0,"steps":[]}`, http.StatusNotFound)
 }
