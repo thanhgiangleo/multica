@@ -118,7 +118,7 @@ export function WorkflowActivity({ events, steps, asked, agentName, memberName, 
         if (run) number += 1;
         const at = new Date(event.at);
         return (
-          <li key={event.id} className="flex gap-3">
+          <li key={event.id} id={`zbs-activity-${event.id}`} className="flex gap-3">
             <span className="w-20 shrink-0 pt-2 text-right text-caption tabular-nums text-muted-foreground">
               {at.toLocaleTimeString()}
               <span className="block">{at.toLocaleDateString()}</span>

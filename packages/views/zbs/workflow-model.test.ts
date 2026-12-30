@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AgentTask } from "@multica/core/types";
-import { buildActivity, layout, modelMismatch, newStep, stepsFromRuns, toCSV } from "./workflow-model";
+import { buildActivity, layout, modelMismatch, newStep, stepsFromRuns, toCSV, waitingOn } from "./workflow-model";
 
 const task = (agent_id: string, created_at: string, model = "") =>
   ({ id: created_at, agent_id, created_at, usage: model ? [{ model }] : [] }) as unknown as AgentTask;
@@ -31,6 +31,16 @@ describe("workflow model", () => {
     ] as never);
     expect(events.map((e) => [e.type, e.kind])).toEqual([["status", "script"], ["run", "agent"], ["comment", "human"]]);
     expect(events[1]).toMatchObject({ output: "done" });
+  });
+
+  it("reads who is waited on only from a labelled comment that is still open", () => {
+    const comment = (id: string, at: string, content: string) => ({ type: "comment", id, actor_type: "member", actor_id: "u", created_at: at, content });
+    const ask = comment("ask", "2026-01-01T00:00:00Z", "- **Người xử lý:** 👤 Owner\n\n**Cần:**\n\nCheck the logs");
+    const note = comment("note", "2026-01-02T00:00:00Z", "Cần thêm thời gian");
+    expect(waitingOn("done", [ask] as never)).toBeNull();
+    expect(waitingOn("blocked", [ask, note] as never)).toMatchObject({ who: "Owner", what: "Check the logs", target: "ask", approval: false });
+    const resumed = { type: "activity", id: "s", actor_type: "system", actor_id: "", created_at: "2026-01-01T12:00:00Z", action: "status_changed", details: { from: "blocked", to: "in_progress" } };
+    expect(waitingOn("cho_duyet_fix", [ask, resumed, note] as never)).toMatchObject({ who: "", what: "", target: "note", approval: true });
   });
 
   it("flags a run that used a different model than asked", () => {

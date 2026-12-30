@@ -235,7 +235,6 @@
     "show_more": "Show more",
     "show_less": "Show less",
     "why": "Why it ran",
-    "latest": "Latest · {{who}} · {{at}}",
     "tracked_hint": "✓ marks agent stages that ran. Human and script stages are not tracked.",
     "run_usage": "{{model}} · {{tokens}} tokens",
     "kind_system": "System",
@@ -246,6 +245,11 @@
     "input_value": "{{total}} · {{cached}}% from cache",
     "token_hint": "Every model call in a run sends the whole conversation again. The part the provider had already seen is read from cache, so it is usually most of the input.",
     "view": "View",
-    "view_runs": "Issue runs"
+    "view_runs": "Issue runs",
+    "waiting_on": "Waiting on: {{who}}",
+    "waiting_blocked": "Blocked",
+    "waiting_approval": "Waiting for approval",
+    "waiting_see": "See the comment",
+    "waiting_go": "view comment ↓"
   }
 }

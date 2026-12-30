@@ -17,7 +17,7 @@ import { PageHeader } from "../layout/page-header";
 import { AppLink } from "../navigation";
 import { StageStrip, WorkflowActivity } from "./workflow-activity";
 import { WorkflowAudit } from "./workflow-audit";
-import { buildActivity, durationSeconds, formatDuration, inputUsage, taskState, tokens } from "./workflow-model";
+import { buildActivity, durationSeconds, formatDuration, inputUsage, taskState, tokens, waitingOn } from "./workflow-model";
 import { Picker } from "./workflow-pickers";
 import { WorkflowSetup } from "./workflow-setup";
 
@@ -38,6 +38,7 @@ export function WorkflowPage() {
   const [issueChoice, setIssue] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   // Defining a workflow belongs to a project; reading what happened belongs to an issue.
+  const [tab, setTab] = useState("activity");
   const [view, setView] = useState<"runs" | "setup">("runs");
   const [now, setNow] = useState(() => Date.now());
 
@@ -79,8 +80,12 @@ export function WorkflowPage() {
   const running = runs.some((x) => taskState(x.status) === "running");
   const events = buildActivity(runs, timeline);
 
-  // Where the work stands: the newest thing anyone wrote.
-  const latest = events.findLast((e) => (e.type === "run" && e.output) || e.type === "comment");
+  const waiting = issue ? waitingOn(issue.status, timeline) : null;
+  const showTarget = () => {
+    setTab("activity");
+    // Wait for the activity tab to render before scrolling to the comment.
+    requestAnimationFrame(() => document.getElementById(`zbs-activity-${waiting?.target}`)?.scrollIntoView({ block: "center" }));
+  };
 
   useEffect(() => {
     if (!running) return;
@@ -183,18 +188,25 @@ export function WorkflowPage() {
                 </div>
               ))}
             </dl>
-            {latest && (
-              <div className="rounded-md bg-muted px-3 py-2">
-                <p className="line-clamp-3 text-body">
-                <span className="font-semibold">
-                  {t(($) => $.workflow.latest, {
-                    who: latest.type === "run" ? agentName(latest.run.agent_id) : latest.kind === "human" ? memberName(latest.actorId) : agentName(latest.actorId),
-                    at: new Date(latest.at).toLocaleString(),
-                  })}
-                </span>{" "}
-                {latest.type === "run" ? latest.output : latest.type === "comment" ? latest.text : ""}
-              </p>
-              </div>
+            {waiting && (
+              <button
+                type="button"
+                onClick={showTarget}
+                className={cn(
+                  "flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left",
+                  waiting.approval ? "border-warning bg-warning-soft" : "border-destructive bg-destructive-soft",
+                )}
+              >
+                <span className={cn("shrink-0 text-body font-semibold", waiting.approval ? "text-warning" : "text-destructive")}>
+                  {waiting.who
+                    ? t(($) => $.workflow.waiting_on, { who: waiting.who })
+                    : waiting.approval ? t(($) => $.workflow.waiting_approval) : t(($) => $.workflow.waiting_blocked)}
+                </span>
+                <span className="line-clamp-2 min-w-0 flex-1 text-body">{waiting.what || t(($) => $.workflow.waiting_see)}</span>
+                <span className="shrink-0 text-caption text-muted-foreground">
+                  {waiting.at && `${new Date(waiting.at).toLocaleString()} · `}{t(($) => $.workflow.waiting_go)}
+                </span>
+              </button>
             )}
             {steps.length > 0 && (
               <div className="space-y-1">
@@ -212,7 +224,7 @@ export function WorkflowPage() {
             />
           )
         ) : (
-          <Tabs defaultValue="activity">
+          <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
             <TabsList>
               <TabsTrigger value="activity">{t(($) => $.workflow.tab_activity)}</TabsTrigger>
               <TabsTrigger value="audit">{t(($) => $.workflow.audit)}</TabsTrigger>

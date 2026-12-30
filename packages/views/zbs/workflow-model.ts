@@ -156,3 +156,39 @@ export function buildActivity(runs: AgentTask[], timeline: TimelineEntry[]): Act
   }
   return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
+
+const isApproval = (status: string) => status === "in_review" || status.startsWith("cho_duyet");
+const isWaiting = (status: string) => status === "blocked" || isApproval(status);
+
+/**
+ * What an issue is waiting for, or null when it is not waiting. Who and what come
+ * only from a comment with both labelled lines; nothing is guessed from prose.
+ */
+export function waitingOn(status: string, timeline: TimelineEntry[]) {
+  if (!isWaiting(status)) return null;
+  const sorted = [...timeline].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  const target = (entry?: TimelineEntry) =>
+    entry ? ((entry as { source_task_id?: string | null }).source_task_id ?? entry.id) : "";
+  let asked: TimelineEntry | undefined;
+  let latest: TimelineEntry | undefined;
+  let who = "";
+  let what = "";
+  for (const entry of sorted) {
+    if (entry.type === "comment") {
+      latest = entry;
+      const content = entry.content ?? "";
+      const person = /Người xử lý:\**[ \t]*(.+)/.exec(content)?.[1];
+      const need = /(?:^|\n)[-* \t]*Cần:\**\s*(.+)/.exec(content)?.[1];
+      if (person && need) {
+        asked = entry;
+        who = plainText(person).replace(/^[^\p{L}\p{N}]+/u, "");
+        what = plainText(need);
+      }
+    } else if (entry.action === "status_changed") {
+      // Leaving a waiting state answers whatever had been asked before.
+      const { from, to } = (entry.details ?? {}) as { from?: string; to?: string };
+      if (from && isWaiting(from) && to && !isWaiting(to)) [asked, who, what] = [undefined, "", ""];
+    }
+  }
+  return { approval: isApproval(status), who, what, at: asked?.created_at ?? "", target: target(asked ?? latest) };
+}
