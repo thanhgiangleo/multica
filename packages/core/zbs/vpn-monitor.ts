@@ -8,7 +8,7 @@ const schema = z.object({
     measured_at: z.iso.datetime({ offset: true }),
     age_seconds: z.number(),
     incomplete: z.array(z.string()),
-    targets: z.array(z.object({ label: z.string(), group: z.string(), owner: z.string().optional(), engine: z.string(), state: z.string(), signal: z.string().optional() })),
+    targets: z.array(z.object({ label: z.string(), group: z.string(), owner: z.string().optional(), engine: z.string(), state: z.string(), signal: z.string().optional(), vpn_profile: z.boolean().optional().catch(undefined), runtime: z.string().optional().catch(undefined) })),
   }).nullable(),
 });
 

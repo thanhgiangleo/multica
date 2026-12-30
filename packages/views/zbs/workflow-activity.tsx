@@ -104,7 +104,9 @@ export function WorkflowActivity({ events, steps, asked, agentName, memberName, 
   const who = (event: ActivityEvent) =>
     event.type === "run" ? agentName(event.run.agent_id)
       : event.kind === "agent" ? agentName(event.actorId)
-        : event.kind === "human" ? memberName(event.actorId) : kindLabel.script;
+        : event.kind === "human" ? memberName(event.actorId)
+          // A scripted comment names the account it was posted with.
+          : event.type === "comment" ? t(($) => $.workflow.script_via, { who: memberName(event.actorId) }) : kindLabel.script;
   if (events.length === 0) return <p className="text-muted-foreground">{t(($) => $.workflow.no_activity)}</p>;
   let number = 0;
   return (
@@ -161,7 +163,7 @@ export function WorkflowActivity({ events, steps, asked, agentName, memberName, 
                 </p>
               ) : event.type === "comment" ? (
                 <article className={cn("space-y-1 rounded-xl border-l-4 p-3", style.card)}>
-                  <p className="text-body font-semibold">{who(event)} <span className="text-caption font-normal text-muted-foreground">{kindLabel[event.kind]}</span></p>
+                  <p className="text-body font-semibold">{who(event)} {event.kind !== "script" && <span className="text-caption font-normal text-muted-foreground">{kindLabel[event.kind]}</span>}</p>
                   <Excerpt text={event.text} />
                 </article>
               ) : null}

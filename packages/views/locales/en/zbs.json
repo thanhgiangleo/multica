@@ -14,7 +14,10 @@
     "lost": "No signal",
     "connected": "VPN connected",
     "disconnected": "VPN disconnected",
-    "unmeasured": "Not measured"
+    "unmeasured": "Not measured",
+    "unconfigured": "No VPN config",
+    "no_runtime": "No runtime",
+    "runtime_stopped": "Runtime stopped"
   },
   "guests": {
     "telegram": {
@@ -250,6 +253,8 @@
     "waiting_blocked": "Blocked",
     "waiting_approval": "Waiting for approval",
     "waiting_see": "See the comment",
-    "waiting_go": "view comment ↓"
+    "waiting_go": "view comment ↓",
+    "script_via": "Script · via {{who}}",
+    "no_runs": "No agent has run on this issue yet."
   }
 }

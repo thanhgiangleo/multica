@@ -16,10 +16,11 @@ type Change = { at: string; label: string; owner?: string; state: string };
 // Past nine minutes a five-minute scan was missed.
 const STALE_SECONDS = 9 * 60;
 
-const LAMP: Record<string, string> = { connected: "bg-success", disconnected: "bg-destructive" };
+const LAMP: Record<string, string> = { connected: "bg-success", disconnected: "bg-destructive", unconfigured: "bg-warning" };
 const TILE: Record<string, string> = {
   connected: "border-success/25 bg-success-soft",
   disconnected: "border-destructive/60 bg-card shadow-surface",
+  unconfigured: "border-dashed border-warning bg-warning-soft",
 };
 const GRID = "grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 2xl:grid-cols-8";
 
@@ -98,7 +99,9 @@ export function VPNMonitorPage() {
   const changes = useChanges(snapshot);
   // Age comes from the server; only the time since that response is added locally.
   const age = snapshot ? snapshot.age_seconds + Math.max(0, now - monitor.dataUpdatedAt) / 1000 : 0;
-  const targets = snapshot?.targets ?? [];
+  // A machine without a VPN profile has nothing to disconnect from.
+  const targets = (snapshot?.targets ?? []).map((x) =>
+    x.state === "disconnected" && x.vpn_profile === false ? { ...x, state: "unconfigured" } : x);
   // Only machines that do not report themselves depend on the age of the fleet scan.
   const stale = age > STALE_SECONDS && (targets.length === 0 || targets.some((x) => !x.signal));
   const count = (state: string) => targets.filter((x) => x.state === state).length;
@@ -107,7 +110,8 @@ export function VPNMonitorPage() {
   const groups = [...new Set(targets.map((x) => x.group))].sort();
   const stateLabel = (state: string) =>
     state === "connected" ? t(($) => $.vpn_monitor.connected) :
-      state === "disconnected" ? t(($) => $.vpn_monitor.disconnected) : t(($) => $.vpn_monitor.unmeasured);
+      state === "disconnected" ? t(($) => $.vpn_monitor.disconnected) :
+        state === "unconfigured" ? t(($) => $.vpn_monitor.unconfigured) : t(($) => $.vpn_monitor.unmeasured);
 
   const tile = (target: Target) => {
     const up = target.state === "connected";
@@ -133,19 +137,24 @@ export function VPNMonitorPage() {
           </span>
           <span className="truncate font-mono font-medium" title={target.label}>{who}</span>
         </p>
-        <p className={cn("flex items-center justify-between gap-1 text-caption", !old && down ? "text-destructive" : "text-muted-foreground")}>
+        <p className={cn("flex flex-wrap items-center justify-between gap-1 text-caption", !old && down ? "text-destructive" : "text-muted-foreground")}>
           {target.signal && (
             <span className={cn("shrink-0 rounded-full px-1.5 text-caption font-semibold", target.signal === "live" ? "bg-success-soft text-success" : "bg-warning-soft text-warning")}>
               {target.signal === "live" ? t(($) => $.vpn_monitor.live) : t(($) => $.vpn_monitor.lost)}
             </span>
           )}
-          <span className={cn("truncate", up && !old && "sr-only", target.signal === "lost" && "sr-only")}>
+          <span className={cn(up && !old && "sr-only", target.signal === "lost" && "sr-only")}>
             {old ? t(($) => $.vpn_monitor.last_known, { state: stateLabel(target.state) }) : stateLabel(target.state)}
           </span>
           <span className="ml-auto shrink-0 text-muted-foreground">
             {machine && <span className="font-mono">{machine} · </span>}{target.engine}
           </span>
         </p>
+        {(target.runtime === "missing" || target.runtime === "stopped") && (
+          <p className="mt-1 w-fit rounded-full bg-info-soft px-1.5 text-caption font-semibold text-info">
+            {target.runtime === "missing" ? t(($) => $.vpn_monitor.no_runtime) : t(($) => $.vpn_monitor.runtime_stopped)}
+          </p>
+        )}
       </li>
     );
   };
@@ -154,6 +163,8 @@ export function VPNMonitorPage() {
   const counters = [
     { key: "connected", label: t(($) => $.vpn_monitor.connected), value: connected, tone: "text-success", card: "bg-success-soft" },
     { key: "disconnected", label: t(($) => $.vpn_monitor.disconnected), value: down.length, tone: "text-destructive", card: "bg-destructive-soft" },
+    { key: "unconfigured", label: t(($) => $.vpn_monitor.unconfigured), value: count("unconfigured"), tone: "text-warning", card: "bg-warning-soft" },
+    { key: "runtime", label: t(($) => $.vpn_monitor.no_runtime), value: targets.filter((x) => x.runtime === "missing").length, tone: "text-info", card: "bg-info-soft" },
   ];
   const live = Boolean(snapshot) && !stale;
 
@@ -193,7 +204,7 @@ export function VPNMonitorPage() {
             <div className="flex flex-col items-center gap-5 rounded-2xl border bg-card p-5 shadow-surface lg:flex-row">
               <Ring up={connected} down={down.length} total={targets.length} stale={stale} label={stale ? t(($) => $.vpn_monitor.unmeasured) : t(($) => $.vpn_monitor.connected)} />
               <div className="w-full min-w-0 flex-1 space-y-4">
-                <dl className="grid grid-cols-2 gap-3">
+                <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
                   {counters.map((c) => (
                     <div key={c.key} data-testid={`vpn-count-${c.key}`} className={cn("rounded-xl p-3", stale ? "bg-muted" : c.card)}>
                       <dt className="text-muted-foreground text-caption">{c.label}</dt>

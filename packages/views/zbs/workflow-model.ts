@@ -132,13 +132,18 @@ export function plainText(markdown: string) {
 }
 
 /** What happened on an issue, oldest first: each agent run with what it wrote, and what people and the system did. */
+// Automation posting with a person's account leaves no other trace than the
+// shape of what it writes: a "[SRE …]" marker line or a blocked card.
+const AUTOMATED_COMMENT = /^\s*(\[SRE [^\]]*\]|### ⛔)/;
+
 export function buildActivity(runs: AgentTask[], timeline: TimelineEntry[]): ActivityEvent[] {
   const output = new Map<string, string>();
   const known = new Set(runs.map((run) => run.id));
   const events: ActivityEvent[] = [];
   for (const entry of timeline) {
     const actorId = entry.actor_id;
-    const kind = entry.actor_type === "member" ? "human" : entry.actor_type === "agent" ? "agent" : "script";
+    const automated = entry.type === "comment" && entry.actor_type === "member" && AUTOMATED_COMMENT.test(entry.content ?? "");
+    const kind = automated ? "script" : entry.actor_type === "member" ? "human" : entry.actor_type === "agent" ? "agent" : "script";
     if (entry.type === "comment") {
       const task = (entry as { source_task_id?: string | null }).source_task_id;
       const text = plainText(entry.content ?? "");
