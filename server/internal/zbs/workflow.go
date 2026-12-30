@@ -42,19 +42,42 @@ type workflowTaskModel struct {
 	ClaimedAt       time.Time `json:"claimed_at"`
 }
 
-// requireWorkflowViewer limits the workflow pages to the accounts listed in
-// MULTICA_ZBS_WORKFLOW_USERS. Unset means nobody; others see no such page.
+// workflowAccess reads MULTICA_ZBS_WORKFLOW_USERS. An entry "<user>" sees every
+// workflow project; "<user>:<project>|<project>" is limited to the listed ones.
+// Unset means nobody.
+func workflowAccess(user string) (projects []string, all bool) {
+	for _, entry := range strings.Split(os.Getenv("MULTICA_ZBS_WORKFLOW_USERS"), ",") {
+		id, scope, scoped := strings.Cut(strings.TrimSpace(entry), ":")
+		if !strings.EqualFold(strings.TrimSpace(id), user) {
+			continue
+		}
+		if !scoped {
+			return nil, true
+		}
+		for _, project := range strings.Split(scope, "|") {
+			if project = strings.ToLower(strings.TrimSpace(project)); project != "" {
+				projects = append(projects, project)
+			}
+		}
+	}
+	return projects, false
+}
+
+func canViewWorkflow(user, project string) bool {
+	projects, all := workflowAccess(user)
+	return all || slices.Contains(projects, project)
+}
+
+// requireWorkflowViewer hides the workflow pages from accounts with no access.
 func requireWorkflowViewer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, ok := handler.RequireUserID(w, r)
 		if !ok {
 			return
 		}
-		for _, id := range strings.Split(os.Getenv("MULTICA_ZBS_WORKFLOW_USERS"), ",") {
-			if strings.EqualFold(strings.TrimSpace(id), user) {
-				next.ServeHTTP(w, r)
-				return
-			}
+		if projects, all := workflowAccess(user); all || len(projects) > 0 {
+			next.ServeHTTP(w, r)
+			return
 		}
 		handler.WriteError(w, http.StatusNotFound, "not found")
 	})
@@ -66,7 +89,8 @@ func (h *Handler) workflowProject(w http.ResponseWriter, r *http.Request) (pgtyp
 	project, err2 := uuid.Parse(chi.URLParam(r, "projectId"))
 	ws := pgtype.UUID{Bytes: workspace, Valid: true}
 	id := pgtype.UUID{Bytes: project, Valid: true}
-	if err1 != nil || err2 != nil || !slices.Contains(handler.ZBSWorkflowProjects(), project.String()) {
+	if err1 != nil || err2 != nil || !slices.Contains(handler.ZBSWorkflowProjects(), project.String()) ||
+		!canViewWorkflow(r.Header.Get("X-User-ID"), project.String()) {
 		handler.WriteError(w, http.StatusNotFound, "project not found")
 		return ws, id, false
 	}
@@ -120,7 +144,7 @@ func (h *Handler) ListWorkflowProjects(w http.ResponseWriter, r *http.Request) {
 		if _, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: id, WorkspaceID: pgtype.UUID{Bytes: ws, Valid: true}}); err != nil {
 			continue
 		}
-		if hidden.CanSeeProject(id) {
+		if hidden.CanSeeProject(id) && canViewWorkflow(r.Header.Get("X-User-ID"), project.String()) {
 			ids = append(ids, project.String())
 		}
 	}
@@ -255,6 +279,14 @@ func (h *Handler) ListWorkflowTaskModels(w http.ResponseWriter, r *http.Request)
 	id := pgtype.UUID{Bytes: issue, Valid: true}
 	if !h.RequireIssueVisible(w, r, workspace.String(), id) {
 		return
+	}
+	user := r.Header.Get("X-User-ID")
+	if _, all := workflowAccess(user); !all {
+		found, err := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: id, WorkspaceID: pgtype.UUID{Bytes: workspace, Valid: true}})
+		if err != nil || !found.ProjectID.Valid || !canViewWorkflow(user, uuid.UUID(found.ProjectID.Bytes).String()) {
+			handler.WriteError(w, http.StatusNotFound, "issue not found")
+			return
+		}
 	}
 	rows, err := h.DB.Query(r.Context(), `SELECT task_id::text, workflow_version, step_name, default_model, model, thinking_level, overridden, claimed_at
 		FROM zbs_task_model WHERE issue_id = $1 AND workspace_id = $2 ORDER BY claimed_at LIMIT 500`,
