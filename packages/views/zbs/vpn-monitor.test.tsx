@@ -22,6 +22,7 @@ function renderBoard(age: number) {
     targets: [
       { label: "Lab/edge-01", owner: "alice", group: "Lab", engine: "OpenVPN 2", state: "connected" },
       { label: "edge-02", group: "Lab", engine: "OpenVPN 3", state: "disconnected" },
+      { label: "edge-04", group: "Lab", engine: "OpenVPN 3", state: "disconnected", vpn_profile: false, runtime: "missing" },
       { label: "edge-03", group: "Lab", engine: "OpenVPN 3", state: "connected", signal: "live" },
     ],
   } });
@@ -38,6 +39,9 @@ describe("VPN monitor board", () => {
   it("counts machines and keeps disconnected ones in their group", async () => {
     renderBoard(30);
     expect(await screen.findByTestId("vpn-count-connected")).toHaveTextContent("2");
+    expect(screen.getByTestId("vpn-count-disconnected")).toHaveTextContent("1");
+    expect(screen.getByTestId("vpn-count-unconfigured")).toHaveTextContent("1");
+    expect(screen.getByText("edge-04").closest("li")).toHaveTextContent(/No VPN config.*No runtime/);
     expect(screen.getByRole("region", { name: "Lab" })).toHaveTextContent("edge-02");
     expect(screen.getByRole("region", { name: "Lab" })).toHaveTextContent(/alice.*edge-01/);
   });

@@ -14,7 +14,10 @@
     "lost": "No signal",
     "connected": "VPN connected",
     "disconnected": "VPN disconnected",
-    "unmeasured": "Not measured"
+    "unmeasured": "Not measured",
+    "unconfigured": "No VPN config",
+    "no_runtime": "No runtime",
+    "runtime_stopped": "Runtime stopped"
   },
   "guests": {
     "telegram": {

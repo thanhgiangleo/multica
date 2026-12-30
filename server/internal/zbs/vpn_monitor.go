@@ -46,14 +46,19 @@ type vpnMonitorTarget struct {
 	State  string `json:"state"`
 	// Signal is empty for scanned machines, else "live" or "lost".
 	Signal string `json:"signal,omitempty"`
+	// Setup facts, absent when the machine has not been inspected.
+	VPNProfile *bool  `json:"vpn_profile,omitempty"`
+	Runtime    string `json:"runtime,omitempty"`
 }
 
 type fleetVPNTarget struct {
-	Owner    string `json:"owner"`
-	Label    string `json:"label"`
-	Platform string `json:"platform"`
-	Status   string `json:"status"`
-	Before   *struct {
+	Owner      string `json:"owner"`
+	Label      string `json:"label"`
+	Platform   string `json:"platform"`
+	Status     string `json:"status"`
+	VPNProfile *bool  `json:"vpn_profile"`
+	Runtime    string `json:"runtime"`
+	Before     *struct {
 		Connected *int `json:"connected"`
 	} `json:"before"`
 	After *struct {
@@ -134,7 +139,12 @@ func readVPNMonitorSnapshot(path string) *vpnMonitorSnapshot {
 	slices.Sort(snap.Incomplete)
 	for _, target := range report.VPN.Targets {
 		if target.Label != "" && target.Platform != "" {
-			snap.Targets = append(snap.Targets, target.project())
+			projected := target.project()
+			projected.VPNProfile = target.VPNProfile
+			if slices.Contains([]string{"ready", "stopped", "missing"}, target.Runtime) {
+				projected.Runtime = target.Runtime
+			}
+			snap.Targets = append(snap.Targets, projected)
 		}
 	}
 	return snap
