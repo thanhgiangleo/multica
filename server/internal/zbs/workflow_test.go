@@ -69,4 +69,28 @@ func TestWorkflow(t *testing.T) {
 	if !strings.Contains(got, `"version":3`) || !strings.Contains(got, "test/model-a") {
 		t.Fatalf("history missing: %s", got)
 	}
+	// A scoped account reads its own projects only and cannot save.
+	other := dbfx.Project(t, "Other workflow project", testutil.Cols{})
+	t.Setenv("MULTICA_ZBS_WORKFLOW_PROJECTS", project+","+other)
+	t.Setenv("MULTICA_ZBS_WORKFLOW_USERS", testUserID+", "+member+":"+project)
+	list := call(http.MethodGet, "/zbs/workflows", member, "", "", http.StatusOK)
+	if !strings.Contains(list, project) || strings.Contains(list, other) {
+		t.Fatalf("scoped list: %s", list)
+	}
+	if got := call(http.MethodGet, url, member, "", "", http.StatusOK); !strings.Contains(got, `"can_edit":false`) {
+		t.Fatalf("scoped viewer can edit: %s", got)
+	}
+	call(http.MethodGet, "/zbs/workflows/"+other, member, "", "", http.StatusNotFound)
+	call(http.MethodGet, "/zbs/workflows/"+other, testUserID, "", "", http.StatusOK)
+	for _, tc := range []struct {
+		project string
+		want    int
+	}{{project, http.StatusOK}, {other, http.StatusNotFound}} {
+		issue := dbfx.Issue(t, "Scoped run "+tc.project, testutil.Cols{"project_id": tc.project})
+		call(http.MethodGet, "/zbs/issues/"+issue+"/task-models", member, "", "", tc.want)
+	}
+	if _, err := testPool.Exec(context.Background(), `UPDATE member SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, member); err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodPut, url, member, "", `{"base_version":3,"steps":[]}`, http.StatusForbidden)
 }
