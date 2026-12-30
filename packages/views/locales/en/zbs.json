@@ -1,10 +1,8 @@
 {
   "vpn_monitor": {
     "title": "VPN Monitor",
-    "total": "Machines",
     "changes": "Changes since you opened the board",
     "fullscreen": "Full screen",
-    "timing": "Measured {{at}} ({{age}} ago) · next scan in about {{next}}",
     "stale": "No recent measurement. Current status is unknown; last known states are shown.",
     "last_known": "Unknown now (last: {{state}})",
     "incomplete": "Incomplete: could not scan {{sources}}. Machines from there are missing below.",
@@ -203,7 +201,7 @@
     "col_requested": "Asked for",
     "col_actual": "Ran with",
     "col_duration": "Duration",
-    "col_tokens": "Tokens in / out / cache",
+    "col_tokens": "Input (from cache) / output",
     "col_cost": "Est. cost",
     "col_trigger": "Trigger",
     "col_log": "Log",
@@ -234,7 +232,6 @@
     "agent_runs": "Agent runs",
     "human_actions": "Human actions",
     "agent_time": "Agent working time",
-    "tokens_total": "Tokens in + out",
     "now_doing": "Doing now",
     "show_more": "Show more",
     "show_less": "Show less",
@@ -244,6 +241,10 @@
     "run_usage": "{{model}} · {{tokens}} tokens",
     "kind_system": "System",
     "status_change": "changed status {{from}} → {{to}}",
-    "no_activity": "Nothing has happened on this issue yet."
+    "no_activity": "Nothing has happened on this issue yet.",
+    "input_tokens": "Input tokens",
+    "output_tokens": "Output tokens",
+    "input_value": "{{total}} · {{cached}}% from cache",
+    "token_hint": "Every model call in a run sends the whole conversation again. The part the provider had already seen is read from cache, so it is usually most of the input."
   }
 }

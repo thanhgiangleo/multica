@@ -11,7 +11,7 @@ import { TranscriptButton } from "../common/task-transcript";
 import { useT } from "../i18n";
 import { useStateLabel } from "./workflow-diagram";
 import {
-  actualModel, durationSeconds, formatDuration, STEP_STYLE, taskState, tokens, type ActivityEvent, type StepState,
+  actualModel, durationSeconds, formatDuration, inputUsage, STEP_STYLE, taskState, tokens, type ActivityEvent, type StepState,
 } from "./workflow-model";
 
 const ICON = { agent: Bot, human: User, script: SquareTerminal };
@@ -151,7 +151,7 @@ export function WorkflowActivity({ events, steps, asked, agentName, memberName, 
                   {run.error && <p className="text-body text-destructive">{run.error}</p>}
                   {event.type === "run" && event.output && <Excerpt text={event.output} />}
                   <p className="font-mono text-caption text-muted-foreground">
-                    {t(($) => $.workflow.run_usage, { model: actualModel(run) || asked.get(run.id)?.model || "—", tokens: (tokens(run).input + tokens(run).output).toLocaleString() })}
+                    {t(($) => $.workflow.run_usage, { model: actualModel(run) || asked.get(run.id)?.model || "—", tokens: (inputUsage([run]).total + tokens(run).output).toLocaleString() })}
                   </p>
                 </article>
               ) : event.type === "status" ? (

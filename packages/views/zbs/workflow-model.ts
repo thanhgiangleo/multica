@@ -92,6 +92,18 @@ export function tokens(task: AgentTask) {
   return sum;
 }
 
+/** All input a set of runs sent, and the share of it the provider served from cache. */
+export function inputUsage(runs: AgentTask[]) {
+  let total = 0;
+  let cached = 0;
+  for (const task of runs) {
+    const n = tokens(task);
+    total += n.input + n.cacheRead + n.cacheWrite;
+    cached += n.cacheRead;
+  }
+  return { total, cachedPercent: total ? Math.round((cached / total) * 100) : 0 };
+}
+
 /** Spreadsheet-safe CSV: quote every cell and defuse formula prefixes. */
 export function toCSV(rows: (string | number)[][]) {
   const cell = (value: string | number) => {

@@ -17,7 +17,7 @@ import { PageHeader } from "../layout/page-header";
 import { AppLink } from "../navigation";
 import { StageStrip, WorkflowActivity } from "./workflow-activity";
 import { WorkflowAudit } from "./workflow-audit";
-import { buildActivity, durationSeconds, formatDuration, taskState, tokens } from "./workflow-model";
+import { buildActivity, durationSeconds, formatDuration, inputUsage, taskState, tokens } from "./workflow-model";
 import { Picker } from "./workflow-pickers";
 import { WorkflowSetup } from "./workflow-setup";
 
@@ -94,7 +94,8 @@ export function WorkflowPage() {
     { label: t(($) => $.workflow.agent_runs), value: String(runs.length) },
     { label: t(($) => $.workflow.human_actions), value: String(events.filter((e) => e.kind === "human").length) },
     { label: t(($) => $.workflow.agent_time), value: formatDuration(runs.reduce((sum, x) => sum + durationSeconds(x, now), 0)) },
-    { label: t(($) => $.workflow.tokens_total), value: runs.reduce((sum, x) => sum + tokens(x).input + tokens(x).output, 0).toLocaleString() },
+    { label: t(($) => $.workflow.input_tokens), value: t(($) => $.workflow.input_value, { total: inputUsage(runs).total.toLocaleString(), cached: inputUsage(runs).cachedPercent }) },
+    { label: t(($) => $.workflow.output_tokens), value: runs.reduce((sum, x) => sum + tokens(x).output, 0).toLocaleString() },
   ];
 
   return (

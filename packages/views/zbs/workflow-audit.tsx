@@ -8,7 +8,7 @@ import { TranscriptButton } from "../common/task-transcript";
 import { useT } from "../i18n";
 import { estimateCost } from "../runtimes/utils";
 import { useStateLabel } from "./workflow-diagram";
-import { actualModel, durationSeconds, formatDuration, modelMismatch, taskState, toCSV, tokens } from "./workflow-model";
+import { actualModel, durationSeconds, formatDuration, inputUsage, modelMismatch, taskState, toCSV, tokens } from "./workflow-model";
 
 /** Every run of one issue: what was asked for, what ran and what it used. */
 export function WorkflowAudit({ runs, asked, agentName, issueName, now }: {
@@ -63,7 +63,7 @@ export function WorkflowAudit({ runs, asked, agentName, issueName, now }: {
         </td>
         <td className={cn("pr-3 font-mono", modelMismatch(task, a) && "text-destructive")}>{actualModel(task) || "—"}</td>
         <td className="whitespace-nowrap pr-3 tabular-nums">{formatDuration(durationSeconds(task, now))}</td>
-        <td className="whitespace-nowrap pr-3 tabular-nums">{n.input.toLocaleString()} / {n.output.toLocaleString()} / {n.cacheRead.toLocaleString()}</td>
+        <td className="whitespace-nowrap pr-3 tabular-nums">{t(($) => $.workflow.input_value, { total: inputUsage([task]).total.toLocaleString(), cached: inputUsage([task]).cachedPercent })} / {n.output.toLocaleString()}</td>
         <td className="pr-3 tabular-nums">{cost ? `~$${cost.toFixed(2)}` : "—"}</td>
         <td className="pr-3"><span className="block max-w-64 truncate" title={task.trigger_summary ?? ""}>{task.trigger_summary || "—"}</span></td>
         <td><TranscriptButton task={task} agentName={agentName(task.agent_id)} isLive={taskState(task.status) === "running"} /></td>
@@ -90,7 +90,7 @@ export function WorkflowAudit({ runs, asked, agentName, issueName, now }: {
               <tbody>{runs.map(runRow)}</tbody>
             </table>
           </div>
-          <p className="text-caption text-muted-foreground">{t(($) => $.workflow.cost_hint)}</p>
+          <p className="text-caption text-muted-foreground">{t(($) => $.workflow.token_hint)} {t(($) => $.workflow.cost_hint)}</p>
         </section>
   );
 }

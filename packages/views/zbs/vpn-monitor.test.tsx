@@ -38,7 +38,6 @@ describe("VPN monitor board", () => {
   it("counts machines and keeps disconnected ones in their group", async () => {
     renderBoard(30);
     expect(await screen.findByTestId("vpn-count-connected")).toHaveTextContent("2");
-    expect(screen.getByTestId("vpn-count-total")).toHaveTextContent("3");
     expect(screen.getByRole("region", { name: "Lab" })).toHaveTextContent("edge-02");
     expect(screen.getByRole("region", { name: "Lab" })).toHaveTextContent(/alice.*edge-01/);
   });

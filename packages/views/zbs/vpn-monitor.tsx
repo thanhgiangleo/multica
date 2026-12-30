@@ -13,7 +13,6 @@ import { useT } from "../i18n";
 type Target = VPNMonitorSnapshot["targets"][number];
 type Change = { at: string; label: string; owner?: string; state: string };
 
-const SCAN_SECONDS = 5 * 60;
 // Past nine minutes a five-minute scan was missed.
 const STALE_SECONDS = 9 * 60;
 
@@ -68,10 +67,6 @@ function useNow() {
   return now;
 }
 
-function clock(seconds: number) {
-  return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
-}
-
 /** Targets that changed state between two snapshots seen while the board was open. */
 function useChanges(snapshot: VPNMonitorSnapshot | null) {
   const previous = useRef(new Map<string, string>());
@@ -82,7 +77,7 @@ function useChanges(snapshot: VPNMonitorSnapshot | null) {
     for (const target of snapshot.targets) {
       const before = previous.current.get(target.label);
       if (before && before !== target.state) {
-        found.push({ at: snapshot.measured_at, label: target.label, owner: target.owner, state: target.state });
+        found.push({ at: new Date().toISOString(), label: target.label, owner: target.owner, state: target.state });
       }
       previous.current.set(target.label, target.state);
     }
@@ -103,11 +98,12 @@ export function VPNMonitorPage() {
   const changes = useChanges(snapshot);
   // Age comes from the server; only the time since that response is added locally.
   const age = snapshot ? snapshot.age_seconds + Math.max(0, now - monitor.dataUpdatedAt) / 1000 : 0;
-  const stale = age > STALE_SECONDS;
   const targets = snapshot?.targets ?? [];
+  // Only machines that do not report themselves depend on the age of the fleet scan.
+  const stale = age > STALE_SECONDS && (targets.length === 0 || targets.some((x) => !x.signal));
   const count = (state: string) => targets.filter((x) => x.state === state).length;
   const down = targets.filter((x) => x.state === "disconnected");
-  const changed = new Set(changes.filter((c) => c.at === snapshot?.measured_at).map((c) => c.label));
+  const changed = new Set(changes.filter((c) => now - Date.parse(c.at) < 60_000).map((c) => c.label));
   const groups = [...new Set(targets.map((x) => x.group))].sort();
   const stateLabel = (state: string) =>
     state === "connected" ? t(($) => $.vpn_monitor.connected) :
@@ -158,8 +154,6 @@ export function VPNMonitorPage() {
   const counters = [
     { key: "connected", label: t(($) => $.vpn_monitor.connected), value: connected, tone: "text-success", card: "bg-success-soft" },
     { key: "disconnected", label: t(($) => $.vpn_monitor.disconnected), value: down.length, tone: "text-destructive", card: "bg-destructive-soft" },
-    { key: "unmeasured", label: t(($) => $.vpn_monitor.unmeasured), value: targets.length - connected - down.length, tone: "text-warning", card: "bg-warning-soft" },
-    { key: "total", label: t(($) => $.vpn_monitor.total), value: targets.length, tone: "text-info", card: "bg-info-soft" },
   ];
   const live = Boolean(snapshot) && !stale;
 
@@ -199,7 +193,7 @@ export function VPNMonitorPage() {
             <div className="flex flex-col items-center gap-5 rounded-2xl border bg-card p-5 shadow-surface lg:flex-row">
               <Ring up={connected} down={down.length} total={targets.length} stale={stale} label={stale ? t(($) => $.vpn_monitor.unmeasured) : t(($) => $.vpn_monitor.connected)} />
               <div className="w-full min-w-0 flex-1 space-y-4">
-                <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                <dl className="grid grid-cols-2 gap-3">
                   {counters.map((c) => (
                     <div key={c.key} data-testid={`vpn-count-${c.key}`} className={cn("rounded-xl p-3", stale ? "bg-muted" : c.card)}>
                       <dt className="text-muted-foreground text-caption">{c.label}</dt>
@@ -207,16 +201,6 @@ export function VPNMonitorPage() {
                     </div>
                   ))}
                 </dl>
-                <div className="space-y-1">
-                  <Meter value={age / SCAN_SECONDS} className={stale ? "fill-warning" : "fill-info"} />
-                  <p className="text-muted-foreground text-caption tabular-nums">
-                    {t(($) => $.vpn_monitor.timing, {
-                      at: new Date(snapshot.measured_at).toLocaleTimeString(),
-                      age: clock(age),
-                      next: clock(Math.max(0, SCAN_SECONDS - age)),
-                    })}
-                  </p>
-                </div>
               </div>
             </div>
             {targets.length === 0 && <p className="text-muted-foreground">{t(($) => $.vpn_monitor.empty)}</p>}
