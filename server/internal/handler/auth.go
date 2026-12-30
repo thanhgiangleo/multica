@@ -96,6 +96,9 @@ type UserResponse struct {
 	// Always serialized (null when unset): clients treat a missing key as
 	// "server cannot track What's new" and suppress the auto-opening card.
 	WhatsNewSeenVersion *string `json:"whats_new_seen_version"`
+	// Always serialized (null while the tour is due): clients treat a missing
+	// key as "server cannot track the layout tour" and never start it.
+	LayoutTourSeenAt *string `json:"layout_tour_seen_at"`
 	// Star prompt bookkeeping. The count is always serialized: clients treat
 	// a missing key as "server cannot track the prompt" and never show it.
 	StarPromptShownCount  int32   `json:"star_prompt_shown_count"`
@@ -134,6 +137,7 @@ func (h *Handler) userToResponse(u db.User) UserResponse {
 		GitName:                 textToPtr(u.GitName),
 		GitEmail:                textToPtr(u.GitEmail),
 		WhatsNewSeenVersion:     textToPtr(u.WhatsNewSeenVersion),
+		LayoutTourSeenAt:        timestampToPtr(u.LayoutTourSeenAt),
 		StarPromptShownCount:    u.StarPromptShownCount,
 		StarPromptLastShownAt:   timestampToPtr(u.StarPromptLastShownAt),
 		StarPromptStarredAt:     timestampToPtr(u.StarPromptStarredAt),
@@ -601,6 +605,10 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 		obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.Signup(uuidToString(user.ID), user.Email, signupSourceFromRequest(r)))
 	}
 
+	if h.requireSecondFactorForLogin(w, r, user, firstFactorEmail) {
+		return
+	}
+
 	tokenString, err := h.issueJWT(user)
 	if err != nil {
 		if errors.Is(err, auth.ErrTemporarilyDisabledUser) || errors.Is(err, errShadowLogin) {
@@ -879,6 +887,10 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			user = updated
 		}
+	}
+
+	if h.requireSecondFactorForLogin(w, r, user, firstFactorGoogle) {
+		return
 	}
 
 	tokenString, err := h.issueJWT(user)

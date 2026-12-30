@@ -358,6 +358,7 @@ func TestTaskRunCannotReadItsRuntimeOwnersChats(t *testing.T) {
 		"runtime_id": f.runtimeID, "status": "completed", "chat_session_id": session,
 		"originator_user_id": db.UserID, "accountable_user_id": db.UserID,
 		"result": dbfx.Raw(`'{"output":"private chat reply"}'::jsonb`),
+		"error":  "private chat error",
 	})
 	db.Insert(t, "task_message", dbfx.Cols{"task_id": chatTask, "seq": 1, "type": "text", "content": "owner's private chat reply"})
 
@@ -389,33 +390,39 @@ func TestTaskRunCannotReadItsRuntimeOwnersChats(t *testing.T) {
 		}
 	}
 
-	resultFor := func(token string) any {
+	// Run history returns no result to anyone, so the error is the chat content
+	// that tells the owner's row from a redacted one.
+	errorFor := func(token string) *string {
 		rec := f.call(t, token, http.MethodGet, "/api/agents/"+f.agentA+"/tasks", nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("list agent tasks: status %d: %s", rec.Code, rec.Body)
 		}
 		var tasks []struct {
-			ID     string `json:"id"`
-			Result any    `json:"result"`
+			ID     string  `json:"id"`
+			Result any     `json:"result"`
+			Error  *string `json:"error"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &tasks); err != nil {
 			t.Fatalf("decode agent tasks: %v", err)
 		}
 		for _, task := range tasks {
 			if task.ID == chatTask {
-				return task.Result
+				if task.Result != nil {
+					t.Errorf("run history returned the chat reply: %v", task.Result)
+				}
+				return task.Error
 			}
 		}
 		return nil
 	}
 	// zbs: machine credentials never see chat tasks in the agent's task list.
 	for name, token := range map[string]string{"member-triggered": f.byMember, "owner-triggered": f.byOwner} {
-		if result := resultFor(token); result != nil {
-			t.Errorf("%s run sees the owner's chat reply in the task list: %v", name, result)
+		if got := errorFor(token); got != nil {
+			t.Errorf("%s run sees the owner's chat error in the task list: %v", name, *got)
 		}
 	}
-	if result := resultFor(human); result == nil {
-		t.Error("control: the owner no longer sees their own chat reply")
+	if got := errorFor(human); got == nil || *got != "private chat error" {
+		t.Errorf("owner-triggered control: the owner's own chat error is redacted: %v", got)
 	}
 }
 

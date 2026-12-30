@@ -45,6 +45,9 @@ var zbsConcurrentIndexCleanups = map[string]string{
 	"041_telegram_issue_alert_activity_index":   "zbs_telegram_issue_alert_activity_idx",
 	"043_gateway_daily_telegram_rule_index":     "zbs_gateway_daily_telegram_rule_workspace_idx",
 	"044_gateway_daily_telegram_delivery_index": "zbs_gateway_daily_telegram_delivery_request_idx",
+	"048_workflow_version_idx":                  "zbs_workflow_version_idx",
+	"049_task_model_task_idx":                   "zbs_task_model_task_idx",
+	"050_task_model_issue_idx":                  "zbs_task_model_issue_idx",
 }
 
 func zbsHooksForDirection(direction string) map[string]preMigrationHook {

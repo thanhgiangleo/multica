@@ -241,6 +241,7 @@ func TestReplyCoversCommandAndIssueOutcomes(t *testing.T) {
 		{Outcome: engine.OutcomeHelp},
 		{Outcome: engine.OutcomeChatStarted},
 		{Outcome: engine.OutcomeIssueUsage},
+		{Outcome: engine.OutcomeAgentWaiting},
 		{Outcome: engine.OutcomeIngested, IssueID: issueID, IssueIdentifier: "MUL-7", IssueTitle: "Title", IssueDuplicate: true},
 		{Outcome: engine.OutcomeDropped, DropReason: engine.DropReasonInvocationDenied},
 		{Outcome: engine.OutcomeDropped, DropReason: engine.DropReasonRevokedInstallation},
@@ -248,7 +249,7 @@ func TestReplyCoversCommandAndIssueOutcomes(t *testing.T) {
 		r.Reply(context.Background(), inst, msg, res)
 	}
 
-	want := []string{msgFreshPending, strings.ReplaceAll(engine.HelpTextEnglish, "`", ""), msgChatStarted, msgIssueUsage, issueDuplicateText(engine.Result{IssueID: issueID, IssueIdentifier: "MUL-7", IssueTitle: "Title"}), msgAccessDenied, msgIssueDisabled}
+	want := []string{msgFreshPending, strings.ReplaceAll(engine.HelpTextEnglish, "`", ""), msgChatStarted, msgIssueUsage, msgAgentWaiting, issueDuplicateText(engine.Result{IssueID: issueID, IssueIdentifier: "MUL-7", IssueTitle: "Title"}), msgAccessDenied, msgIssueDisabled}
 	if len(got) != len(want) {
 		t.Fatalf("got %d replies, want %d: %+v", len(got), len(want), got)
 	}

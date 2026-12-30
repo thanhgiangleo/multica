@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   stuck: [] as unknown[],
   monitor: true,
   role: "owner" as "owner" | "member",
+  offlineRuns: null as { count: number } | null,
   desktop: false,
   markAllInboxRead: vi.fn(),
   markAllChatsRead: vi.fn(),
@@ -35,7 +36,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
-  useCurrentMember: () => ({ userId: "u1", role: state.role, member: null, isLoading: false }),
+  useCurrentMember: () => ({ userId: "u1", role: state.guest ? "guest" : state.role, member: null, isLoading: false }),
   useIsGuest: () => state.guest,
 }));
 vi.mock("../navigation", () => ({
@@ -98,7 +99,7 @@ vi.mock("../common/use-app-foreground", () => ({
   useAppForeground: () => state.appForeground,
 }));
 vi.mock("./panels/team-status", () => ({
-  useTeamAgentStatus: () => ({ stuck: state.stuck }),
+  useOwnOfflineRunsAlert: () => state.offlineRuns,
 }));
 vi.mock("../zbs/use-workflow-available", () => ({ useWorkflowAvailable: () => state.monitor }));
 vi.mock("../zbs/vpn-monitor", () => ({ useVPNMonitorAvailable: () => state.monitor }));
@@ -164,7 +165,7 @@ beforeEach(() => {
   state.inboxUnread = 0;
   state.chatSessions = [];
   state.chat = { activeSessionId: null, isOpen: false };
-  state.stuck = [];
+  state.offlineRuns = null;
   state.desktop = false;
   state.markAllInboxRead.mockReset();
   state.markAllChatsRead.mockReset();
@@ -487,8 +488,8 @@ describe("AppRail badges", () => {
     expect(link("/acme/agents")?.querySelector(".bg-warning")).toBeNull();
   });
 
-  it("flags Team when an agent is stuck", () => {
-    state.stuck = [{ id: "agent-1" }];
+  it("flags Team when runs wait on the viewer's offline machine", () => {
+    state.offlineRuns = { count: 1 };
     renderRail();
     expect(link("/acme/agents")?.querySelector(".bg-warning")).not.toBeNull();
   });

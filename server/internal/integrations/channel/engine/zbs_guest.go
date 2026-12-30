@@ -102,17 +102,15 @@ func (r *Router) mediaUploaderType(ctx context.Context, inst ResolvedInstallatio
 
 // enqueueChatRun enqueues a debounced Chat run under the trust class it was
 // scheduled as.
-func (r *Router) enqueueChatRun(ctx context.Context, session db.ChatSession, initiatorUserID pgtype.UUID, guest service.GuestTaskFence, forceFresh bool, contextRevision int64, bindingID pgtype.UUID, routeRevision int64) error {
+func (r *Router) enqueueChatRun(ctx context.Context, session db.ChatSession, initiatorUserID pgtype.UUID, guest service.GuestTaskFence, forceFresh bool, contextRevision int64, bindingID pgtype.UUID, routeRevision int64) (db.AgentTaskQueue, error) {
 	if guest.Valid() {
 		guestTasks, ok := r.tasks.(guestTaskEnqueuer)
 		if !ok {
-			return service.ErrGuestGrantInactive
+			return db.AgentTaskQueue{}, service.ErrGuestGrantInactive
 		}
-		_, err := guestTasks.EnqueueGuestChannelChatTask(ctx, session, guest, forceFresh, contextRevision, bindingID, routeRevision)
-		return err
+		return guestTasks.EnqueueGuestChannelChatTask(ctx, session, guest, forceFresh, contextRevision, bindingID, routeRevision)
 	}
-	_, err := r.tasks.EnqueueChannelChatTask(ctx, session, initiatorUserID, forceFresh, contextRevision, bindingID, routeRevision)
-	return err
+	return r.tasks.EnqueueChannelChatTask(ctx, session, initiatorUserID, forceFresh, contextRevision, bindingID, routeRevision)
 }
 
 // guestRunRefused reports an enqueue refusal expected after the owner narrows

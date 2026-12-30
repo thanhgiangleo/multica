@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -27,18 +26,15 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
-  useV1SidebarActions,
   useV1SidebarPrefs,
   type V1InboxWorkingScope,
 } from "@multica/core/navigation";
+import { useV1SidebarEdits } from "../../layout/use-v1-sidebar-edits";
 import { issueRouteRef, paths, useWorkspaceSlug } from "@multica/core/paths";
-import { isEditableShortcutTarget } from "@multica/core/shortcuts";
 import type { InboxItem } from "@multica/core/types";
-import { isImeComposing } from "@multica/core/utils";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { handleRowActivationKey } from "../../common/row-actions-menu";
-import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
+import { useOptionalNavigation } from "../../navigation";
 import { IssueAgentActivityIndicator } from "../../issues/components/issue-agent-activity-indicator";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { useStatusLabel } from "../../issues/utils/status-label";
@@ -46,9 +42,10 @@ import { useT } from "../../i18n";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useTypeLabels } from "./inbox-detail-label";
 import { getInboxDisplayTitle, inboxIssueRef, isQuotaNotice } from "./inbox-display";
-import { InboxList, type InboxListLiveMotion } from "./inbox-list";
+import { InboxList, type InboxListKeptRow, type InboxListLiveMotion, type InboxListSection } from "./inbox-list";
 import { useTimeAgo } from "./inbox-list-item";
 import { InboxRowMenu } from "./inbox-row-menu";
+import { handleListArrowKey, scrollRowIntoView, useIssueRowActivation } from "./inbox-row-navigation";
 import {
   V1AnimatedInboxRow,
   V1CollapsedWorkingPulse,
@@ -58,56 +55,28 @@ import {
 } from "./v1-inbox-motion";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 
+const NO_ITEMS: readonly InboxItem[] = [];
+
 type SplitNavigationTarget =
   | { kind: "needsMe"; key: string; index: number; item: InboxItem }
   | { kind: "working"; key: string; entry: V1InboxWorkingEntry };
 
-/**
- * Notification types that require explicit human input even while another
- * agent run keeps the issue inside the `Working` shelf.
- */
-const ACTION_REQUIRED_INBOX_TYPES = new Set<InboxItem["type"]>([
-  "agent_question",
-  "app_action_requested",
-  "app_action_reminder",
-  "app_connect_requested",
-]);
-
-function useOptionalIssueTabNavigate() {
-  const navigation = useOptionalNavigation();
-  return useCallback(
-    (href: string, intent: ReturnType<typeof resolveClickIntent>) => {
-      if (!navigation) return;
-      if (intent === "push") {
-        navigation.push(href);
-        return;
-      }
-      if (navigation.openInNewTab) {
-        if (intent === "foreground-tab") {
-          navigation.openInNewTab(href, undefined, { activate: true });
-        } else {
-          navigation.openInNewTab(href);
-        }
-        return;
-      }
-      window.open(navigation.getShareableUrl(href), "_blank", "noopener,noreferrer");
-    },
-    [navigation],
-  );
-}
-
 function V1WorkingSettingsPopover({
   compact,
   scope,
+  showInSidebar,
   canToggleWorkspaceScope,
   onCompactChange,
   onScopeChange,
+  onShowInSidebarChange,
 }: {
   compact: boolean;
   scope: V1InboxWorkingScope;
+  showInSidebar: boolean;
   canToggleWorkspaceScope: boolean;
   onCompactChange: (compact: boolean) => void;
   onScopeChange: (scope: V1InboxWorkingScope) => void;
+  onShowInSidebarChange: (show: boolean) => void;
 }) {
   const { t } = useT("inbox");
   const label = t(($) => $.list.working_display_settings);
@@ -129,7 +98,7 @@ function V1WorkingSettingsPopover({
         align="end"
         sideOffset={6}
         collisionPadding={12}
-        className="w-[254px] gap-0 p-2.5"
+        className="w-[254px] gap-0 p-3"
       >
         <div className="mb-1.5 px-1 text-micro font-medium text-faint-foreground">
           {t(($) => $.list.working_settings_title)}
@@ -172,6 +141,23 @@ function V1WorkingSettingsPopover({
                   }
                 />
               </div>
+              <div className="my-1 border-t border-border" />
+              <div className="flex items-center justify-between gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-sidebar-accent/50">
+                <div className="min-w-0">
+                  <div className="text-label font-medium text-foreground">
+                    {t(($) => $.list.working_sidebar_label)}
+                  </div>
+                  <div className="text-micro text-muted-foreground">
+                    {t(($) => $.list.working_sidebar_hint)}
+                  </div>
+                </div>
+                <Switch
+                  size="sm"
+                  checked={showInSidebar}
+                  aria-label={t(($) => $.list.working_sidebar_label)}
+                  onCheckedChange={onShowInSidebarChange}
+                />
+              </div>
             </>
           )}
         </div>
@@ -184,11 +170,13 @@ function V1CompactWorkingRow({
   wsId,
   entry,
   isSelected,
+  isSettled = false,
   onSelect,
 }: {
   wsId: string;
   entry: V1InboxWorkingEntry;
   isSelected: boolean;
+  isSettled?: boolean;
   onSelect: () => void;
 }) {
   const { t: tIssues } = useT("issues");
@@ -197,7 +185,6 @@ function V1CompactWorkingRow({
   const openContextMenu = useInboxContextMenu();
   const slug = useWorkspaceSlug();
   const navigation = useOptionalNavigation();
-  const openIssueInTab = useOptionalIssueTabNavigate();
 
   const needsIssueFallback =
     entry.kind === "issue" && !entry.issueTitle && !!wsId && !!entry.issueId;
@@ -207,7 +194,7 @@ function V1CompactWorkingRow({
   });
 
   const isInbox = entry.kind === "inbox";
-  const showUnread = isInbox && entry.item.read !== true;
+  const showUnread = isInbox && !isSettled && entry.item.read !== true;
   const title = isInbox
     ? isQuotaNotice(entry.item.type)
       ? typeLabels[entry.item.type]
@@ -216,10 +203,6 @@ function V1CompactWorkingRow({
   const identifier = isInbox
     ? (entry.issueIdentifier ?? entry.item.issue_identifier ?? entry.item.details?.issue_identifier ?? undefined)
     : (issue?.identifier ?? entry.issueIdentifier);
-  const actionRequiredLabel =
-    isInbox && ACTION_REQUIRED_INBOX_TYPES.has(entry.item.type)
-      ? typeLabels[entry.item.type]
-      : null;
   const status = entry.status ?? "running";
   const isQueued = status === "queued";
   const createdAt = isInbox
@@ -245,6 +228,7 @@ function V1CompactWorkingRow({
             : issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }),
         )
     : null;
+  const activation = useIssueRowActivation(issueHref, onSelect);
 
   const hoverTitle =
     title && identifier ? `${identifier} · ${title}` : (title ?? identifier ?? undefined);
@@ -254,31 +238,17 @@ function V1CompactWorkingRow({
       data-mc="inbox-item"
       data-testid={`working-row-${entry.issueId}`}
       data-working-density="compact"
+      data-working-state={status}
       data-working-scope={entry.kind === "issue" ? (entry.scope ?? "mine") : "mine"}
       data-read={showUnread ? "false" : "true"}
       data-selected={isSelected ? "true" : "false"}
       role="button"
       tabIndex={0}
       title={hoverTitle}
-      onClick={(e) => {
-        if (issueHref && navigation) {
-          const intent = resolveClickIntent(e);
-          if (intent !== "push") {
-            openIssueInTab(issueHref, intent);
-            return;
-          }
-        }
-        onSelect();
-      }}
-      onKeyDown={(e) => handleRowActivationKey(e, onSelect)}
-      onAuxClick={(e) => {
-        if (e.defaultPrevented || e.button !== 1 || !issueHref || !navigation) return;
-        e.preventDefault();
-        openIssueInTab(issueHref, "background-tab");
-      }}
+      {...activation}
       onContextMenu={
-        isInbox && openContextMenu
-          ? (e) => openContextMenu(entry.item, e)
+        isInbox && openContextMenu && (!isSettled || Boolean(issueHref))
+          ? (e) => openContextMenu(entry.item, e, isSettled ? { settled: true } : undefined)
           : undefined
       }
       className={cn(
@@ -294,7 +264,7 @@ function V1CompactWorkingRow({
           actorId={actorId}
           size="xs"
           profileLink={false}
-          className={cn("size-[18px]", isQueued && "opacity-50")}
+          className={cn("size-[18px]", isQueued && "opacity-60")}
         />
       ) : (
         <Skeleton className="size-[18px] shrink-0 rounded-full" />
@@ -324,29 +294,20 @@ function V1CompactWorkingRow({
           <Skeleton className="h-3.5 w-3/4" />
         )}
       </div>
-      {actionRequiredLabel && (
-        <span
-          data-slot="v1-compact-action-required"
-          title={actionRequiredLabel}
-          className="max-w-28 shrink-0 truncate rounded-sm bg-warning-soft px-1.5 py-[1px] text-micro font-medium text-warning"
-        >
-          {actionRequiredLabel}
-        </span>
-      )}
       <div className="flex shrink-0 items-center gap-1">
         <div className="relative flex shrink-0 items-center justify-end tabular-nums">
           <span className="flex items-center">
             {isQueued ? (
-              <span className="text-micro text-faint-foreground">
+              <span className="whitespace-nowrap text-micro text-faint-foreground">
                 {tIssues(($) => $.agent_activity.status_queued)}
               </span>
             ) : createdAt ? (
-              <span className="text-micro text-muted-foreground">{timeAgo(createdAt)}</span>
+              <span className="whitespace-nowrap text-micro text-muted-foreground">{timeAgo(createdAt)}</span>
             ) : null}
           </span>
         </div>
-        {isInbox && openContextMenu && navigation && (
-          <InboxRowMenu item={entry.item} view="inbox" />
+        {isInbox && openContextMenu && navigation && (!isSettled || Boolean(issueHref)) && (
+          <InboxRowMenu item={entry.item} view="inbox" settled={isSettled} />
         )}
       </div>
     </div>
@@ -357,11 +318,13 @@ function V1WorkingIssueRow({
   wsId,
   entry,
   isSelected,
+  isSettled = false,
   onSelect,
 }: {
   wsId: string;
   entry: V1InboxWorkingEntry;
   isSelected: boolean;
+  isSettled?: boolean;
   onSelect: () => void;
 }) {
   const timeAgo = useTimeAgo();
@@ -369,18 +332,19 @@ function V1WorkingIssueRow({
   const openContextMenu = useInboxContextMenu();
   const slug = useWorkspaceSlug();
   const navigation = useOptionalNavigation();
-  const openIssueInTab = useOptionalIssueTabNavigate();
   const isInbox = entry.kind === "inbox";
+  const status = entry.status ?? "running";
   // `/api/agent-task-snapshot` already hydrates `issue_title` and
-  // `issue_identifier`, avoiding N+1 issue fetches when many issues are working;
-  // only fall back to `issueDetailOptions` if an older server omits them.
+  // `issue_identifier`, avoiding N+1 issue fetches when many issues are
+  // working; only fall back to `issueDetailOptions` if an older server omits
+  // them.
   const needsIssueFallback =
     !isInbox && !entry.issueTitle && !!wsId && !!entry.issueId;
   const { data: issue } = useQuery({
     ...issueDetailOptions(wsId, entry.issueId),
     enabled: needsIssueFallback,
   });
-  const showUnread = isInbox && entry.item.read !== true;
+  const showUnread = isInbox && !isSettled && entry.item.read !== true;
   const title = isInbox
     ? isQuotaNotice(entry.item.type)
       ? typeLabels[entry.item.type]
@@ -389,10 +353,6 @@ function V1WorkingIssueRow({
   const identifier = isInbox
     ? (entry.issueIdentifier ?? entry.item.issue_identifier ?? entry.item.details?.issue_identifier ?? undefined)
     : (issue?.identifier ?? entry.issueIdentifier);
-  const actionRequiredLabel =
-    isInbox && ACTION_REQUIRED_INBOX_TYPES.has(entry.item.type)
-      ? typeLabels[entry.item.type]
-      : null;
   const createdAt = isInbox
     ? (entry.taskCreatedAt ?? entry.item.created_at)
     : entry.createdAt;
@@ -405,9 +365,13 @@ function V1WorkingIssueRow({
             : issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }),
         )
     : null;
+  const activation = useIssueRowActivation(issueHref, onSelect);
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const statusLabelOf = useStatusLabel(wsId);
-  const issueStatus = issue?.status ?? (isInbox ? (entry.issueStatus ?? entry.item.issue_status) : null);
+  const issueStatus =
+    issue?.status ??
+    entry.issueStatus ??
+    (isInbox ? entry.item.issue_status : null);
   const statusColor = issueStatus ? colorOf(issueStatus) : null;
   const actorType = entry.agentId
     ? "agent"
@@ -425,34 +389,20 @@ function V1WorkingIssueRow({
       data-mc="inbox-item"
       data-testid={`working-row-${entry.issueId}`}
       data-working-density="standard"
+      data-working-state={status}
       data-working-scope={entry.kind === "issue" ? (entry.scope ?? "mine") : "mine"}
       data-read={showUnread ? "false" : "true"}
       data-selected={isSelected ? "true" : "false"}
       role="button"
       tabIndex={0}
-      onClick={(e) => {
-        if (issueHref && navigation) {
-          const intent = resolveClickIntent(e);
-          if (intent !== "push") {
-            openIssueInTab(issueHref, intent);
-            return;
-          }
-        }
-        onSelect();
-      }}
-      onKeyDown={(e) => handleRowActivationKey(e, onSelect)}
-      onAuxClick={(e) => {
-        if (e.defaultPrevented || e.button !== 1 || !issueHref || !navigation) return;
-        e.preventDefault();
-        openIssueInTab(issueHref, "background-tab");
-      }}
+      {...activation}
       onContextMenu={
-        isInbox && openContextMenu
-          ? (e) => openContextMenu(entry.item, e)
+        isInbox && openContextMenu && (!isSettled || Boolean(issueHref))
+          ? (e) => openContextMenu(entry.item, e, isSettled ? { settled: true } : undefined)
           : undefined
       }
       className={cn(
-        "group flex w-full cursor-default select-none items-center gap-2.5 rounded-md px-2 py-2.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
+        "group flex w-full cursor-default select-none items-center gap-2 rounded-md px-2 py-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
         isSelected
           ? "bg-accent"
           : "hover:bg-accent/50 data-[popup-open]:bg-accent/50",
@@ -494,7 +444,9 @@ function V1WorkingIssueRow({
               <span
                 className={cn(
                   "truncate text-body transition-colors",
-                  showUnread ? "font-medium text-foreground" : "text-muted-foreground",
+                  isSelected || showUnread
+                    ? "font-medium text-foreground"
+                    : "text-muted-foreground",
                 )}
               >
                 {title}
@@ -503,26 +455,15 @@ function V1WorkingIssueRow({
               <Skeleton className="h-4 w-3/4" />
             )}
           </div>
-          {isInbox && openContextMenu && navigation && (
-            <InboxRowMenu item={entry.item} view="inbox" />
+          {isInbox && openContextMenu && navigation && (!isSettled || Boolean(issueHref)) && (
+            <InboxRowMenu item={entry.item} view="inbox" settled={isSettled} />
           )}
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <p className="min-w-0 truncate text-caption text-muted-foreground">
-              {identifier ?? ""}
-            </p>
-            {actionRequiredLabel && (
-              <span
-                data-slot="v1-standard-action-required"
-                title={actionRequiredLabel}
-                className="max-w-28 shrink-0 truncate rounded-sm bg-warning-soft px-1.5 py-[1px] text-micro font-medium text-warning"
-              >
-                {actionRequiredLabel}
-              </span>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <p className="shrink-0 whitespace-nowrap text-caption text-muted-foreground">
+            {identifier ?? ""}
+          </p>
+          <div className="flex min-w-0 items-center justify-end gap-1.5">
             <IssueAgentActivityIndicator
               issueId={entry.issueId}
               hoverCard={false}
@@ -543,7 +484,7 @@ function V1WorkingIssueRow({
               </span>
             )}
             {createdAt && (
-              <span className="text-caption text-muted-foreground">
+              <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
                 {timeAgo(createdAt)}
               </span>
             )}
@@ -621,16 +562,18 @@ export function useV1WorkspaceOthersDisclosure({
 }
 
 /**
- * Multica 1.0 Attention Center Inbox list: renders `Needs me` on top and a
- * bottom-docked collapsible `Working` shelf below whenever any eligible issue
- * has an active agent run (running or queued). Supports compact single-line vs
+ * Multica 1.0 Attention Center Inbox list: renders `Needs me` on top, `Updates`
+ * below it in the same scroller, and a bottom-docked collapsible `Working` shelf
+ * whenever any eligible issue has an active agent run (running or queued). Supports compact single-line vs
  * standard two-line display and personal vs workspace-wide scope preferences.
  */
 export function V1InboxSplitList({
   wsId,
   needsMeItems,
+  updateItems = NO_ITEMS,
   workingEntries,
   selectedKey,
+  keptRow,
   onSelect,
   onSelectIssue,
   onAction,
@@ -645,8 +588,11 @@ export function V1InboxSplitList({
 }: {
   wsId: string;
   needsMeItems: InboxItem[];
+  updateItems?: readonly InboxItem[];
   workingEntries: readonly V1InboxWorkingEntry[];
   selectedKey: string;
+  /** Open row kept in place after auto-archive/snooze/filter drop (`keepOpenInboxRow`). */
+  keptRow?: InboxListKeptRow | null;
   onSelect: (item: InboxItem) => void;
   onSelectIssue: (issueId: string) => void;
   onAction: (id: string) => void;
@@ -672,13 +618,15 @@ export function V1InboxSplitList({
     inboxWorkingOthersCollapsed: persistedOthersCollapsed,
     inboxWorkingCompact: workingCompact,
     inboxWorkingScope: persistedScope,
+    inboxWorkingShowInSidebar: showInSidebar,
   } = useV1SidebarPrefs(wsId);
   const {
     setInboxWorkingCollapsed,
     setInboxWorkingOthersCollapsed,
     setInboxWorkingCompact,
     setInboxWorkingScope,
-  } = useV1SidebarActions(wsId);
+    setInboxWorkingShowInSidebar,
+  } = useV1SidebarEdits(wsId);
   const effectiveScope: V1InboxWorkingScope = isGuest ? "mine" : persistedScope;
 
   const splitContainerRef = useRef<HTMLDivElement>(null);
@@ -786,17 +734,7 @@ export function V1InboxSplitList({
   }, []);
 
   const scrollWorkingRowIntoView = useCallback((key: string) => {
-    const scroller = workingScrollRef.current;
-    const row = workingRowRefs.current.get(key);
-    if (!scroller || !row) return;
-    const scrollerRect = scroller.getBoundingClientRect();
-    const rowRect = row.getBoundingClientRect();
-    if (scrollerRect.height <= 0 || rowRect.height <= 0) return;
-    if (rowRect.top < scrollerRect.top) {
-      scroller.scrollTop += rowRect.top - scrollerRect.top;
-    } else if (rowRect.bottom > scrollerRect.bottom) {
-      scroller.scrollTop += rowRect.bottom - scrollerRect.bottom;
-    }
+    scrollRowIntoView(workingScrollRef.current, workingRowRefs.current.get(key));
   }, []);
 
   // Keep the selected Working row in view when stepping with arrows or J/K,
@@ -814,16 +752,17 @@ export function V1InboxSplitList({
     scrollWorkingRowIntoView,
   ]);
 
+  const listItems = useMemo(() => [...needsMeItems, ...updateItems], [needsMeItems, updateItems]);
   const hasWorking = orderedWorkingEntries.length > 0;
   // Only hide the upper pane under the running-only filter when there are
   // Working rows to show; otherwise keep `InboxList` mounted so the empty
   // filter state and its "Clear filters" action remain reachable.
   const hideNeedsMePane =
-    workingOnlyFilter && needsMeItems.length === 0 && hasWorking;
+    workingOnlyFilter && listItems.length === 0 && hasWorking;
 
   const needsMeKeys = useMemo(
-    () => needsMeItems.map((item) => item.issue_id ?? item.id),
-    [needsMeItems],
+    () => listItems.map((item) => item.issue_id ?? item.id),
+    [listItems],
   );
   const workingKeys = useMemo(
     () => orderedWorkingEntries.map((entry) => entry.key),
@@ -854,7 +793,7 @@ export function V1InboxSplitList({
   const navigationTargets = useMemo((): readonly SplitNavigationTarget[] => {
     const needsMeTargets: SplitNavigationTarget[] = hideNeedsMePane
       ? []
-      : needsMeItems.map((item, index) => ({
+      : listItems.map((item, index) => ({
           kind: "needsMe",
           key: item.issue_id ?? item.id,
           index,
@@ -871,7 +810,7 @@ export function V1InboxSplitList({
       }),
     );
     return [...needsMeTargets, ...workingTargets];
-  }, [hideNeedsMePane, needsMeItems, orderedWorkingEntries, mineEntries, workspaceOthersOpen]);
+  }, [hideNeedsMePane, listItems, orderedWorkingEntries, mineEntries, workspaceOthersOpen]);
 
   const selectWorkingEntry = useCallback(
     (entry: V1InboxWorkingEntry) => {
@@ -885,30 +824,9 @@ export function V1InboxSplitList({
     [focusSplitList, onSelect, onSelectIssue],
   );
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    if (event.defaultPrevented || isImeComposing(event)) return;
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    if (isEditableShortcutTarget(event.target)) return;
-    if (navigationTargets.length === 0) return;
-
-    // Claim the key even at the ends of the list so native scroll does not
-    // move the viewport away from the selected row (matches InboxList).
-    event.preventDefault();
-    focusSplitList();
-
-    const current = navigationTargets.findIndex((target) => target.key === selectedKey);
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    const nextIndex =
-      current < 0
-        ? step === 1
-          ? 0
-          : navigationTargets.length - 1
-        : Math.min(Math.max(current + step, 0), navigationTargets.length - 1);
-    if (nextIndex === current) return;
-    const target = navigationTargets[nextIndex];
+  const stepTo = (index: number) => {
+    const target = navigationTargets[index];
     if (!target) return;
-
     if (target.kind === "needsMe") {
       needsMeVirtuosoRef.current?.scrollIntoView({ index: target.index });
       onSelect(target.item);
@@ -922,39 +840,68 @@ export function V1InboxSplitList({
     }
   };
 
-  const renderWorkingEntry = (entry: V1InboxWorkingEntry) => (
-    <V1AnimatedInboxRow
-      key={entry.key}
-      enterAnimated={motionState.enterWorkingKeys.has(entry.key)}
-      allowExitRef={allowExitRef}
-      enterSlideY={-4}
-      exitSlideY={-4}
-      rowRef={(el) => {
-        if (el) workingRowRefs.current.set(entry.key, el);
-        else workingRowRefs.current.delete(entry.key);
-      }}
-    >
-      {workingCompact ? (
-        <V1CompactWorkingRow
-          wsId={wsId}
-          entry={entry}
-          isSelected={entry.key === selectedKey}
-          onSelect={() => selectWorkingEntry(entry)}
+  const renderWorkingEntry = (entry: V1InboxWorkingEntry) => {
+    const isSettled =
+      entry.kind === "inbox" && keptRow?.itemId === entry.item.id && keptRow.settled;
+    return (
+      <V1AnimatedInboxRow
+        key={entry.key}
+        enterAnimated={motionState.enterWorkingKeys.has(entry.key)}
+        allowExitRef={allowExitRef}
+        enterSlideY={-4}
+        exitSlideY={-4}
+        rowRef={(el) => {
+          if (el) workingRowRefs.current.set(entry.key, el);
+          else workingRowRefs.current.delete(entry.key);
+        }}
+      >
+        {workingCompact ? (
+          <V1CompactWorkingRow
+            wsId={wsId}
+            entry={entry}
+            isSelected={entry.key === selectedKey}
+            isSettled={isSettled}
+            onSelect={() => selectWorkingEntry(entry)}
+          />
+        ) : (
+          <V1WorkingIssueRow
+            wsId={wsId}
+            entry={entry}
+            isSelected={entry.key === selectedKey}
+            isSettled={isSettled}
+            onSelect={() => selectWorkingEntry(entry)}
+          />
+        )}
+        <V1RowArrivalHighlight
+          arrival={motionState.workingArrivals.get(entry.key)}
+          tone="info"
         />
-      ) : (
-        <V1WorkingIssueRow
-          wsId={wsId}
-          entry={entry}
-          isSelected={entry.key === selectedKey}
-          onSelect={() => selectWorkingEntry(entry)}
-        />
-      )}
-      <V1RowArrivalHighlight
-        arrival={motionState.workingArrivals.get(entry.key)}
-        tone="info"
-      />
-    </V1AnimatedInboxRow>
-  );
+      </V1AnimatedInboxRow>
+    );
+  };
+
+  const updatesUnread = updateItems.filter((item) => item.read !== true).length;
+  const updatesSection: InboxListSection | undefined =
+    updateItems.length > 0
+      ? {
+          at: needsMeItems.length,
+          header: (
+            <h2
+              data-slot="v1-inbox-updates"
+              className="mt-2 flex h-7 items-center gap-1.5 px-2 text-micro font-medium text-muted-foreground"
+            >
+              {t(($) => $.list.updates_title)}
+              {updatesUnread > 0 && (
+                <NumberFlow
+                  value={updatesUnread}
+                  format={{ maximumFractionDigits: 0 }}
+                  className="tabular-nums text-faint-foreground"
+                />
+              )}
+            </h2>
+          ),
+        }
+      : undefined;
 
   const caughtUpEmptyContent = hasWorking ? (
     <div
@@ -963,7 +910,7 @@ export function V1InboxSplitList({
     >
       <span
         aria-hidden="true"
-        className="mb-2.5 flex size-9 items-center justify-center rounded-xl border border-border bg-page-canvas text-success"
+        className="mb-3 flex size-9 items-center justify-center rounded-xl border border-border bg-page-canvas text-success"
       >
         <Check className="size-4" />
       </span>
@@ -981,7 +928,14 @@ export function V1InboxSplitList({
       ref={splitContainerRef}
       data-slot="v1-inbox-split-list"
       tabIndex={-1}
-      onKeyDown={handleKeyDown}
+      onKeyDown={(event) =>
+        handleListArrowKey(event, {
+          keys: navigationTargets.map((target) => target.key),
+          selectedKey,
+          focusList: focusSplitList,
+          onStep: stepTo,
+        })
+      }
       className="flex min-h-0 flex-1 flex-col overflow-hidden outline-none"
     >
       {!hideNeedsMePane && (
@@ -990,9 +944,11 @@ export function V1InboxSplitList({
           className="flex min-h-0 flex-1 flex-col overflow-hidden"
         >
           <InboxList
-            items={needsMeItems}
+            items={listItems}
+            section={updatesSection}
             view="inbox"
             selectedKey={selectedKey}
+            keptRow={keptRow}
             onSelect={onSelect}
             onAction={onAction}
             emptyLabel={emptyLabel}
@@ -1016,7 +972,7 @@ export function V1InboxSplitList({
               !hideNeedsMePane && "border-t border-border",
               hideNeedsMePane
                 ? "flex-1"
-                : needsMeItems.length === 0
+                : listItems.length === 0
                   ? "max-h-[65%] shrink-0"
                   : "max-h-[45%] shrink-0",
             )}
@@ -1059,9 +1015,11 @@ export function V1InboxSplitList({
                   <V1WorkingSettingsPopover
                     compact={workingCompact}
                     scope={effectiveScope}
+                    showInSidebar={showInSidebar}
                     canToggleWorkspaceScope={!isGuest}
                     onCompactChange={setInboxWorkingCompact}
                     onScopeChange={setInboxWorkingScope}
+                    onShowInSidebarChange={setInboxWorkingShowInSidebar}
                   />
                   <CollapsibleTrigger
                     data-slot="v1-inbox-working-chevron"
