@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { runtimeModelsOptions } from "@multica/core/runtimes";
 import type { Agent, AgentTask } from "@multica/core/types";
-import { saveWorkflow, type Workflow, type WorkflowStep, type WorkflowTaskModel } from "@multica/core/zbs";
+import { saveWorkflow, type Workflow, type WorkflowStep } from "@multica/core/zbs";
 import { Button } from "@multica/ui/components/ui/button";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
@@ -19,16 +19,15 @@ const CARD = "space-y-3 rounded-2xl border bg-card p-4 shadow-surface";
 const ICON = { agent: Bot, human: User, script: SquareTerminal };
 
 /** The workflow definition: its diagram, one step's settings and the saved versions. */
-export function WorkflowSetup({ workspace, project, workflow, runs, asked, agents, agentName, memberName, now }: {
+export function WorkflowSetup({ workspace, project, workflow, runs, agents, agentName, memberName }: {
   workspace: string;
   project: string;
   workflow: Workflow | undefined;
+  /** Only used to suggest first steps for a project that has no workflow yet. */
   runs: AgentTask[];
-  asked: Map<string, WorkflowTaskModel>;
   agents: Agent[];
   agentName: (id: string) => string;
   memberName: (id: string) => string;
-  now: number;
 }) {
   const { t } = useT("zbs");
   const queryClient = useQueryClient();
@@ -114,7 +113,7 @@ export function WorkflowSetup({ workspace, project, workflow, runs, asked, agent
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {steps.length === 0
           ? <p className="text-muted-foreground">{t(($) => $.workflow.empty)}</p>
-          : <WorkflowDiagram steps={steps} runs={runs} asked={asked} modelOf={modelOf} agentName={agentName} selected={index} onSelect={setSelected} now={now} />}
+          : <WorkflowDiagram steps={steps} modelOf={modelOf} agentName={agentName} selected={index} onSelect={setSelected} />}
         {canEdit && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-caption text-muted-foreground">{t(($) => $.workflow.add_step)}</span>

@@ -37,6 +37,8 @@ export function WorkflowPage() {
   const [projectChoice, setProject] = useState("");
   const [issueChoice, setIssue] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  // Defining a workflow belongs to a project; reading what happened belongs to an issue.
+  const [view, setView] = useState<"runs" | "setup">("runs");
   const [now, setNow] = useState(() => Date.now());
 
   const enabled = useQuery(workflowProjectsOptions(workspace)).data ?? [];
@@ -100,8 +102,21 @@ export function WorkflowPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background">
-      <PageHeader>
+      <PageHeader className="justify-between gap-3">
         <h1 className="text-body font-semibold">{t(($) => $.workflow.title)}</h1>
+        <div role="group" aria-label={t(($) => $.workflow.view)} className="flex h-8 items-center gap-1 rounded-md border bg-muted p-1">
+          {(["runs", "setup"] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={view === key}
+              onClick={() => setView(key)}
+              className={cn("h-full rounded-sm px-3 text-caption font-medium", view === key && "bg-card shadow-surface")}
+            >
+              {key === "runs" ? t(($) => $.workflow.view_runs) : t(($) => $.workflow.tab_setup)}
+            </button>
+          ))}
+        </div>
       </PageHeader>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         <div className="flex flex-wrap items-end gap-3">
@@ -112,37 +127,41 @@ export function WorkflowPage() {
             choices={projects.map((p) => ({ key: p.id, label: p.title }))}
             onSelect={(id) => { setProject(id); setIssue(""); }}
           />
-          <Picker
-            label={t(($) => $.workflow.issue)}
-            className="min-w-64 max-w-3xl flex-1"
-            width="w-[32rem]"
-            value={issueId}
-            choices={issues.filter((i) => matches(i, filter) || i.id === issueId).map((i) => ({
-              key: i.id,
-              label: `${i.identifier} · ${i.title}`,
-              hint: `${i.status} · ${new Date(i.updated_at).toLocaleString()}`,
-              icon: <StatusIcon status={i.status} category={i.status_category} className="size-4 shrink-0" />,
-            }))}
-            onSelect={setIssue}
-          />
-          <div role="group" aria-label={t(($) => $.workflow.filter)} className="flex h-9 items-center gap-1 rounded-md border bg-muted p-1">
-            {(Object.keys(filterLabel) as Filter[]).map((key) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={filter === key}
-                disabled={key !== "all" && !issues.some((i) => matches(i, key))}
-                onClick={() => { setFilter(key); setIssue(issues.find((i) => matches(i, key))?.id ?? ""); }}
-                className={cn("h-full rounded-sm px-3 text-caption font-medium disabled:opacity-40", filter === key && "bg-card shadow-surface")}
-              >
-                {filterLabel[key]}
-              </button>
-            ))}
-          </div>
+          {view === "runs" && (
+            <>
+              <Picker
+                label={t(($) => $.workflow.issue)}
+                className="min-w-64 max-w-3xl flex-1"
+                width="w-[32rem]"
+                value={issueId}
+                choices={issues.filter((i) => matches(i, filter) || i.id === issueId).map((i) => ({
+                  key: i.id,
+                  label: `${i.identifier} · ${i.title}`,
+                  hint: `${i.status} · ${new Date(i.updated_at).toLocaleString()}`,
+                  icon: <StatusIcon status={i.status} category={i.status_category} className="size-4 shrink-0" />,
+                }))}
+                onSelect={setIssue}
+              />
+              <div role="group" aria-label={t(($) => $.workflow.filter)} className="flex h-9 items-center gap-1 rounded-md border bg-muted p-1">
+                {(Object.keys(filterLabel) as Filter[]).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={filter === key}
+                    disabled={key !== "all" && !issues.some((i) => matches(i, key))}
+                    onClick={() => { setFilter(key); setIssue(issues.find((i) => matches(i, key))?.id ?? ""); }}
+                    className={cn("h-full rounded-sm px-3 text-caption font-medium disabled:opacity-40", filter === key && "bg-card shadow-surface")}
+                  >
+                    {filterLabel[key]}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
         {projects.length === 0 && <p className="text-muted-foreground">{t(($) => $.workflow.no_projects)}</p>}
         {(workflow.isError || runsQuery.isError) && <p role="alert" className="text-destructive">{t(($) => $.workflow.load_failed)}</p>}
-        {issue && (
+        {view === "runs" && issue && (
           <section className="space-y-3 rounded-2xl border bg-card p-4 shadow-surface" aria-label={issue.identifier}>
             <div className="flex flex-wrap items-center gap-2">
               <StatusIcon status={issue.status} category={issue.status_category} className="size-4 shrink-0" />
@@ -185,25 +204,27 @@ export function WorkflowPage() {
             )}
           </section>
         )}
-        <Tabs defaultValue="activity">
-          <TabsList>
-            <TabsTrigger value="activity">{t(($) => $.workflow.tab_activity)}</TabsTrigger>
-            <TabsTrigger value="setup">{t(($) => $.workflow.tab_setup)}</TabsTrigger>
-            <TabsTrigger value="audit">{t(($) => $.workflow.audit)}</TabsTrigger>
-          </TabsList>
-          <TabsContent value="activity" className="pt-3">
-            <WorkflowActivity events={events} steps={steps} asked={asked} agentName={agentName} memberName={memberName} now={now} />
-          </TabsContent>
-          <TabsContent value="setup" className="pt-3">
+        {view === "setup" ? (
+          project && (
             <WorkflowSetup
-              key={project} workspace={workspace} project={project} workflow={workflow.data} runs={runs} asked={asked}
-              agents={agents} agentName={agentName} memberName={memberName} now={now}
+              key={project} workspace={workspace} project={project} workflow={workflow.data} runs={runs}
+              agents={agents} agentName={agentName} memberName={memberName}
             />
-          </TabsContent>
-          <TabsContent value="audit" className="pt-3">
-            <WorkflowAudit runs={runs} asked={asked} agentName={agentName} issueName={issue?.identifier ?? issueId} now={now} />
-          </TabsContent>
-        </Tabs>
+          )
+        ) : (
+          <Tabs defaultValue="activity">
+            <TabsList>
+              <TabsTrigger value="activity">{t(($) => $.workflow.tab_activity)}</TabsTrigger>
+              <TabsTrigger value="audit">{t(($) => $.workflow.audit)}</TabsTrigger>
+            </TabsList>
+            <TabsContent value="activity" className="pt-3">
+              <WorkflowActivity events={events} steps={steps} asked={asked} agentName={agentName} memberName={memberName} now={now} />
+            </TabsContent>
+            <TabsContent value="audit" className="pt-3">
+              <WorkflowAudit runs={runs} asked={asked} agentName={agentName} issueName={issue?.identifier ?? issueId} now={now} />
+            </TabsContent>
+          </Tabs>
+        )}
       </div>
     </div>
   );

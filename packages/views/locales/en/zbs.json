@@ -186,7 +186,6 @@
     "failed": "Failed",
     "cancelled": "Cancelled",
     "default_model": "agent default",
-    "ran_with": "Ran with {{model}}",
     "step_name": "Step name",
     "model_hint": "Empty keeps the agent's own model. Applies to new runs in this project.",
     "thinking": "Thinking level",
@@ -245,6 +244,8 @@
     "input_tokens": "Input tokens",
     "output_tokens": "Output tokens",
     "input_value": "{{total}} · {{cached}}% from cache",
-    "token_hint": "Every model call in a run sends the whole conversation again. The part the provider had already seen is read from cache, so it is usually most of the input."
+    "token_hint": "Every model call in a run sends the whole conversation again. The part the provider had already seen is read from cache, so it is usually most of the input.",
+    "view": "View",
+    "view_runs": "Issue runs"
   }
 }
