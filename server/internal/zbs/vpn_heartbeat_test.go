@@ -60,3 +60,19 @@ func TestVPNHeartbeat(t *testing.T) {
 		}
 	}
 }
+
+func TestParseVPNBeat(t *testing.T) {
+	for message, runtime := range map[string]string{"1": "", "1111": "ready", "0110": "stopped", "000?": "missing", "1???": ""} {
+		if beat, ok := parseVPNBeat(message); !ok || beat.runtime != runtime {
+			t.Fatalf("%q: %v %+v", message, ok, beat)
+		}
+	}
+	if beat, _ := parseVPNBeat("0011"); beat.up || beat.profile == nil || *beat.profile {
+		t.Fatalf("no profile: %+v", beat)
+	}
+	for _, message := range []string{"", "2", "11", "11111", "1x00"} {
+		if _, ok := parseVPNBeat(message); ok {
+			t.Fatalf("accepted %q", message)
+		}
+	}
+}
