@@ -1761,6 +1761,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		return util.UUIDToString(ws.ID), nil
 	})
 	// zbs: machines authenticate with their own heartbeat token, not a session.
+	zbs.ShareVPNHeartbeats(cacheRedis)
 	r.Get("/api/zbs/vpn-heartbeat", zbs.New(h).VPNHeartbeat)
 
 	r.Get("/ws", func(w http.ResponseWriter, r *http.Request) {
