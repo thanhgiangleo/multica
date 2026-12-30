@@ -16,4 +16,6 @@ The board polls every 15 seconds while open in the foreground. Source freshness 
 
 A machine can report itself through `vpn-heartbeat/agent.c`, which keeps one WebSocket open to `/api/zbs/vpn-heartbeat`. Put `heartbeat-tokens.json` beside the snapshot, mapping the SHA-256 hex of each machine's random token to its target label. A listed machine shows its own report ("live") or "no signal" after 16 seconds of silence, never the older scan result. Reports are held in memory on one backend replica.
 
+The agent also reports whether the runtime daemon runs. To report whether a VPN profile exists and the runtime is logged in, install `vpn-heartbeat/setup-flags.sh` with `zbs-setup-flags.service`; it runs as root and writes only two yes/no flags. Without it those two stay as last collected.
+
 After enabling, check the owner can open VPN Monitor from the rail and see the measurement timestamp. Verify the timestamp advances after the next scanner pass. Verify an unlisted account cannot obtain the data, including by direct API access. To disable, remove the VPN Monitor settings and the mount from the backend deployment.

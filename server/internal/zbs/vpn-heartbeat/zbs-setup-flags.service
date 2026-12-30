@@ -1,0 +1,16 @@
+# Install setup-flags.sh as /usr/local/bin/zbs-setup-flags (mode 0755).
+[Unit]
+Description=Setup flags for the VPN heartbeat
+
+[Service]
+ExecStart=/usr/local/bin/zbs-setup-flags
+RuntimeDirectory=zbs-setup
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=30
+Nice=19
+MemoryMax=32M
+CPUQuota=5%
+
+[Install]
+WantedBy=multi-user.target

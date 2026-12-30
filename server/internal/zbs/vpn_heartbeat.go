@@ -21,9 +21,12 @@ const (
 )
 
 type vpnBeat struct {
-	up   bool
-	at   time.Time
-	conn *websocket.Conn
+	up bool
+	// Setup facts, absent from agents that only report the tunnel.
+	profile *bool
+	runtime string
+	at      time.Time
+	conn    *websocket.Conn
 }
 
 var (
@@ -47,7 +50,33 @@ func vpnHeartbeatTokens(snapshot string) map[string]string {
 	return tokens
 }
 
-// VPNHeartbeat accepts one machine's WebSocket. Each message is "1" (VPN up) or "0".
+// parseVPNBeat reads "1" (VPN up) or "0", optionally followed by three flags,
+// each "0", "1" or "?": has a VPN profile, runtime logged in, runtime running.
+func parseVPNBeat(message string) (vpnBeat, bool) {
+	if (len(message) != 1 && len(message) != 4) || (message[0] != '0' && message[0] != '1') ||
+		strings.Trim(message[1:], "01?") != "" {
+		return vpnBeat{}, false
+	}
+	beat := vpnBeat{up: message[0] == '1'}
+	if len(message) == 1 {
+		return beat, true
+	}
+	if message[1] != '?' {
+		profile := message[1] == '1'
+		beat.profile = &profile
+	}
+	switch login, running := message[2], message[3]; {
+	case login == '0':
+		beat.runtime = "missing"
+	case login == '1' && running == '1':
+		beat.runtime = "ready"
+	case login == '1' && running == '0':
+		beat.runtime = "stopped"
+	}
+	return beat, true
+}
+
+// VPNHeartbeat accepts one machine's WebSocket. See parseVPNBeat for messages.
 func (h *Handler) VPNHeartbeat(w http.ResponseWriter, r *http.Request) {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	sum := sha256.Sum256([]byte(token))
@@ -79,7 +108,11 @@ func (h *Handler) VPNHeartbeat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, message, err := conn.ReadMessage()
-		if err != nil || (string(message) != "0" && string(message) != "1") {
+		if err != nil {
+			return
+		}
+		report, ok := parseVPNBeat(string(message))
+		if !ok {
 			return
 		}
 		if time.Since(window) > 5*time.Second {
@@ -90,7 +123,8 @@ func (h *Handler) VPNHeartbeat(w http.ResponseWriter, r *http.Request) {
 		}
 		vpnBeatsMu.Lock()
 		if vpnBeats[label].conn == conn {
-			vpnBeats[label] = vpnBeat{up: string(message) == "1", at: time.Now(), conn: conn}
+			report.at, report.conn = time.Now(), conn
+			vpnBeats[label] = report
 		}
 		vpnBeatsMu.Unlock()
 	}
@@ -121,6 +155,15 @@ func applyVPNHeartbeats(snap *vpnMonitorSnapshot, tokens map[string]string) {
 			target.Signal, target.State = "live", "connected"
 		default:
 			target.Signal, target.State = "live", "disconnected"
+		}
+		// A live report is newer than the collected facts; a silent one keeps them.
+		if target.Signal == "live" {
+			if beat.profile != nil {
+				target.VPNProfile = beat.profile
+			}
+			if beat.runtime != "" {
+				target.Runtime = beat.runtime
+			}
 		}
 	}
 }

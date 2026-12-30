@@ -1,7 +1,11 @@
 /* Reports whether this machine's VPN tunnel is up over one kept-open WebSocket.
  * usage: agent <host> <port> <token-file> <a.b address prefix of the VPN> [ca-file]
- * Sends "1" or "0" every 5 s, and at once when an interface or address changes. */
+ * Sends the tunnel state ("1" or "0") and three setup flags: VPN profile present
+ * and runtime logged in (from the setup-flags helper), runtime daemon running.
+ * It sends every 5 s, and at once when an interface or address changes. */
 #include <arpa/inet.h>
+#include <ctype.h>
+#include <dirent.h>
 #include <ifaddrs.h>
 #include <linux/rtnetlink.h>
 #include <net/if.h>
@@ -45,6 +49,39 @@ static int vpn_up(void) {
   }
   freeifaddrs(all);
   return up;
+}
+
+/* Two characters written by setup-flags.sh; "?" when it has not run. */
+static void read_flags(char *out) {
+  char b[3] = {0};
+  FILE *f = fopen("/run/zbs-setup/flags", "r");
+  out[0] = out[1] = '?';
+  if (!f) return;
+  if (fread(b, 1, 2, f) == 2 && strchr("01", b[0]) && strchr("01", b[1])) out[0] = b[0], out[1] = b[1];
+  fclose(f);
+}
+
+/* Whether some process is "multica* ... daemon"; command lines are world readable. */
+static int daemon_running(void) {
+  DIR *proc = opendir("/proc");
+  struct dirent *entry;
+  int found = 0;
+  if (!proc) return 0;
+  while (!found && (entry = readdir(proc))) {
+    char path[280], line[1024];
+    if (!isdigit((unsigned char)entry->d_name[0])) continue;
+    snprintf(path, sizeof path, "/proc/%s/cmdline", entry->d_name);
+    FILE *f = fopen(path, "r");
+    if (!f) continue;
+    size_t n = fread(line, 1, sizeof line - 1, f);
+    fclose(f);
+    line[n] = 0;
+    const char *name = strrchr(line, '/');
+    if (strncmp(name ? name + 1 : line, "multica", 7)) continue;
+    for (size_t i = strlen(line) + 1; i < n && !found; i += strlen(line + i) + 1) found = !strcmp(line + i, "daemon");
+  }
+  closedir(proc);
+  return found;
 }
 
 static int tx(void *c, const unsigned char *b, size_t n) {
@@ -148,8 +185,9 @@ int main(int argc, char **argv) {
   int nl = socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
   struct sockaddr_nl sa = {.nl_family = AF_NETLINK, .nl_groups = RTMGRP_LINK | RTMGRP_IPV4_IFADDR};
   if (bind(nl, (void *)&sa, sizeof sa)) return 1;
-  long next = 0, retry = 1000;
-  int sent = -1;
+  long next = 0, retry = 1000, scan = 0;
+  int running = 0;
+  char sent[5] = "";
   for (;;) {
     if (fd < 0) {
       if (dial(argv[1], argv[2], token)) {
@@ -158,15 +196,20 @@ int main(int argc, char **argv) {
         continue;
       }
       next = 0;
-      sent = -1;
+      sent[0] = 0;
     }
-    int up = vpn_up();
-    if (up != sent || now_ms() >= next) {
-      if (frame(1, (const unsigned char *)(up ? "1" : "0"), 1)) {
+    if (now_ms() >= scan) {
+      running = daemon_running();
+      scan = now_ms() + 5000;
+    }
+    char state[5] = {vpn_up() ? '1' : '0', '?', '?', running ? '1' : '0', 0};
+    read_flags(state + 1);
+    if (strcmp(state, sent) || now_ms() >= next) {
+      if (frame(1, (const unsigned char *)state, 4)) {
         drop();
         continue;
       }
-      sent = up;
+      memcpy(sent, state, sizeof sent);
       next = now_ms() + 5000;
       retry = 1000;
     }
