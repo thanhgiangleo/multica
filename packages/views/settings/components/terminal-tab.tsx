@@ -125,7 +125,7 @@ function LiveTerminal({ workspaceId, label }: { workspaceId: string; label: stri
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium">{label}</span>
         <div className="flex flex-wrap items-center gap-2">
-          <span role="status" className="text-sm text-muted-foreground">{t(($) => $.terminal_live.status[phase])}</span>
+          <span role="status" className="text-body text-muted-foreground">{t(($) => $.terminal_live.status[phase])}</span>
           <Button
             variant={selectMode ? "default" : "outline"}
             size="sm"
@@ -156,7 +156,7 @@ export function TerminalTab() {
   if (status.data?.enabled && workspace) {
     return (
       <div className="space-y-3">
-        <p className="text-sm text-muted-foreground">{t(($) => $.terminal_live.description)}</p>
+        <p className="text-body text-muted-foreground">{t(($) => $.terminal_live.description)}</p>
         <LiveTerminal key={workspace.id} workspaceId={workspace.id} label={status.data.label || "SSH"} />
       </div>
     );

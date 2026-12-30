@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,7 +18,19 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// isolateVPNBeats gives a test its own reports: they are process globals.
+func isolateVPNBeats(t *testing.T) {
+	reset := func() {
+		vpnBeatsMu.Lock()
+		defer vpnBeatsMu.Unlock()
+		vpnBeats = map[string]vpnBeat{}
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
 func TestVPNHeartbeat(t *testing.T) {
+	isolateVPNBeats(t)
 	dir := t.TempDir()
 	sum := sha256.Sum256([]byte("machine-token"))
 	data, _ := json.Marshal(map[string]string{hex.EncodeToString(sum[:]): "lab/a"})
@@ -26,7 +39,14 @@ func TestVPNHeartbeat(t *testing.T) {
 	}
 	path := filepath.Join(dir, "latest.json")
 	t.Setenv("MULTICA_ZBS_VPN_MONITOR_SNAPSHOT", path)
-	srv := httptest.NewServer(http.HandlerFunc((&Handler{}).VPNHeartbeat))
+	// Server.Close does not wait for upgraded connections, so wait for them here.
+	var serving sync.WaitGroup
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serving.Add(1)
+		defer serving.Done()
+		(&Handler{}).VPNHeartbeat(w, r)
+	}))
+	defer serving.Wait()
 	defer srv.Close()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http")
 	for _, header := range []http.Header{{}, {"Authorization": {"Bearer wrong"}},
@@ -74,6 +94,7 @@ func TestVPNHeartbeatAcrossInstances(t *testing.T) {
 		t.Fatal(err)
 	}
 	rdb := redis.NewClient(opts)
+	isolateVPNBeats(t)
 	ShareVPNHeartbeats(rdb)
 	t.Cleanup(func() {
 		rdb.Del(context.Background(), vpnBeatKey+"lab/remote")

@@ -22,13 +22,13 @@ export function TerminalPreviewTab() {
   }
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">{t(($) => $.terminal_preview.description)}</p>
+      <p className="text-body text-muted-foreground">{t(($) => $.terminal_preview.description)}</p>
       <div className="space-y-3 rounded-lg border bg-muted/30 p-4">
         <div className="flex items-center justify-between gap-2">
           <span className="font-medium">{t(($) => $.terminal_preview.target)}</span>
           <Button variant="outline" size="sm" onClick={() => { setHistory([]); setCommand(""); }}>{t(($) => $.terminal_preview.reset)}</Button>
         </div>
-        <div role="log" tabIndex={0} aria-relevant="additions" aria-label={t(($) => $.terminal_preview.output)} className="h-64 overflow-auto whitespace-pre-wrap break-all rounded-md border bg-background p-3 font-mono text-sm">
+        <div role="log" tabIndex={0} aria-relevant="additions" aria-label={t(($) => $.terminal_preview.output)} className="h-64 overflow-auto whitespace-pre-wrap break-all rounded-md border bg-background p-3 font-mono text-body">
           {history.length === 0 && <div>{t(($) => $.terminal_preview.welcome)}</div>}
           {history.map((item) => (
             <div key={item.id}>
