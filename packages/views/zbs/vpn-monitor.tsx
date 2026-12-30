@@ -101,7 +101,9 @@ export function VPNMonitorPage() {
   const age = snapshot ? snapshot.age_seconds + Math.max(0, now - monitor.dataUpdatedAt) / 1000 : 0;
   // A machine without a VPN profile has nothing to disconnect from.
   const targets = (snapshot?.targets ?? []).map((x) =>
-    x.state === "disconnected" && x.vpn_profile === false ? { ...x, state: "unconfigured" } : x);
+    x.state === "disconnected" && x.vpn_profile === false ? { ...x, state: "unconfigured" } : x)
+    // A fixed order: a status change must never move a tile.
+    .sort((a, b) => a.label.localeCompare(b.label));
   // Only machines that do not report themselves depend on the age of the fleet scan.
   const stale = age > STALE_SECONDS && (targets.length === 0 || targets.some((x) => !x.signal));
   const count = (state: string) => targets.filter((x) => x.state === state).length;
@@ -125,14 +127,15 @@ export function VPNMonitorPage() {
       <li
         key={target.label}
         className={cn(
-          "min-w-0 rounded-xl border px-3 py-2",
+          // Room for the runtime badge is always kept, so a tile never changes height.
+          "min-h-24 min-w-0 rounded-xl border px-3 py-2",
           old ? "bg-muted opacity-70" : (TILE[target.state] ?? "border-dashed bg-muted"),
           !old && changed.has(target.label) && "ring-2 ring-warning",
         )}
       >
         <p className="flex items-center gap-2">
           <span aria-hidden="true" className="relative flex size-2.5 shrink-0">
-            {!old && (up || down) && <span className={cn("absolute inset-0 rounded-full opacity-60 motion-safe:animate-ping", LAMP[target.state])} />}
+            {!old && down && <span className={cn("absolute inset-0 rounded-full opacity-60 motion-safe:animate-ping", LAMP[target.state])} />}
             <span className={cn("relative size-2.5 rounded-full", old ? "bg-muted-foreground" : (LAMP[target.state] ?? "bg-muted-foreground"))} />
           </span>
           <span className="truncate font-mono font-medium" title={target.label}>{who}</span>

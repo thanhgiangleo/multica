@@ -624,6 +624,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	if cacheRedis == nil {
 		cacheRedis = rdb
 	}
+	// zbs: state that one request writes and a later one reads must not stay
+	// in this process.
+	h.ShareChatUploads(cacheRedis)
+	if h.Terminal != nil {
+		h.Terminal.Share(cacheRedis)
+	}
 	if cacheRedis != nil {
 		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(cacheRedis)
 		h.TaskSupplementClaimGate = handler.NewRedisTaskSupplementClaimGate(cacheRedis)
@@ -1761,6 +1767,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		return util.UUIDToString(ws.ID), nil
 	})
 	// zbs: machines authenticate with their own heartbeat token, not a session.
+	zbs.ShareVPNHeartbeats(cacheRedis)
 	r.Get("/api/zbs/vpn-heartbeat", zbs.New(h).VPNHeartbeat)
 
 	r.Get("/ws", func(w http.ResponseWriter, r *http.Request) {

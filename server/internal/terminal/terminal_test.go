@@ -1,8 +1,11 @@
 package terminal
 
 import (
+	"os"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func TestTicketSingleUseAndBinding(t *testing.T) {
@@ -38,13 +41,51 @@ func TestTicketExpiry(t *testing.T) {
 
 func TestOneSessionPerUser(t *testing.T) {
 	s := NewService(Config{}, nil)
-	if !s.acquire("k") || s.acquire("k") {
+	release, ok := s.acquire("k")
+	if _, again := s.acquire("k"); !ok || again {
 		t.Fatal("concurrency guard broken")
 	}
-	s.release("k")
-	if !s.acquire("k") {
+	release()
+	if _, ok := s.acquire("k"); !ok {
 		t.Fatal("release failed")
 	}
+}
+
+// Two API instances share nothing but Redis.
+func TestTicketsAndSessionsAcrossInstances(t *testing.T) {
+	url := os.Getenv("REDIS_TEST_URL")
+	if url == "" {
+		t.Skip("REDIS_TEST_URL not set")
+	}
+	opts, err := redis.ParseURL(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rdb := redis.NewClient(opts)
+	t.Cleanup(func() { rdb.Close() })
+	a, b := NewService(Config{}, nil), NewService(Config{}, nil)
+	a.Share(rdb)
+	b.Share(rdb)
+	id, err := a.IssueTicket("u1", "w-shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := b.redeem(id, "w-shared"); !ok || got.userID != "u1" {
+		t.Fatal("ticket from the other instance rejected")
+	}
+	if _, ok := a.redeem(id, "w-shared"); ok {
+		t.Fatal("ticket reused")
+	}
+	release, ok := a.acquire("w-shared|u1")
+	if _, again := b.acquire("w-shared|u1"); !ok || again {
+		t.Fatal("second session allowed on the other instance")
+	}
+	release()
+	free, ok := b.acquire("w-shared|u1")
+	if !ok {
+		t.Fatal("release not seen by the other instance")
+	}
+	free()
 }
 
 func TestEnabledRequiresAllFields(t *testing.T) {

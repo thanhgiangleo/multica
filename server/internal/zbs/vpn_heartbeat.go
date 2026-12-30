@@ -1,6 +1,7 @@
 package zbs
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/redis/go-redis/v9"
 )
 
 // A machine reports every five seconds; three missed reports mean the signal is lost.
@@ -32,9 +34,70 @@ type vpnBeat struct {
 var (
 	vpnBeatsMu sync.Mutex
 	vpnBeats   = map[string]vpnBeat{}
+	// Set when several API instances run: each machine reports to one of them,
+	// so every instance must see the others' reports.
+	vpnShared redis.UniversalClient
 	// Machines are not browsers: any Origin header is refused.
 	vpnUpgrader = websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "" }}
 )
+
+const vpnBeatKey = "zbs:vpnbeat:"
+
+// ShareVPNHeartbeats publishes reports through Redis. Call once at startup.
+func ShareVPNHeartbeats(rdb redis.UniversalClient) { vpnShared = rdb }
+
+type sharedBeat struct {
+	Up      bool   `json:"up"`
+	Profile *bool  `json:"profile,omitempty"`
+	Runtime string `json:"runtime,omitempty"`
+}
+
+// publishVPNBeat lets the key expire when the machine falls silent.
+func publishVPNBeat(label string, beat vpnBeat) {
+	if vpnShared == nil {
+		return
+	}
+	data, err := json.Marshal(sharedBeat{beat.up, beat.profile, beat.runtime})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	// A failed write leaves the previous report until it expires.
+	_ = vpnShared.Set(ctx, vpnBeatKey+label, data, vpnHeartbeatLost).Err()
+}
+
+// currentVPNBeats returns the fresh reports, from Redis when shared and from
+// this process for anything Redis does not answer.
+func currentVPNBeats(labels []string) map[string]vpnBeat {
+	beats := map[string]vpnBeat{}
+	vpnBeatsMu.Lock()
+	for _, label := range labels {
+		if beat := vpnBeats[label]; !beat.at.IsZero() && time.Since(beat.at) <= vpnHeartbeatLost {
+			beats[label] = beat
+		}
+	}
+	vpnBeatsMu.Unlock()
+	if vpnShared == nil || len(labels) == 0 {
+		return beats
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	pipe := vpnShared.Pipeline()
+	gets := make([]*redis.StringCmd, len(labels))
+	for i, label := range labels {
+		gets[i] = pipe.Get(ctx, vpnBeatKey+label)
+	}
+	// Missing keys make Exec report redis.Nil; each result is checked below.
+	_, _ = pipe.Exec(ctx)
+	for i, label := range labels {
+		var shared sharedBeat
+		if data, err := gets[i].Bytes(); err == nil && json.Unmarshal(data, &shared) == nil {
+			beats[label] = vpnBeat{up: shared.Up, profile: shared.Profile, runtime: shared.Runtime, at: time.Now()}
+		}
+	}
+	return beats
+}
 
 // vpnHeartbeatTokens maps the SHA-256 of each machine's token to its target label.
 // The file sits beside the snapshot and is re-read so machines can be added live.
@@ -122,11 +185,15 @@ func (h *Handler) VPNHeartbeat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		vpnBeatsMu.Lock()
-		if vpnBeats[label].conn == conn {
+		current := vpnBeats[label].conn == conn
+		if current {
 			report.at, report.conn = time.Now(), conn
 			vpnBeats[label] = report
 		}
 		vpnBeatsMu.Unlock()
+		if current {
+			publishVPNBeat(label, report)
+		}
 	}
 }
 
@@ -140,16 +207,21 @@ func applyVPNHeartbeats(snap *vpnMonitorSnapshot, tokens map[string]string) {
 	for _, label := range tokens {
 		enrolled[label] = true
 	}
-	vpnBeatsMu.Lock()
-	defer vpnBeatsMu.Unlock()
+	labels := []string{}
+	for _, target := range snap.Targets {
+		if enrolled[target.Label] {
+			labels = append(labels, target.Label)
+		}
+	}
+	beats := currentVPNBeats(labels)
 	for i := range snap.Targets {
 		target := &snap.Targets[i]
 		if !enrolled[target.Label] {
 			continue
 		}
-		beat := vpnBeats[target.Label]
+		beat, fresh := beats[target.Label]
 		switch {
-		case beat.at.IsZero() || time.Since(beat.at) > vpnHeartbeatLost:
+		case !fresh:
 			target.Signal, target.State = "lost", "unmeasured"
 		case beat.up:
 			target.Signal, target.State = "live", "connected"

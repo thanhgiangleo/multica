@@ -1,6 +1,7 @@
 package zbs
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/redis/go-redis/v9"
 )
 
 func TestVPNHeartbeat(t *testing.T) {
@@ -58,6 +60,32 @@ func TestVPNHeartbeat(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+	}
+}
+
+// Two API instances share nothing but Redis.
+func TestVPNHeartbeatAcrossInstances(t *testing.T) {
+	url := os.Getenv("REDIS_TEST_URL")
+	if url == "" {
+		t.Skip("REDIS_TEST_URL not set")
+	}
+	opts, err := redis.ParseURL(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rdb := redis.NewClient(opts)
+	ShareVPNHeartbeats(rdb)
+	t.Cleanup(func() {
+		rdb.Del(context.Background(), vpnBeatKey+"lab/remote")
+		ShareVPNHeartbeats(nil)
+		rdb.Close()
+	})
+	// Published by the other instance: nothing in this process.
+	publishVPNBeat("lab/remote", vpnBeat{up: true, runtime: "ready"})
+	snap := &vpnMonitorSnapshot{Targets: []vpnMonitorTarget{{Label: "lab/remote", State: "unmeasured"}}}
+	applyVPNHeartbeats(snap, map[string]string{"x": "lab/remote"})
+	if got := snap.Targets[0]; got.Signal != "live" || got.State != "connected" || got.Runtime != "ready" {
+		t.Fatalf("remote report: %+v", got)
 	}
 }
 
