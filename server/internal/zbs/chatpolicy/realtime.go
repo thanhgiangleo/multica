@@ -21,7 +21,7 @@ type AgentLoader interface {
 // it cannot tell human, machine and task-bound credentials apart. The agent
 // lookup error is returned unchanged.
 func WebSocketReadAccess(ctx context.Context, q AgentLoader, sess db.ChatSession, workspaceID pgtype.UUID, userID string) (bool, error) {
-	if sess.WorkspaceID != workspaceID {
+	if sess.IsProjectChannel || sess.WorkspaceID != workspaceID {
 		return false, nil
 	}
 	uidUUID, err := util.ParseUUID(userID)
@@ -46,6 +46,9 @@ func WebSocketReadAccess(ctx context.Context, q AgentLoader, sess db.ChatSession
 // no guest history, plus the current agent owner of an owner-visible source.
 // The agent lookup error is returned unchanged.
 func EventAudienceCandidates(ctx context.Context, q AgentLoader, session db.ChatSession) ([]string, error) {
+	if session.IsProjectChannel {
+		return nil, nil
+	}
 	userIDs := []string{}
 	if !session.HasGuestHistory {
 		userIDs = append(userIDs, util.UUIDToString(session.CreatorID))

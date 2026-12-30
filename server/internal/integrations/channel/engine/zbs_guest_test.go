@@ -153,7 +153,7 @@ func TestEnqueueChatRunUsesTheScheduledTrustClass(t *testing.T) {
 	t.Run("guest run is enqueued with its fence", func(t *testing.T) {
 		tasks := &guestTasks{fakeTasks: &fakeTasks{}}
 		r := &Router{tasks: tasks}
-		if err := r.enqueueChatRun(context.Background(), db.ChatSession{}, guest.UserID, fence, false, 1, uid(1), 1); err != nil {
+		if _, err := r.enqueueChatRun(context.Background(), db.ChatSession{}, guest.UserID, fence, false, 1, uid(1), 1); err != nil {
 			t.Fatalf("guest enqueue: %v", err)
 		}
 		if tasks.enqueuedWith != fence || tasks.fakeTasks.called {
@@ -162,14 +162,14 @@ func TestEnqueueChatRunUsesTheScheduledTrustClass(t *testing.T) {
 	})
 	t.Run("guest run without a guest contract is refused", func(t *testing.T) {
 		r := &Router{tasks: memberOnlyTasks{&fakeTasks{}}}
-		if err := r.enqueueChatRun(context.Background(), db.ChatSession{}, guest.UserID, fence, false, 1, uid(1), 1); !errors.Is(err, service.ErrGuestGrantInactive) {
+		if _, err := r.enqueueChatRun(context.Background(), db.ChatSession{}, guest.UserID, fence, false, 1, uid(1), 1); !errors.Is(err, service.ErrGuestGrantInactive) {
 			t.Fatalf("err = %v, want ErrGuestGrantInactive", err)
 		}
 	})
 	t.Run("member run uses the member contract", func(t *testing.T) {
 		tasks := &guestTasks{fakeTasks: &fakeTasks{}}
 		r := &Router{tasks: tasks}
-		if err := r.enqueueChatRun(context.Background(), db.ChatSession{}, uid(13), service.GuestTaskFence{}, false, 1, uid(1), 1); err != nil {
+		if _, err := r.enqueueChatRun(context.Background(), db.ChatSession{}, uid(13), service.GuestTaskFence{}, false, 1, uid(1), 1); err != nil {
 			t.Fatalf("member enqueue: %v", err)
 		}
 		if !tasks.fakeTasks.called || tasks.enqueuedWith.Valid() {

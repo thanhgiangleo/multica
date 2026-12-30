@@ -289,8 +289,9 @@ SELECT * FROM chat_session
 WHERE id = $1;
 
 -- name: GetChatSessionInWorkspace :one
+-- Personal operations, including delete and cancel, never own a project channel.
 SELECT * FROM chat_session
-WHERE id = $1 AND workspace_id = $2;
+WHERE id = $1 AND workspace_id = $2 AND NOT is_project_channel;
 
 -- name: ListChatSessionGCStatuses :many
 -- Daemon GC batch lookup. Scoped to the workspace so IDs owned by another
@@ -303,8 +304,8 @@ WHERE workspace_id = sqlc.arg('workspace_id')
 -- name: ListChatSessionCreators :many
 -- Owners of a page of chat tasks, so task lists can hide the content of chat
 -- tasks the viewer did not start.
-SELECT id, creator_id FROM chat_session
-WHERE id = ANY(@ids::uuid[]);
+SELECT id, creator_id, agent_id FROM chat_session
+WHERE id = ANY(@ids::uuid[]) AND NOT is_project_channel;
 
 -- name: GetPublicChatSessionInWorkspace :one
 -- A channel command is a durable control-plane record, not a public chat turn.
@@ -314,6 +315,7 @@ WHERE id = ANY(@ids::uuid[]);
 -- is durable, so removing an installation cannot change list visibility.
 SELECT cs.* FROM chat_session AS cs
 WHERE cs.id = $1
+  AND NOT cs.is_project_channel
   AND cs.workspace_id = $2
   AND (
     cs.explicitly_created_at IS NOT NULL
@@ -358,6 +360,7 @@ WHERE cs.workspace_id = $1
   ))
   AND cs.status = 'active'
   AND cs.is_project_main = FALSE
+  AND NOT cs.is_project_channel
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -403,6 +406,7 @@ WHERE cs.workspace_id = $1
     AND owner_agent.owner_id = $2
   ))
   AND cs.is_project_main = FALSE
+  AND NOT cs.is_project_channel
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -894,7 +898,7 @@ INSERT INTO chat_message (
     chat_session_id, role, content, task_id, failure_reason, elapsed_ms,
     message_kind, quick_actions, channel_media_pending_until, channel_ingested,
     channel_context_revision, zbs_sender_user_id, zbs_sender_external_id,
-    zbs_sender_display_name, id, wakeup_id
+    zbs_sender_display_name, id, wakeup_id, quoted_message_id
 )
 SELECT
     $1, $2, $3, sqlc.narg(task_id), sqlc.narg(failure_reason), sqlc.narg(elapsed_ms),
@@ -914,7 +918,8 @@ SELECT
     sqlc.narg(sender_external_id),
     sqlc.narg(sender_display_name),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
-    sqlc.narg(wakeup_id)::uuid
+    sqlc.narg(wakeup_id)::uuid,
+    sqlc.narg(quoted_message_id)::uuid
 WHERE EXISTS (SELECT 1 FROM chat_session WHERE chat_session.id = $1 FOR KEY SHARE)
 RETURNING *;
 
@@ -1343,7 +1348,8 @@ WHERE message.chat_session_id = $1
 -- ListChatMessagesForLegacyTask, ListChatMessagesPage,
 -- ReanchorClaimedDirectChatInput, ReanchorNextQueuedDirectChatInput,
 -- ListPendingChatTasksForSession, and CancelQueuedAgentTasksForSession in
--- agent.sql. Keep the eligible statuses and ordering identical: a claimed task
+-- agent.sql, and ClaimAgentTask and ListClaimCandidateAgents hold a chat's queued
+-- rows to it. Keep the eligible statuses and ordering identical: a claimed task
 -- is current, a deferred retry precedes still-queued work, and queued peers use
 -- claim priority/FIFO order. Background quick-action regeneration is invisible.
 -- This is a presentation/visibility order, not a scheduling guarantee:
@@ -1644,6 +1650,12 @@ LIMIT $2;
 -- name: GetChatMessage :one
 SELECT * FROM chat_message
 WHERE id = $1;
+
+-- name: ListChatMessagesInSessionByIDs :many
+-- Loads the originals behind quote replies. Scoped to the session so a stored
+-- id can never expose another conversation.
+SELECT * FROM chat_message
+WHERE chat_session_id = @chat_session_id AND id = ANY(@ids::uuid[]);
 
 -- name: SearchChatSessionMessages :many
 -- Session-scoped keyword search over visible conversation messages for
@@ -1987,7 +1999,7 @@ RETURNING *;
 -- seal: a channel_command turn belongs to no batch, so it must not hold a
 -- deferred task back either.
 UPDATE agent_task_queue AS task
-SET status = 'queued', fire_at = NULL
+SET status = 'queued', fire_at = now()
 WHERE task.chat_session_id = @chat_session_id
   AND task.status = 'deferred'
   AND task.issue_id IS NULL
@@ -2246,12 +2258,13 @@ SELECT
     task.autopilot_run_id,
     COALESCE(task.context->>'queue_after_task_id', '')::text AS queue_after_task_id,
     message.id AS message_id,
+    message.quoted_message_id,
     COALESCE(message.content, '')::text AS content,
     COALESCE(message.message_kind, 'message')::text AS message_kind,
     message.wakeup_id
 FROM agent_task_queue AS task
 LEFT JOIN LATERAL (
-    SELECT input.id, input.content, input.message_kind, input.wakeup_id
+    SELECT input.id, input.content, input.message_kind, input.wakeup_id, input.quoted_message_id
     FROM chat_message AS input
     WHERE input.task_id = COALESCE(task.chat_input_task_id, task.id)
       AND input.role = 'user'
@@ -2360,6 +2373,7 @@ WHERE atq.chat_session_id IS NOT NULL
   -- turn and must not surface as "running" chat work (MUL-5149 refresh follow-up).
   AND atq.regenerate_quick_actions_for IS NULL
   AND cs.is_project_main = FALSE
+  AND NOT cs.is_project_channel
   AND cs.workspace_id = $1
   AND cs.creator_id = $2
 ORDER BY atq.created_at DESC;
@@ -2384,6 +2398,7 @@ SELECT EXISTS (
     -- never light the FAB "running" indicator (MUL-5149 refresh follow-up).
     AND atq.regenerate_quick_actions_for IS NULL
     AND cs.is_project_main = FALSE
+    AND NOT cs.is_project_channel
     AND cs.workspace_id = sqlc.arg(workspace_id)
     AND cs.creator_id = sqlc.arg(creator_id)
     AND cs.agent_id = ANY(sqlc.arg(agent_ids)::uuid[])
@@ -2421,8 +2436,8 @@ SELECT EXISTS (
 -- this row instead. id is the deleted message's id. Passing created_at
 -- preserves original message send order when multiple queued follow-ups are
 -- restored in a single transaction.
-INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids, created_at)
-VALUES ($1, $2, $3, $4, $5, COALESCE(sqlc.narg('created_at')::timestamptz, now()))
+INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids, created_at, quoted_message_id)
+VALUES ($1, $2, $3, $4, $5, COALESCE(sqlc.narg('created_at')::timestamptz, now()), sqlc.narg('quoted_message_id')::uuid)
 RETURNING *;
 
 -- name: ListChatDraftRestoresBySession :many
@@ -2457,8 +2472,8 @@ WHERE chat_session_id = $1;
 -- lock, so it never inserts.
 --
 -- Lock order is chat_session -> agent_task_queue everywhere (the finalizer locks
--- the session before claiming its task) so the deleters' cascade into
--- agent_task_queue cannot deadlock against it.
+-- the session before claiming its task) so the deleters' task cleanup cannot
+-- deadlock against it.
 --
 -- The single-session delete path needs no new query: it already holds
 -- LockChatSessionForDelete (same FOR UPDATE row lock) across its prune.
@@ -2467,7 +2482,7 @@ WHERE chat_session_id = $1;
 -- The finalizer's half of the protocol. No rows means the session is already
 -- gone (its delete detaches the task, DetachTasksFromChatSession), so there is
 -- nothing to lock and nothing to restore into.
-SELECT cs.id
+SELECT cs.id, cs.is_project_channel
 FROM agent_task_queue t
 JOIN chat_session cs ON cs.id = t.chat_session_id
 WHERE t.id = $1
@@ -2628,6 +2643,7 @@ WHERE workspace_id = $1
   -- conversation; never hand it back as one.
   AND NOT zbs_has_guest_history
   AND is_project_main = FALSE
+  AND NOT is_project_channel
 ORDER BY created_at ASC
 LIMIT 1;
 

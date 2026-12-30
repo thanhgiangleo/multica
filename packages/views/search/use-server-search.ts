@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@multica/core/api";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import type { SearchChatMessageResult, SearchIssueResult, SearchProjectResult } from "@multica/core/types";
@@ -22,9 +22,20 @@ export interface SearchResults {
    * is empty until the first one lands.
    */
   messages: SearchChatMessageResult[];
+  /** Comments were not fully searched: an issue that matches in one may be missing. */
+  commentsIncomplete: boolean;
+  /** The search did not complete, so the empty rows say nothing about what exists. */
+  failed: boolean;
 }
 
-export const NO_RESULTS: SearchResults = { query: "", issues: [], projects: [], messages: [] };
+export const NO_RESULTS: SearchResults = {
+  query: "",
+  issues: [],
+  projects: [],
+  messages: [],
+  commentsIncomplete: false,
+  failed: false,
+};
 
 /**
  * Whether a trimmed query is a full identifier in this workspace ("MUL-123").
@@ -46,6 +57,7 @@ export function isWorkspaceIdentifier(q: string, prefix: string | undefined): bo
 export function useServerSearch(query: string, options: { projects: boolean; chats: boolean }) {
   const [results, setResults] = useState<SearchResults>(NO_RESULTS);
   const [isLoading, setIsLoading] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const withProjects = options.projects;
   const withChats = options.chats;
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -72,7 +84,7 @@ export function useServerSearch(query: string, options: { projects: boolean; cha
       abortRef.current = controller;
       try {
         const [issueRes, projectRes, chatRes] = await Promise.all([
-          searchIssues({ q, limit: 20, include_closed: true, signal: controller.signal }),
+          searchIssues({ q, limit: 20, include_closed: true, allow_partial: true, signal: controller.signal }),
           withProjects
             ? searchProjects({ q, limit: 10, include_closed: true, include_archived: true, signal: controller.signal })
             : Promise.resolve({ projects: [] as SearchProjectResult[] }),
@@ -92,6 +104,8 @@ export function useServerSearch(query: string, options: { projects: boolean; cha
             issues: issueRes.issues,
             projects: projectRes.projects,
             messages: chatRes.messages,
+            commentsIncomplete: issueRes.comments_incomplete === true,
+            failed: false,
           });
           setIsLoading(false);
         }
@@ -99,13 +113,13 @@ export function useServerSearch(query: string, options: { projects: boolean; cha
         if (!controller.signal.aborted) {
           // Drop the previous query's rows rather than leaving them on screen
           // permanently greyed out: the request that would have replaced them
-          // is never coming. The list falls through to the empty state.
-          setResults({ query: q, issues: [], projects: [], messages: [] });
+          // is never coming.
+          setResults({ ...NO_RESULTS, query: q, failed: true });
           setIsLoading(false);
         }
       }
     }, delay);
-  }, [q, withProjects, withChats, issuePrefix]);
+  }, [q, withProjects, withChats, issuePrefix, attempt]);
 
   useEffect(
     () => () => {
@@ -121,5 +135,9 @@ export function useServerSearch(query: string, options: { projects: boolean; cha
   // valid item whenever the input changes, so a live stale row turns the next
   // Enter into a jump to a result the user has already typed past.
   const stale = results.query !== q;
-  return { results, isLoading, stale };
+  /** Runs the current query again, after a failure. */
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return { results, isLoading, stale, retry };
 }
+
+export type ServerSearch = ReturnType<typeof useServerSearch>;

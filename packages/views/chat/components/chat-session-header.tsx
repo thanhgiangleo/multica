@@ -4,6 +4,7 @@ import { use, useEffect, useRef, useState, type ReactNode } from "react";
 import { Archive, ArchiveRestore, ChevronDown, Download, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { ChannelSourceBadge, isChannelSessionUndeletable } from "../../zbs/chat"; // zbs
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -32,6 +33,7 @@ import { useChatStore } from "@multica/core/chat";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { useAppShell } from "../../layout/app-shell-context";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { V1AgentSidebarMenuItem } from "../../layout/v1-agent-sidebar-toggle";
 import { useNavigation } from "../../navigation";
@@ -40,8 +42,10 @@ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ChatUsageWidget } from "./chat-usage-widget";
 import { ChatTriageHeaderChip } from "./message-triage";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { ChatPreviewDockContext } from "../../editor/preview-dock";
 import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
+import { ChatAutomationButton } from "./chat-automation-button";
 import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 import { useExportChatSession } from "./use-export-chat-session";
 
@@ -53,11 +57,13 @@ import { useExportChatSession } from "./use-export-chat-session";
 export function ChatSessionHeader({
   session,
   agent,
+  agentLoading,
   onArchive,
   leading,
 }: {
   session: ChatSession;
   agent: Agent | null;
+  agentLoading?: boolean;
   // Archiving the open conversation must move the pane off it (advance to the
   // next chat on desktop, back to the list on mobile), so the parent owns it —
   // see ChatPage.handleArchive. Falls back to a plain status flip if unwired.
@@ -78,6 +84,7 @@ export function ChatSessionHeader({
   const setActiveSession = useChatStore((s) => s.setActiveSession);
   const wakeups = useChatWakeups(session.id);
   const { exportSession, isExporting } = useExportChatSession();
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
 
   const isArchived = session.status === "archived";
   const isReadOnly = session.read_only === true;
@@ -92,6 +99,7 @@ export function ChatSessionHeader({
   // that intent so the final composed value is committed, not the draft.
   const commitAfterCompositionRef = useRef(false);
   const blurCommitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useSaveOnLeave(() => inputRef.current?.blur());
 
   const title = session.title?.trim() || t(($) => $.window.untitled);
 
@@ -319,14 +327,20 @@ export function ChatSessionHeader({
             : []
         }
         leaf={
-          <>
-            {leaf}
-            <ChannelSourceBadge session={session} />
-          </>
+          agentLoading && !agent ? <Skeleton className="h-5 w-40" /> : (
+            <>
+              {leaf}
+              <ChannelSourceBadge session={session} />
+            </>
+          )
         }
         actions={
           <div className="flex items-center gap-0.5">
-          <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
+          {v1Enabled ? (
+            <ChatAutomationButton sessionId={session.id} wakeups={wakeups} agentId={session.agent_id} />
+          ) : (
+            <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
+          )}
           <ChatTriageHeaderChip sessionId={session.id} />
           <ChatUsageWidget />
           <DropdownMenu>

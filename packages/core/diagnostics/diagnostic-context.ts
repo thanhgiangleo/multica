@@ -89,6 +89,8 @@ const WORKSPACE_ROUTES: readonly RoutePattern[] = [
   ["apps", ":id"],
   ["settings"],
   ["terminal"],
+  ["monitor"], // zbs
+  ["flow"], // zbs
   ["attachments", ":id", "preview"],
 ];
 

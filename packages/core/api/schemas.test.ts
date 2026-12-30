@@ -34,8 +34,8 @@ import {
   DashboardUsageByAgentListSchema,
   DashboardUsageDailyListSchema,
   ChatDraftRestoresResponseSchema,
-  ChatPendingTaskSchema,
   ChatMessageSchema,
+  ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
   ChatSessionListSchema,
   ChatSessionSchema,
@@ -324,6 +324,16 @@ describe("IssueSchema (via ListIssuesResponseSchema)", () => {
     expect(parsed.issues[0]?.id).toBe(baseIssue.id);
     expect(parsed.issues[0]?.status_name).toBeUndefined();
   });
+  it("drops a malformed sub-issue layout hint without losing the issue", () => {
+    const layout = (value: unknown) =>
+      ListIssuesResponseSchema.parse({ issues: [{ ...baseIssue, sub_issue_layout: value }], total: 1 }).issues[0];
+    expect(layout({ total: 5, groups: 2 })).toMatchObject({ sub_issue_layout: { total: 5, groups: 2 } });
+    for (const bad of [null, { total: -1, groups: 0 }, { total: "5" }]) {
+      expect(layout(bad)?.id).toBe(baseIssue.id);
+      expect(layout(bad)?.sub_issue_layout).toBeUndefined();
+    }
+  });
+
   it("keeps the issue while independently dropping a malformed source context", () => {
     const parsed = ListIssuesResponseSchema.parse({
       issues: [{ ...baseIssue, source_context: { snapshot: "bad" } }],
@@ -731,6 +741,17 @@ describe("TimelineEntriesSchema", () => {
     expect(parsed.map((e) => e.id)).toEqual(["q-1", "q-2", "c-1"]);
     expect(parsed[0]?.question).toBeUndefined();
     expect(parsed[1]?.question).toBeUndefined();
+  });
+
+  it("keeps an answer's annotations and drops only a malformed list (MUL-12053)", () => {
+    const answers = [{ question_id: "scope", option_ids: ["filtered"] }];
+    const annotations = [{ quote: "send an email", note: "Use the inbox" }];
+    const parsed = TimelineEntriesSchema.parse([
+      { ...base, id: "a-1", question_answer: { question_comment_id: "q-1", answers, annotations } },
+      { ...base, id: "a-2", question_answer: { question_comment_id: "q-1", answers, annotations: "nope" } },
+    ]);
+    expect(parsed[0]?.question_answer).toEqual({ question_comment_id: "q-1", answers, annotations });
+    expect(parsed[1]?.question_answer).toEqual({ question_comment_id: "q-1", answers });
   });
 
   it("preserves question_answer.note when valid and drops only malformed note without losing answers (MUL-11998)", () => {
@@ -1177,6 +1198,28 @@ describe("ChatDraftRestoresResponseSchema", () => {
       { endpoint: "test" },
     );
     expect(parsed).toEqual(EMPTY_CHAT_DRAFT_RESTORES);
+  });
+});
+
+describe("quoted chat messages", () => {
+  const message = { id: "m2", chat_session_id: "s1", role: "user", content: "change this" };
+
+  it("reads the quote wherever a message can carry one", () => {
+    const quoted_message = { id: "m1", role: "assistant", content: "Plan A" };
+    expect(ChatMessageSchema.parse({ ...message, quoted_message }).quoted_message).toEqual(quoted_message);
+    expect(ChatQueuedTaskSchema.parse({ task_id: "t1", quoted_message }).quoted_message).toEqual(quoted_message);
+    expect(ChatDraftRestoresResponseSchema.parse({ restores: [{ ...message, quoted_message }] })
+      .restores[0]?.quoted_message).toEqual(quoted_message);
+  });
+
+  it("drops a malformed quote, not the message", () => {
+    for (const quoted_message of [null, "m1", {}, { id: 7 }]) {
+      const parsed = ChatMessageSchema.parse({ ...message, quoted_message });
+      expect(parsed.quoted_message).toBeUndefined();
+      expect(parsed.content).toBe("change this");
+    }
+    expect(ChatMessageSchema.parse({ ...message, quoted_message: { id: "m1", role: "robot" } }).quoted_message)
+      .toEqual({ id: "m1" });
   });
 });
 
@@ -2155,6 +2198,27 @@ describe("InboxItemListSchema", () => {
     archived: true,
     created_at: "2026-06-15T08:00:00Z",
     ...overrides,
+  });
+
+  it("reads a malformed or missing borrowed-comment mark as not borrowed", () => {
+    const parsed = parseWithFallback(
+      [row(), row({ comment_id_borrowed: true }), row({ comment_id_borrowed: "yes" }), row({ comment_id_borrowed: null })],
+      InboxItemListSchema,
+      EMPTY_INBOX_ITEMS,
+      ENDPOINT,
+    );
+    expect(parsed.map((item) => item.comment_id_borrowed)).toEqual([undefined, true, undefined, undefined]);
+  });
+
+  it.each(["settled_at", "result_at"] as const)("reads an unusable %s as none, without losing the list", (field) => {
+    const time = "2026-06-15T10:00:00.123456Z";
+    const parsed = parseWithFallback(
+      [row(), row({ [field]: time }), row({ [field]: 7 }), row({ [field]: null })],
+      InboxItemListSchema,
+      EMPTY_INBOX_ITEMS,
+      ENDPOINT,
+    );
+    expect(parsed.map((item) => item[field])).toEqual([undefined, time, null, null]);
   });
 
   it("parses a well-formed archived list and tolerates extra fields", () => {
@@ -3293,10 +3357,16 @@ describe("IssueWaitingSummaryRowSchema", () => {
     const selfRow = IssueWaitingSummaryRowSchema.parse({
       ...baseRow,
       waiting_until: "2026-12-20T02:00:00Z",
+      issue_title: "Wait for CI",
+      issue_identifier: "MUL-42",
+      issue_status: "in_review",
     });
     expect(selfRow.waiting_source).toBe("self");
     expect(selfRow.agent_id).toBe("agent-1");
     expect(selfRow.waiting_until).toBe("2026-12-20T02:00:00Z");
+    expect(selfRow.issue_title).toBe("Wait for CI");
+    expect(selfRow.issue_identifier).toBe("MUL-42");
+    expect(selfRow.issue_status).toBe("in_review");
 
     const unboundedRow = IssueWaitingSummaryRowSchema.parse({
       ...baseRow,
@@ -3306,6 +3376,9 @@ describe("IssueWaitingSummaryRowSchema", () => {
 
     const legacyRow = IssueWaitingSummaryRowSchema.parse(baseRow);
     expect(legacyRow.waiting_until).toBeUndefined();
+    expect(legacyRow.issue_title).toBeUndefined();
+    expect(legacyRow.issue_identifier).toBeUndefined();
+    expect(legacyRow.issue_status).toBeUndefined();
 
     const childRow = IssueWaitingSummaryRowSchema.parse({
       ...baseRow,

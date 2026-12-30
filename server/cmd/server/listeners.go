@@ -169,6 +169,7 @@ var memberPrivateEvents = map[string]bool{
 	protocol.EventPinCreated:                 true,
 	protocol.EventPinDeleted:                 true,
 	protocol.EventPinReordered:               true,
+	protocol.EventProjectAccessRevoked:       true,
 	protocol.EventTaskOwnerCompleted:         true,
 }
 
@@ -205,20 +206,21 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...any)
 
 	// Personal events should NOT be broadcast to the whole workspace.
 	personalEvents := map[string]bool{
-		protocol.EventInboxNew:           true,
-		protocol.EventInboxRead:          true,
-		protocol.EventInboxUnread:        true,
-		protocol.EventInboxArchived:      true,
-		protocol.EventInboxUnarchived:    true,
-		protocol.EventInboxDeleted:       true,
-		protocol.EventInboxBatchRead:     true,
-		protocol.EventInboxBatchArchived: true,
-		protocol.EventInboxSnoozed:       true,
-		protocol.EventInboxUnsnoozed:     true,
-		protocol.EventInvitationCreated:  true,
-		protocol.EventInvitationRevoked:  true,
-		protocol.EventIssueUnreadChanged: true,
-		protocol.EventAccountDeleted:     true,
+		protocol.EventProjectChatActivity: true,
+		protocol.EventInboxNew:            true,
+		protocol.EventInboxRead:           true,
+		protocol.EventInboxUnread:         true,
+		protocol.EventInboxArchived:       true,
+		protocol.EventInboxUnarchived:     true,
+		protocol.EventInboxDeleted:        true,
+		protocol.EventInboxBatchRead:      true,
+		protocol.EventInboxBatchArchived:  true,
+		protocol.EventInboxSnoozed:        true,
+		protocol.EventInboxUnsnoozed:      true,
+		protocol.EventInvitationCreated:   true,
+		protocol.EventInvitationRevoked:   true,
+		protocol.EventIssueUnreadChanged:  true,
+		protocol.EventAccountDeleted:      true,
 	}
 
 	// account:deleted — closes every realtime connection of the deleted
@@ -421,6 +423,9 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...any)
 		// prove who may read them; never widen delivery to actor or workspace.
 		if isChatPrivateEvent(e) {
 			if e.WorkspaceID == "" {
+				return
+			}
+			if !chatOwnerMayReceive(projectAudience, e) {
 				return
 			}
 			if audienceResolver != nil {

@@ -19,34 +19,27 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
 }));
 
-vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({
+vi.mock("./chat-virtual-list", () => ({
+  ChatVirtualList: ({
     ref,
     data,
-    customScrollParent,
     itemContent,
-    computeItemKey,
   }: {
     ref?: { current: unknown } | ((handle: unknown) => void);
-    data: unknown[];
-    customScrollParent: HTMLElement;
+    data: { key: string }[];
     itemContent: (i: number, item: unknown) => ReactElement;
-    computeItemKey: (i: number, item: unknown) => string;
   }) => {
     const handle = {
-      scrollToIndex(location: { index: number | "LAST"; align: string; behavior?: ScrollBehavior }) {
-        mocks.scrollToIndex(location);
-        if (location.align === "center") {
-          customScrollParent.scrollTo({ top: 100, behavior: location.behavior });
-        }
-      },
+      scrollToEnd: () => {},
+      readingAnchor: () => undefined,
+      scrollToIndex: mocks.scrollToIndex,
     };
     if (typeof ref === "function") ref(handle);
     else if (ref) ref.current = handle;
     return (
-      <div data-testid="virtuoso-rows">
+      <div>
         {data.map((item, i) => (
-          <div key={computeItemKey(i, item)} data-row-key={computeItemKey(i, item)}>
+          <div key={item.key} data-row-key={item.key}>
             {itemContent(i, item)}
           </div>
         ))}
@@ -119,24 +112,16 @@ function renderConversation() {
 }
 
 describe("ChatMessageList triage jump", () => {
-  it("lets a queued reply jump reach the native scroller after releasing live-end follow", async () => {
-    const originalScrollTo = HTMLElement.prototype.scrollTo;
-    const scrollTo = vi.fn();
-    HTMLElement.prototype.scrollTo = scrollTo;
-    try {
-      renderConversation();
+  it("scrolls the transcript to a queued reply", async () => {
+    renderConversation();
 
-      fireEvent.click(screen.getByRole("button", { name: /reply is marked as needing action/ }));
-      fireEvent.click(screen.getByRole("button", { name: /Older reply/ }));
+    fireEvent.click(screen.getByRole("button", { name: /reply is marked as needing action/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Older reply/ }));
 
-      await waitFor(() => {
-        expect(mocks.scrollToIndex).toHaveBeenCalledWith({ index: 0, align: "center", behavior: "auto" });
-        expect(scrollTo).toHaveBeenCalledWith({ top: 100, behavior: "auto" });
-      });
-      expect(mocks.toastError).not.toHaveBeenCalled();
-    } finally {
-      cleanup();
-      HTMLElement.prototype.scrollTo = originalScrollTo;
-    }
+    await waitFor(() =>
+      expect(mocks.scrollToIndex).toHaveBeenCalledWith({ index: 0, align: "center", behavior: "auto" }),
+    );
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    cleanup();
   });
 });

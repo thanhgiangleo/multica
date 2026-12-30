@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/util"
@@ -47,6 +48,10 @@ func (h *Handler) gateChatSessionForReader(w http.ResponseWriter, r *http.Reques
 	reader, err := h.chatReaderFromRequest(r, userID)
 	if err != nil {
 		writeError(w, http.StatusForbidden, "not your chat session")
+		return db.ChatSession{}, false
+	}
+	if session.IsProjectMain && session.ProjectID.Valid &&
+		!h.requireProjectVisible(w, r, workspaceID, session.ProjectID, http.StatusNotFound, "chat session not found") {
 		return db.ChatSession{}, false
 	}
 	switch reader.ReadAccess(session, uuidToString(agent.OwnerID)) {
@@ -398,6 +403,30 @@ func (h *Handler) chatAttachmentDeletable(w http.ResponseWriter, r *http.Request
 // cloud node PAT would otherwise inherit the owner's view of channel and
 // guest chat runs. Machine credentials see issue runs only; callers compute
 // the cursor from the unfiltered page so pagination still advances.
+// redactProjectChannelTasks strips the content of project discussion runs: a
+// channel has no transcript owner, whoever happens to be its creator row.
+func (h *Handler) redactProjectChannelTasks(ctx context.Context, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) error {
+	channel := map[pgtype.UUID]bool{}
+	for i, t := range tasks {
+		if !t.ChatSessionID.Valid {
+			continue
+		}
+		is, seen := channel[t.ChatSessionID]
+		if !seen {
+			session, err := h.Queries.GetChatSession(ctx, t.ChatSessionID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			is = err == nil && session.IsProjectChannel
+			channel[t.ChatSessionID] = is
+		}
+		if is {
+			resp[i] = redactChatTaskContent(resp[i])
+		}
+	}
+	return nil
+}
+
 func hideChatTasksFromMachines(r *http.Request, tasks []db.AgentTaskQueue) []db.AgentTaskQueue {
 	if !isMachineCredentialActor(r) {
 		return tasks

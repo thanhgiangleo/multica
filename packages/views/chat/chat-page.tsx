@@ -1,5 +1,6 @@
 "use client";
 
+import { isImeComposing } from "@multica/core/utils";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowLeft, Bot, History, Loader2, MessageSquare, Plus, Search, X } from "@multica/ui/icons";
@@ -29,6 +30,7 @@ import { ChatConversationBody } from "./components/chat-conversation-body";
 import { ChatUsageWidget } from "./components/chat-usage-widget";
 import { filterSessionsByQuery, useChatSessionSearch } from "./components/use-chat-session-search";
 import { ChatAgentFilter } from "./components/chat-agent-filter";
+import { V1ChatFollowupStrip } from "./components/chat-automation-button";
 import { ChatWakeupStrip } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
@@ -123,16 +125,24 @@ export function ChatPage() {
     if (useChatStore.getState().activeSessionId) setComposingNew(false);
   }, [c.activeSessionId]);
 
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  // Multica 1.0 opens Chat from many places (sidebar, shortcuts, command bar,
+  // desktop menu). They all link to the bare page, which returns to the chat
+  // this window had open last.
+  const resumesLastChat = v1Enabled && !urlSession && !urlAgent && !urlNew;
+
   // URL → store: deep link, refresh, notification click, back/forward.
   useEffect(() => {
     if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
+    if (resumesLastChat) return;
     if (urlSession !== useChatStore.getState().activeSessionId) {
       c.setActiveSession(urlSession);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile URL/route changes, not store updates
   }, [isCurrentChatRoute, workspaceSlug, urlSession]);
 
-  // store → URL: thread selection, "new chat", and sessions created by sending.
+  // store → URL: thread selection, "new chat", sessions created by sending, and
+  // the last chat when a bare link resumes it.
   useEffect(() => {
     if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
     const live = useChatStore.getState().activeSessionId;
@@ -141,15 +151,13 @@ export function ChatPage() {
       const base = wsPaths.chat();
       replace(live ? `${base}?session=${live}` : base);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile store/route changes, not URL updates
-  }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- searchParams is a fresh object per render; urlSession tracks what matters
+  }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId, urlSession]);
 
   const listCollapsed = useListColumnCollapsed();
-  const v1Enabled = useAppShell()?.v1Enabled ?? false;
-  // Under Multica 1.0 the outer V1Sidebar replaces the always-on global thread
-  // list so clicking an agent lands cleanly on a focused 1-on-1 conversation
-  // stage; users can still toggle past threads on demand.
-  const [v1HistoryOpen, setV1HistoryOpen] = useState(false);
+  // Under Multica 1.0 the shell's toggle folds the outer sidebar, so the thread
+  // list has a toggle of its own.
+  const [v1HistoryOpen, setV1HistoryOpen] = useState(true);
   const effectiveListCollapsed = v1Enabled ? !v1HistoryOpen : listCollapsed;
   const outerTitleBar = useWindowTitleBar();
   const detailTitleBar = useMemo(
@@ -307,6 +315,7 @@ export function ChatPage() {
         value={chatQuery}
         onChange={(e) => setChatQuery(e.target.value)}
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (e.key === "Escape") {
             e.preventDefault();
             setChatQuery("");
@@ -383,6 +392,7 @@ export function ChatPage() {
       <ChatThreadList
         sessions={visibleSessions}
         agents={c.agents}
+        agentsLoading={c.agentsLoading}
         activeSessionId={c.activeSessionId}
         onSelectSession={handleSelect}
         onArchive={handleArchive}
@@ -462,6 +472,7 @@ export function ChatPage() {
             ) : undefined
           }
           session={c.currentSession}
+          agentLoading={c.agentsLoading}
           agent={c.activeAgent}
           onArchive={handleArchive}
         />
@@ -503,7 +514,11 @@ export function ChatPage() {
         hideActiveWakeupCards
         beforeQueueSlot={
           <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
-            <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+            {v1Enabled && c.activeSessionId ? (
+              <V1ChatFollowupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+            ) : (
+              <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+            )}
           </CollapsibleSlot>
         }
         inputProjects={c.projects}

@@ -3,7 +3,9 @@ export { resolveRailOrder, useRailOrderStore } from "./rail-order-store";
 export {
   DEFAULT_V1_SECTION_ORDER,
   DEFAULT_V1_SIDEBAR_PREFS,
+  V1_SIDEBAR_AGENTS_ENABLED,
   agentEntryKey,
+  availableV1Sections,
   computeAddAgent,
   computeAddProject,
   computeRemoveAgent,
@@ -17,6 +19,7 @@ export {
   computeSetInboxWorkingOthersCollapsed,
   computeSetInboxWorkingCompact,
   computeSetInboxWorkingScope,
+  computeSetInboxWorkingShowInSidebar,
   computeSetSectionVisible,
   computeSetTopItemVisible,
   getV1FirstChatByAgent,

@@ -1176,7 +1176,7 @@ export function AgentTranscriptDialog({
         <DialogTitle className="sr-only">{t(($) => $.transcript.dialog_title)}</DialogTitle>
 
         {/* ── Layer 1: Compact unified header ─────────────────────────── */}
-        <header className="flex shrink-0 items-center gap-2.5 border-b border-border px-4 py-2.5">
+        <header className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
           <div className="flex min-w-0 shrink-0 items-center gap-2">
             {task.agent_id ? (
               <ActorAvatar actorType="agent" actorId={task.agent_id} size="sm" enableHoverCard />
@@ -1377,7 +1377,7 @@ export function AgentTranscriptDialog({
         {/* ── Layer 2: 3-cell summary stats strip ─────────────────────── */}
         <dl className="grid shrink-0 grid-cols-1 divide-y divide-border border-b border-border sm:grid-cols-[1fr_1.15fr_1.35fr] sm:divide-x sm:divide-y-0">
           {/* Cell 1: Duration + model/tools split */}
-          <div className="min-w-0 px-4 py-2.5 sm:px-5">
+          <div className="min-w-0 px-4 py-3 sm:px-5">
             <dt className="text-micro font-medium text-muted-foreground">
               {t(($) => $.transcript.stat_duration)}
             </dt>
@@ -1401,7 +1401,7 @@ export function AgentTranscriptDialog({
 
           {/* Cell 2: Cost & tokens */}
           <div
-            className="min-w-0 px-4 py-2.5 sm:px-5"
+            className="min-w-0 px-4 py-3 sm:px-5"
             title={usage ? t(($) => $.transcript.usage_chip_title) : undefined}
           >
             <dt className="text-micro font-medium text-muted-foreground">
@@ -1433,7 +1433,7 @@ export function AgentTranscriptDialog({
           </div>
 
           {/* Cell 3: Slowest step (one-click jump & expand) */}
-          <div className="min-w-0 px-4 py-2.5 sm:px-5">
+          <div className="min-w-0 px-4 py-3 sm:px-5">
             <dt className="text-micro font-medium text-muted-foreground">
               {t(($) => $.transcript.stat_slowest)}
             </dt>
@@ -1484,7 +1484,7 @@ export function AgentTranscriptDialog({
           </label>
 
           {hasInlineOutcome && (
-            <div className="hidden min-w-0 flex-1 items-center gap-2.5 overflow-hidden text-caption text-muted-foreground md:flex">
+            <div className="hidden min-w-0 flex-1 items-center gap-2 overflow-hidden text-caption text-muted-foreground md:flex">
               {outcome && outcome.paths.length > 0 && (
                 <span
                   className="inline-flex shrink-0 items-center gap-1.5"
@@ -1855,7 +1855,7 @@ function SteerRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: 
   return (
     <div
       data-steer-comment={row.steer.id}
-      className="relative z-10 flex items-start gap-2.5 bg-surface px-4 py-3"
+      className="relative z-10 flex items-start gap-2 bg-surface px-4 py-3"
     >
       <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
       <MessageSquare aria-hidden className="mt-1 h-3 w-3 shrink-0 text-muted-foreground" />
@@ -2024,7 +2024,7 @@ function ProseRow({
   streamingProseSeq,
 }: TranscriptRowProps & { row: TraceMessageStep }) {
   return (
-    <div className="group flex items-start gap-2.5 bg-surface px-4 py-3">
+    <div className="group flex items-start gap-2 bg-surface px-4 py-3">
       <span aria-hidden className="mt-1 w-0.5 self-stretch rounded-full bg-success" />
       <StepIcon step={row} className="mt-1 h-3 w-3 shrink-0 text-success" />
       <div className="min-w-0 flex-1 pr-2">
