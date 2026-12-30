@@ -43,7 +43,7 @@ type workflowTaskModel struct {
 }
 
 // workflowAccess reads MULTICA_ZBS_WORKFLOW_USERS. An entry "<user>" sees every
-// workflow project; "<user>:<project>|<project>" only reads the listed ones.
+// workflow project; "<user>:<project>|<project>" is limited to the listed ones.
 // Unset means nobody.
 func workflowAccess(user string) (projects []string, all bool) {
 	for _, entry := range strings.Split(os.Getenv("MULTICA_ZBS_WORKFLOW_USERS"), ",") {
@@ -163,10 +163,9 @@ func (h *Handler) GetWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	member, _ := middleware.MemberFromContext(r.Context())
-	_, all := workflowAccess(r.Header.Get("X-User-ID"))
 	handler.WriteJSON(w, http.StatusOK, map[string]any{
 		"versions": versions,
-		"can_edit": all && handler.IsWorkspaceAdmin(member.Role),
+		"can_edit": handler.IsWorkspaceAdmin(member.Role),
 	})
 }
 
@@ -179,10 +178,6 @@ func (h *Handler) SaveWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	user, ok := handler.RequireUserID(w, r)
 	if !ok {
-		return
-	}
-	if _, all := workflowAccess(user); !all {
-		handler.WriteError(w, http.StatusForbidden, "you can only view this workflow")
 		return
 	}
 	var req struct {
