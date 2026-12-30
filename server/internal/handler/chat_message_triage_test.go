@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -56,7 +57,8 @@ func TestChatMessageTriage_FlagIsSeparateFromHandled(t *testing.T) {
 	}
 	agentID := createHandlerTestAgent(t, "TriageAgent", []byte("[]"))
 	sessionID := createHandlerTestChatSession(t, agentID)
-	messageID := insertTriageTestMessage(t, sessionID, "assistant", "can you check the logs?")
+	preview := strings.Repeat("a", 512)
+	messageID := insertTriageTestMessage(t, sessionID, "assistant", " \n"+preview+"unreturned remainder")
 
 	// Flag.
 	w := httptest.NewRecorder()
@@ -88,6 +90,10 @@ func TestChatMessageTriage_FlagIsSeparateFromHandled(t *testing.T) {
 		t.Fatalf("list after flag = %+v, want exactly this message open", list)
 	}
 
+	if list.States[0].ReplyPreview != preview {
+		t.Fatalf("list preview = %q, want first 512 characters after leading whitespace", list.States[0].ReplyPreview)
+	}
+
 	// Handling it discharges the obligation — it must not leave the flag set,
 	// or the reply would count as both outstanding and done.
 	w = httptest.NewRecorder()
@@ -111,8 +117,8 @@ func TestChatMessageTriage_FlagIsSeparateFromHandled(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &afterHandle); err != nil {
 		t.Fatalf("decode list response: %v", err)
 	}
-	if afterHandle.OpenCount != 0 {
-		t.Fatalf("open count after handle = %d, want 0", afterHandle.OpenCount)
+	if afterHandle.OpenCount != 0 || len(afterHandle.States) != 1 || afterHandle.States[0].ReplyPreview != "" {
+		t.Fatalf("list after handle = %+v, want no open replies or previews", afterHandle)
 	}
 }
 

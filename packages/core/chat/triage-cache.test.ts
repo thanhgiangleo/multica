@@ -138,6 +138,19 @@ describe("writeTriageStateFromPayload", () => {
     expect(qc.getQueryData(chatKeys.triage("s1"))).toEqual(next);
   });
 
+  it("preserves a cached preview when a realtime decision has no preview", () => {
+    const qc = new QueryClient();
+    qc.setQueryData<ChatMessageTriageList>(chatKeys.triage("s1"), {
+      states: [state("m1", { reply_preview: "Older reply" })],
+      open_count: 1,
+    });
+
+    const next = writeTriageStateFromPayload(qc, "s1", state("m1", { revision: 2 }));
+
+    expect(next.states[0]?.reply_preview).toBe("Older reply");
+    expect(next.states[0]?.revision).toBe(2);
+  });
+
   it("recomputes the count from the rows", () => {
     const qc = new QueryClient();
     qc.setQueryData<ChatMessageTriageList>(chatKeys.triage("s1"), {

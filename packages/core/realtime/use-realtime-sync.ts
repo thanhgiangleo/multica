@@ -2753,7 +2753,8 @@ export function useRealtimeSync(
     //
     // Patched inline rather than invalidated: this fires on every flag/handle
     // tap, and a refetch per tap would re-read a list that this frame already
-    // describes. `bulk_cleared` names no message, so that case refetches.
+    // describes. Bulk clears and newly flagged replies without a cached
+    // preview need a fresh list.
     const unsubChatMessageTriage = ws.on("chat:message_triage", (p) => {
       const payload = p as ChatMessageTriagePayload;
       chatWsLogger.info("chat:message_triage (global)", payload);
@@ -2782,6 +2783,10 @@ export function useRealtimeSync(
         revision: payload.revision ?? 0,
       });
       syncSessionOpenCount(qc, wsId, sessionId, next.open_count);
+      if (payload.flagged && !payload.handled &&
+        !next.states.find((state) => state.chat_message_id === payload.chat_message_id)?.reply_preview) {
+        void qc.invalidateQueries({ queryKey: chatKeys.triage(sessionId) });
+      }
     });
 
     const unsubChatSessionCreated = ws.on("chat:session_created", (p) => {

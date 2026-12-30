@@ -20,7 +20,7 @@ import {
 } from "@multica/ui/components/ui/popover";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { Check, ChevronDown, Flag } from "@multica/ui/icons";
-import type { ChatMessage, ChatMessageTriageState } from "@multica/core/types";
+import type { ChatMessageTriageState } from "@multica/core/types";
 import { chatMessageTriageOptions } from "@multica/core/chat/queries";
 import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
 import {
@@ -420,12 +420,10 @@ export function TriageActions({
  * One-line preview of the reply a queue row points at.
  *
  * Whitespace is folded so a multi-paragraph answer stays one row; the queue is
- * a pointer, not a reader. A reply outside the loaded pages still gets a row:
- * the provider loads the intervening history when the reader picks it, so the
- * snippet is only a preview and the click is what resolves it.
+ * a pointer, not a reader. The server preview covers unloaded history.
  */
-function triageSnippet(message: ChatMessage | undefined, fallback: string): string {
-  const text = message?.content.replace(/\s+/g, " ").trim() ?? "";
+function triageSnippet(content: string | undefined, fallback: string): string {
+  const text = content?.replace(/\s+/g, " ").trim() ?? "";
   if (!text) return fallback;
   return text.length > 90 ? `${text.slice(0, 90)}…` : text;
 }
@@ -528,7 +526,7 @@ export function ChatTriageBar({ sessionId, source }: {
                   className="flex w-full flex-col gap-0.5 rounded-sm px-2 py-1.5 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-hidden"
                 >
                   <span className="truncate text-label text-foreground">
-                    {triageSnippet(message, t(($) => $.window.triage_list_unknown))}
+                    {triageSnippet(message?.content || state.reply_preview, t(($) => $.window.triage_list_unknown))}
                   </span>
                   {at ? (
                     <span className="text-caption text-muted-foreground">{at}</span>

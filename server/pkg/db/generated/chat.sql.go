@@ -357,28 +357,6 @@ func (q *Queries) CountOpenChatMessageStatesByCreator(ctx context.Context, arg C
 	return items, nil
 }
 
-const countOpenChatMessageStatesBySession = `-- name: CountOpenChatMessageStatesBySession :one
-SELECT count(*)::int AS open_count
-FROM chat_message_user_state
-WHERE user_id = $1 AND chat_session_id = $2
-  AND flagged_at IS NOT NULL AND handled_at IS NULL
-`
-
-type CountOpenChatMessageStatesBySessionParams struct {
-	UserID        pgtype.UUID `json:"user_id"`
-	ChatSessionID pgtype.UUID `json:"chat_session_id"`
-}
-
-// Outstanding count for one session — the chat header chip and the thread-list
-// badge. Mirrors the partial index so this stays an index-only scan on open
-// items regardless of how much decided history the reader accumulates.
-func (q *Queries) CountOpenChatMessageStatesBySession(ctx context.Context, arg CountOpenChatMessageStatesBySessionParams) (int32, error) {
-	row := q.db.QueryRow(ctx, countOpenChatMessageStatesBySession, arg.UserID, arg.ChatSessionID)
-	var open_count int32
-	err := row.Scan(&open_count)
-	return open_count, err
-}
-
 const createChatDraftRestore = `-- name: CreateChatDraftRestore :one
 INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids, created_at, quoted_message_id)
 VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now()), $7::uuid)
@@ -3054,6 +3032,56 @@ func (q *Queries) ListChatMessageStatesBySession(ctx context.Context, arg ListCh
 			&i.HandledAt,
 			&i.Revision,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatMessageStatesWithPreviews = `-- name: ListChatMessageStatesWithPreviews :many
+SELECT state.chat_message_id, state.user_id, state.workspace_id, state.chat_session_id, state.flagged_at, state.handled_at, state.revision, state.updated_at, COALESCE(left(ltrim(message.content, E' \t\r\n'), 512), '')::text AS reply_preview
+FROM chat_message_user_state state
+LEFT JOIN chat_message message ON message.id = state.chat_message_id
+  AND message.chat_session_id = state.chat_session_id
+  AND state.flagged_at IS NOT NULL AND state.handled_at IS NULL
+WHERE state.user_id = $1 AND state.chat_session_id = $2
+`
+
+type ListChatMessageStatesWithPreviewsParams struct {
+	UserID        pgtype.UUID `json:"user_id"`
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+}
+
+type ListChatMessageStatesWithPreviewsRow struct {
+	ChatMessageUserState ChatMessageUserState `json:"chat_message_user_state"`
+	ReplyPreview         string               `json:"reply_preview"`
+}
+
+// Return bounded previews for outstanding replies without reading transcript pages.
+func (q *Queries) ListChatMessageStatesWithPreviews(ctx context.Context, arg ListChatMessageStatesWithPreviewsParams) ([]ListChatMessageStatesWithPreviewsRow, error) {
+	rows, err := q.db.Query(ctx, listChatMessageStatesWithPreviews, arg.UserID, arg.ChatSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatMessageStatesWithPreviewsRow{}
+	for rows.Next() {
+		var i ListChatMessageStatesWithPreviewsRow
+		if err := rows.Scan(
+			&i.ChatMessageUserState.ChatMessageID,
+			&i.ChatMessageUserState.UserID,
+			&i.ChatMessageUserState.WorkspaceID,
+			&i.ChatMessageUserState.ChatSessionID,
+			&i.ChatMessageUserState.FlaggedAt,
+			&i.ChatMessageUserState.HandledAt,
+			&i.ChatMessageUserState.Revision,
+			&i.ChatMessageUserState.UpdatedAt,
+			&i.ReplyPreview,
 		); err != nil {
 			return nil, err
 		}
