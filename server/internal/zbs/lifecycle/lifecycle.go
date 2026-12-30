@@ -73,7 +73,7 @@ type Execer interface {
 // DeleteWorkspaceData removes fork rows that have no foreign key to the
 // workspace. It must run in the workspace deletion transaction.
 func DeleteWorkspaceData(ctx context.Context, tx Execer, workspaceID pgtype.UUID) error {
-	for _, table := range []string{"zbs_zalo_update_inbox", "zbs_agent_connection_request"} {
+	for _, table := range []string{"zbs_zalo_update_inbox", "zbs_agent_connection_request", "zbs_workflow_version", "zbs_task_model"} {
 		if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE workspace_id = $1", workspaceID); err != nil {
 			return err
 		}

@@ -15,7 +15,9 @@
     "settings": "Настройки",
     "views": "Представления",
     "docs": "Документы",
-    "terminal": "Терминал"
+    "terminal": "Терминал",
+    "monitor": "VPN",
+    "flow": "Flow"
   },
   "tab": {
     "issue": "Задача",
@@ -99,7 +101,9 @@
     "workspace_meta_many": "{{slug}} · {{count}} участников",
     "workspace_meta_other": "{{slug}} · {{count}} участника",
     "docs": "Доки",
-    "terminal": "Терминал"
+    "terminal": "Терминал",
+    "monitor": "VPN",
+    "flow": "Flow"
   },
   "bottom_bar": {
     "label": "Строка состояния",

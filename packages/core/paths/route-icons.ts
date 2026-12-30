@@ -59,6 +59,8 @@ export type NavLabelKey =
   | "usage"
   | "runtimes"
   | "terminal"
+  | "monitor"
+  | "flow"
   | "docs"
   | "skills"
   | "apps"
@@ -78,6 +80,8 @@ export type WorkspacePageKey =
   | "usage"
   | "runtimes"
   | "terminal"
+  | "monitor"
+  | "flow"
   | "docs"
   | "skills"
   | "apps"
@@ -109,6 +113,8 @@ export const WORKSPACE_PAGES: Record<WorkspacePageKey, WorkspacePage> = {
   usage: { segment: "usage", icon: "BarChart3", navKey: "usage" },
   runtimes: { segment: "runtimes", icon: "Monitor", navKey: "runtimes" },
   terminal: { segment: "terminal", icon: "SquareTerminal", navKey: "terminal" },
+  monitor: { segment: "monitor", icon: "Server", navKey: "monitor" },
+  flow: { segment: "flow", icon: "Layers", navKey: "flow" },
   docs: { segment: "docs", icon: "FileText", navKey: "docs" },
   skills: { segment: "skills", icon: "BookOpenText", navKey: "skills" },
   apps: { segment: "apps", icon: "Plug", navKey: "apps" },

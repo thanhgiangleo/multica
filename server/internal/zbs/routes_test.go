@@ -21,6 +21,11 @@ func TestRegisterForkRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, route := range []string{
+		"GET /zbs/vpn-monitor",
+		"GET /zbs/workflows",
+		"GET /zbs/workflows/{projectId}",
+		"GET /zbs/issues/{issueId}/task-models",
+		"PUT /zbs/workflows/{projectId}",
 		"GET /telegram/installations/{installationId}/guest-invites",
 		"POST /telegram/installations/{installationId}/guest-invites",
 		"DELETE /telegram/installations/{installationId}/guest-invites/{inviteId}",
@@ -56,6 +61,7 @@ func TestRegisterGuardsGuestRoutesWithHumanActor(t *testing.T) {
 	})
 	const id = "00000000-0000-0000-0000-000000000001"
 	routes := []struct{ method, path string }{
+		{http.MethodGet, "/zbs/vpn-monitor"},
 		{http.MethodGet, "/telegram/installations/" + id + "/guest-invites"},
 		{http.MethodPost, "/telegram/installations/" + id + "/guest-invites"},
 		{http.MethodDelete, "/telegram/installations/" + id + "/guest-invites/" + id},

@@ -33,6 +33,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"zbs_zalo_update_inbox":               workspaceDelete,
 	"zbs_agent_connection_request":        workspaceDelete,
 	"schema_migrations_zbs":               workspaceDeleteKeep,
+	"zbs_workflow_version":                workspaceDelete,
+	"zbs_task_model":                      workspaceDelete,
 	"storage_cleanup_preview":            workspaceDelete,
 	"storage_cleanup_preview_attachment": workspaceDelete,
 	"qoder_session_cleanup":              workspaceDelete,

@@ -1,0 +1,17 @@
+# Replace HOST and PREFIX; the token file holds this machine's own token (mode 0600).
+[Unit]
+Description=VPN heartbeat
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/zbs-heartbeat HOST 443 ${CREDENTIALS_DIRECTORY}/token PREFIX
+LoadCredential=token:/etc/zbs-heartbeat.token
+DynamicUser=yes
+Restart=always
+RestartSec=5
+MemoryMax=32M
+CPUQuota=5%
+
+[Install]
+WantedBy=multi-user.target

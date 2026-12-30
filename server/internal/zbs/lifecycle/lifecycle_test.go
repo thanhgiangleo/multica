@@ -90,8 +90,10 @@ func TestDeleteWorkspaceData(t *testing.T) {
 	want := []string{
 		"DELETE FROM zbs_zalo_update_inbox WHERE workspace_id = $1",
 		"DELETE FROM zbs_agent_connection_request WHERE workspace_id = $1",
+		"DELETE FROM zbs_workflow_version WHERE workspace_id = $1",
+		"DELETE FROM zbs_task_model WHERE workspace_id = $1",
 	}
-	if !reflect.DeepEqual(f.sql, want) || !reflect.DeepEqual(f.args, [][]any{{uuid(1)}, {uuid(1)}}) {
+	if !reflect.DeepEqual(f.sql, want) || !reflect.DeepEqual(f.args, [][]any{{uuid(1)}, {uuid(1)}, {uuid(1)}, {uuid(1)}}) {
 		t.Fatalf("Exec(%q, %#v)", f.sql, f.args)
 	}
 }

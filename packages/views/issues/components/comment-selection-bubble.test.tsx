@@ -65,6 +65,40 @@ describe("annotation marker layout", () => {
 
 
 describe("annotation editor layout", () => {
+  it("keeps the note focused above the mobile keyboard when its quote is clipped", async () => {
+    const viewport = new EventTarget();
+    const geometry = { width: 390, height: 768, offsetTop: 0, offsetLeft: 0, scale: 1 };
+    for (const key of Object.keys(geometry) as (keyof typeof geometry)[]) {
+      Object.defineProperty(viewport, key, { get: () => geometry[key] });
+    }
+    vi.stubGlobal("visualViewport", viewport);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(80);
+    const source = document.createElement("div");
+    source.textContent = "Selected text below the visible viewport";
+    document.body.append(source);
+    const range = document.createRange();
+    range.selectNodeContents(source);
+    range.getBoundingClientRect = () => new DOMRect(40, 620, 120, 20);
+    const view = render(<CommentSelectionBubble range={range} source={source} owner="test" keepVisibleWhenDetached>
+      <textarea aria-label="Annotation note" />
+    </CommentSelectionBubble>);
+    try {
+      const input = await screen.findByRole("textbox", { name: "Annotation note" });
+      const overlay = input.parentElement!;
+      input.focus();
+      geometry.height = 300;
+      geometry.offsetTop = 60;
+      viewport.dispatchEvent(new Event("resize"));
+      await waitFor(() => {
+        expect(input).toBeVisible();
+        expect(parseFloat(overlay.style.top)).toBeGreaterThanOrEqual(68);
+        expect(parseFloat(overlay.style.top) + 80).toBeLessThanOrEqual(352);
+      });
+      expect(input).toHaveFocus();
+    } finally { view.unmount(); source.remove(); vi.unstubAllGlobals(); }
+  });
+
   it("keeps the portaled editor inside its source scroll panel", async () => {
     const panel = document.createElement("div");
     panel.style.cssText = "position: relative; overflow: auto; width: 500px; height: 700px;";
