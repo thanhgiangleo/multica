@@ -287,6 +287,7 @@ type Handler struct {
 	HeartbeatScheduler HeartbeatScheduler
 	Storage            storage.Storage
 	chatUploads        *chatUploadStore
+	chatUploadRoute    *chatUploadRoute
 	CFSigner           *auth.CloudFrontSigner
 	Analytics          analytics.Client
 	// DaemonPendingWork pushes "heartbeat now" hints for queued

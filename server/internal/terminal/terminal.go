@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -115,6 +116,23 @@ type Service struct {
 	tickets map[string]ticket
 	active  map[string]struct{} // "workspace|user" with a live session
 	now     func() time.Time
+	// shared replaces the maps above when several API instances run: a ticket
+	// minted on one is redeemed on another.
+	shared redis.UniversalClient
+}
+
+const (
+	ticketKey  = "zbs:terminal:ticket:"
+	sessionKey = "zbs:terminal:session:"
+	sessionTTL = time.Minute
+)
+
+// Share keeps tickets and the one-session-per-user limit in Redis.
+func (s *Service) Share(rdb redis.UniversalClient) { s.shared = rdb }
+
+type sharedTicket struct {
+	UserID      string `json:"user_id"`
+	WorkspaceID string `json:"workspace_id"`
 }
 
 func NewService(cfg Config, checkOrigin func(*http.Request) bool) *Service {
@@ -140,6 +158,15 @@ func (s *Service) IssueTicket(userID, workspaceID string) (string, error) {
 		return "", err
 	}
 	id := base64.RawURLEncoding.EncodeToString(buf)
+	if s.shared != nil {
+		data, err := json.Marshal(sharedTicket{userID, workspaceID})
+		if err != nil {
+			return "", err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		return id, s.shared.Set(ctx, ticketKey+id, data, ticketTTL).Err()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -153,6 +180,16 @@ func (s *Service) IssueTicket(userID, workspaceID string) (string, error) {
 }
 
 func (s *Service) redeem(id, workspaceID string) (ticket, bool) {
+	if s.shared != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		var t sharedTicket
+		data, err := s.shared.GetDel(ctx, ticketKey+id).Bytes() // single use
+		if err != nil || json.Unmarshal(data, &t) != nil || t.WorkspaceID != workspaceID {
+			return ticket{}, false
+		}
+		return ticket{userID: t.UserID, workspaceID: t.WorkspaceID}, true
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t, ok := s.tickets[id]
@@ -163,20 +200,45 @@ func (s *Service) redeem(id, workspaceID string) (ticket, bool) {
 	return t, true
 }
 
-func (s *Service) acquire(key string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, busy := s.active[key]; busy {
-		return false
+// acquire reserves the user's only session; call the result to free it.
+func (s *Service) acquire(key string) (func(), bool) {
+	if s.shared == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, busy := s.active[key]; busy {
+			return nil, false
+		}
+		s.active[key] = struct{}{}
+		return func() {
+			s.mu.Lock()
+			delete(s.active, key)
+			s.mu.Unlock()
+		}, true
 	}
-	s.active[key] = struct{}{}
-	return true
-}
-
-func (s *Service) release(key string) {
-	s.mu.Lock()
-	delete(s.active, key)
-	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if ok, err := s.shared.SetNX(ctx, sessionKey+key, 1, sessionTTL).Result(); err != nil || !ok {
+		return nil, false
+	}
+	// The key is renewed while the session lives, so a killed instance frees
+	// it after sessionTTL.
+	done := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(sessionTTL / 3)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				s.shared.Expire(context.Background(), sessionKey+key, sessionTTL)
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		s.shared.Del(context.Background(), sessionKey+key)
+	}, true
 }
 
 func (s *Service) sshConfig() (*ssh.ClientConfig, error) {
@@ -218,11 +280,12 @@ func (s *Service) HandleWebSocket(w http.ResponseWriter, r *http.Request, worksp
 		return
 	}
 	key := workspaceID + "|" + t.userID
-	if !s.acquire(key) {
+	release, free := s.acquire(key)
+	if !free {
 		http.Error(w, `{"error":"a terminal session is already open"}`, http.StatusConflict)
 		return
 	}
-	defer s.release(key)
+	defer release()
 
 	up := websocket.Upgrader{CheckOrigin: s.checkOrign}
 	conn, err := up.Upgrade(w, r, nil)

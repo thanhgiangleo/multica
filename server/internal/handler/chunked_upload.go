@@ -22,7 +22,7 @@ import (
 )
 
 // Chunking keeps each request below the edge proxy's body limit. Staging is
-// process-local, so all requests for an upload must reach the same backend.
+// process-local; zbs_chat_upload_route.go forwards requests to the owner.
 const (
 	maxChatAttachmentSize = 500 << 20
 	chatUploadChunkSize   = 8 << 20
@@ -167,12 +167,22 @@ func (h *Handler) InitChunkedUpload(w http.ResponseWriter, r *http.Request) {
 		defer u.mu.Unlock()
 		s.finish(id, u)
 	})
+	if err := h.publishChatUpload(r.Context(), id); err != nil {
+		slog.Error("publish chat upload", "error", err)
+		u.timer.Stop()
+		_ = file.Close()
+		writeError(w, http.StatusInternalServerError, "upload failed")
+		return
+	}
 	s.uploads[id] = u
 	writeJSON(w, http.StatusCreated, map[string]string{"upload_id": id})
 }
 
 // withChatUpload serializes writes, completion and cleanup on the staging file.
 func (h *Handler) withChatUpload(w http.ResponseWriter, r *http.Request, f func(string, *chatUpload)) {
+	if h.forwardChatUpload(w, r) {
+		return
+	}
 	user, workspace, ok := h.chatUploadScope(w, r)
 	if !ok {
 		return
