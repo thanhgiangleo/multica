@@ -35,8 +35,13 @@ export function CommentSelectionBubble({ range, source, children, owner, markerR
     let revision = 0;
     const update = () => {
       const currentRevision = ++revision;
+      const viewport = window.visualViewport;
+      // The soft keyboard can clip the quote while the user is typing. Keep
+      // the open note in the visual viewport rather than hiding it with the quote.
+      const fitVisualViewport = !!(keepVisibleWhenDetached && viewport && viewport.scale === 1 &&
+        viewport.height < document.documentElement.clientHeight);
       // Keep an open note recoverable if realtime removes or replaces its source.
-      if (keepVisibleWhenDetached && (!source.isConnected || !range.startContainer.isConnected)) return;
+      if (!fitVisualViewport && keepVisibleWhenDetached && (!source.isConnected || !range.startContainer.isConnected)) return;
       // Keep visibility tied to the real quote, not a zero-width point outside
       // the scroll container. Markers move horizontally but never clamp/flip
       // vertically: doing so piles unrelated annotations at the viewport edge.
@@ -58,11 +63,15 @@ export function CommentSelectionBubble({ range, source, children, owner, markerR
             };
           }),
           shift({ padding: 8, mainAxis: false, crossAxis: true }), hide(),
+        ] : fitVisualViewport ? [
+          offset(8),
+          flip({ padding: 8, boundary: [] }),
+          shift({ padding: 8, boundary: [], crossAxis: true }),
         ] : [offset(8), flip({ padding: 8, altBoundary: true }), shift({ padding: 8, altBoundary: true }), hide()],
       }).then(({ x, y, middlewareData }) => {
         if (!active || currentRevision !== revision || !element.isConnected) return;
         const rect = range.getBoundingClientRect();
-        const isVisible = !(!source.isConnected || !range.startContainer.isConnected ||
+        const isVisible = fitVisualViewport || !(!source.isConnected || !range.startContainer.isConnected ||
           (rect.width === 0 && rect.height === 0) || middlewareData.hide?.referenceHidden);
         const becameVisible = isVisible && !wasVisibleRef.current;
         wasVisibleRef.current = isVisible;
