@@ -237,7 +237,7 @@ describe("session-level triage", () => {
   });
 
   it("loads older pages before jumping to a reply outside the loaded window", async () => {
-    queryData.current = { states: [{ ...flaggedRow(), chat_message_id: "m1" }], open_count: 1 };
+    queryData.current = { states: [{ ...flaggedRow(), chat_message_id: "m1", reply_preview: "Older\n reply" }], open_count: 1 };
     const newer = {
       messages: [reply("m3", "Newest reply")],
       limit: 50,
@@ -267,7 +267,9 @@ describe("session-level triage", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: /reply is marked as needing action/ }));
-    fireEvent.click(screen.getByText(enChat.window.triage_list_unknown));
+    const row = screen.getByRole("button", { name: /^Older reply/ });
+    expect(messagesQuery.fetchNextPage).not.toHaveBeenCalled();
+    fireEvent.click(row);
 
     await waitFor(() => expect(screen.getByTestId("target")).toHaveTextContent("m1"));
     expect(messagesQuery.fetchNextPage).toHaveBeenCalledTimes(1);

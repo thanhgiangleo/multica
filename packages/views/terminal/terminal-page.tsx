@@ -22,13 +22,13 @@ export function TerminalPage() {
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader>
         <SquareTerminal aria-hidden="true" className="size-4 text-muted-foreground" />
-        <h1 className="text-sm font-medium">{tNav(($) => $.nav.terminal)}</h1>
+        <h1 className="text-body font-medium">{tNav(($) => $.nav.terminal)}</h1>
       </PageHeader>
       <div className="min-h-0 flex-1 overflow-auto p-4">
         {allowed ? (
           <TerminalTab key={workspace?.id} />
         ) : isLoading ? null : (
-          <p role="alert" className="text-sm text-muted-foreground">
+          <p role="alert" className="text-body text-muted-foreground">
             {t(($) => $.terminal_live.owner_only)}
           </p>
         )}

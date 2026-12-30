@@ -426,8 +426,10 @@ export function AppRail({
   const setOrder = useRailOrderStore((s) => s.setOrder);
   // The terminal is owner-only; the server enforces it, this hides the entry.
   // The fork's VPN monitor likewise answers only its configured viewer.
-  const monitorAvailable = useVPNMonitorAvailable(guest ? undefined : wsId);
-  const flowAvailable = useWorkflowAvailable(guest ? undefined : wsId);
+  // Ask only once the role is known: a guest is refused both.
+  const memberWsId = role && !guest ? wsId : undefined;
+  const monitorAvailable = useVPNMonitorAvailable(memberWsId);
+  const flowAvailable = useWorkflowAvailable(memberWsId);
   const order = useMemo(
     () => resolveRailOrder(savedOrder).filter(
       (id) => (id !== "terminal" || role === "owner") && (id !== "monitor" || monitorAvailable) &&

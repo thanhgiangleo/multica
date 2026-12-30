@@ -115,6 +115,7 @@ export interface ChatMessageTriageState {
   handled: boolean;
   flagged_at?: string;
   handled_at?: string;
+  reply_preview?: string;
   revision: number;
 }
 

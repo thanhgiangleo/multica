@@ -46,6 +46,7 @@ export function applyTriagePatch(
     handled: patch.handled ?? existing?.handled ?? false,
     flagged_at: (patch.flagged ?? existing?.flagged) ? existing?.flagged_at : undefined,
     handled_at: (patch.handled ?? existing?.handled) ? existing?.handled_at : undefined,
+    reply_preview: existing?.reply_preview,
     // Local bumps are placeholders; the server response overwrites this. The
     // value only has to change so anything keyed on it re-renders.
     revision: (existing?.revision ?? 0) + 1,
@@ -85,7 +86,7 @@ export function writeTriageStateFromPayload(
     // persisted ones, so overwrite the row with the authoritative values
     // instead of keeping the optimistic placeholders.
     const states = result.states.map((s) =>
-      s.chat_message_id === state.chat_message_id ? state : s,
+      s.chat_message_id === state.chat_message_id ? { ...s, ...state } : s,
     );
     result = { states, open_count: countOpenTriageStates(states) };
     return result;

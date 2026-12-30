@@ -128,7 +128,7 @@ export function ChatUsageWidget({ compact = false }: { compact?: boolean }) {
               className={cn(
                 "rounded-md px-2 py-0.5 text-caption font-medium transition-colors",
                 selected
-                  ? "bg-background text-foreground shadow-sm"
+                  ? "bg-background text-foreground shadow-surface"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >

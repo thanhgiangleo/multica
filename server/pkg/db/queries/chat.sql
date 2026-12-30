@@ -2721,14 +2721,14 @@ WHERE chat_message_id = $1 AND user_id = $2;
 SELECT * FROM chat_message_user_state
 WHERE user_id = $1 AND chat_session_id = $2;
 
--- name: CountOpenChatMessageStatesBySession :one
--- Outstanding count for one session — the chat header chip and the thread-list
--- badge. Mirrors the partial index so this stays an index-only scan on open
--- items regardless of how much decided history the reader accumulates.
-SELECT count(*)::int AS open_count
-FROM chat_message_user_state
-WHERE user_id = $1 AND chat_session_id = $2
-  AND flagged_at IS NOT NULL AND handled_at IS NULL;
+-- name: ListChatMessageStatesWithPreviews :many
+-- Return bounded previews for outstanding replies without reading transcript pages.
+SELECT sqlc.embed(state), COALESCE(left(ltrim(message.content, E' \t\r\n'), 512), '')::text AS reply_preview
+FROM chat_message_user_state state
+LEFT JOIN chat_message message ON message.id = state.chat_message_id
+  AND message.chat_session_id = state.chat_session_id
+  AND state.flagged_at IS NOT NULL AND state.handled_at IS NULL
+WHERE state.user_id = $1 AND state.chat_session_id = $2;
 
 -- name: CountOpenChatMessageStatesByCreator :many
 -- Outstanding counts for every session the caller owns in a workspace, in one

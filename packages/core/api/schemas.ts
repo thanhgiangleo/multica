@@ -1323,6 +1323,7 @@ export const ChatMessageTriageStateSchema = z.object({
   handled: z.boolean().catch(false).default(false),
   flagged_at: z.string().optional(),
   handled_at: z.string().optional(),
+  reply_preview: z.string().optional().catch(undefined),
   revision: z.number().catch(0).default(0),
 }).loose();
 

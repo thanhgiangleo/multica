@@ -44,6 +44,7 @@ type ChatMessageTriageResponse struct {
 	FlaggedAt     *string `json:"flagged_at,omitempty"`
 	HandledAt     *string `json:"handled_at,omitempty"`
 	Revision      int64   `json:"revision"`
+	ReplyPreview  string  `json:"reply_preview,omitempty"`
 }
 
 // ChatMessageTriageListResponse carries every decision the caller has recorded
@@ -296,7 +297,7 @@ func (h *Handler) ListChatMessageTriage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	rows, err := h.Queries.ListChatMessageStatesBySession(r.Context(), db.ListChatMessageStatesBySessionParams{
+	rows, err := h.Queries.ListChatMessageStatesWithPreviews(r.Context(), db.ListChatMessageStatesWithPreviewsParams{
 		UserID:        parseUUID(userID),
 		ChatSessionID: session.ID,
 	})
@@ -304,20 +305,17 @@ func (h *Handler) ListChatMessageTriage(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to list chat message triage")
 		return
 	}
-	openCount, err := h.Queries.CountOpenChatMessageStatesBySession(r.Context(), db.CountOpenChatMessageStatesBySessionParams{
-		UserID:        parseUUID(userID),
-		ChatSessionID: session.ID,
-	})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to count open chat messages")
-		return
-	}
-
+	openCount := 0
 	states := make([]ChatMessageTriageResponse, 0, len(rows))
 	for _, row := range rows {
-		states = append(states, chatMessageUserStateToResponse(row))
+		state := chatMessageUserStateToResponse(row.ChatMessageUserState)
+		if state.Flagged && !state.Handled {
+			openCount++
+			state.ReplyPreview = row.ReplyPreview
+		}
+		states = append(states, state)
 	}
-	writeJSON(w, http.StatusOK, ChatMessageTriageListResponse{States: states, OpenCount: int(openCount)})
+	writeJSON(w, http.StatusOK, ChatMessageTriageListResponse{States: states, OpenCount: openCount})
 }
 
 // HandleAllOpenChatMessages deals with every outstanding reply in the session
