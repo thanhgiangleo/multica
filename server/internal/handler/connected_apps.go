@@ -1411,7 +1411,8 @@ func (h *Handler) ListAppRequests(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		session, serr := h.Queries.GetChatSession(ctx, sessionID)
-		if serr != nil || session.IsProjectChannel || session.WorkspaceID != workspaceID || session.CreatorID != member.UserID {
+		if serr != nil || session.IsProjectChannel || session.WorkspaceID != workspaceID || session.CreatorID != member.UserID ||
+			!h.creatorKeepsChatAccess(r, uuidToString(member.UserID), session) { // zbs: guest history is owner-only
 			writeError(w, http.StatusNotFound, "chat session not found")
 			return
 		}
@@ -1628,6 +1629,10 @@ func (h *Handler) ResumeAfterDecision(ctx context.Context, req db.AppActionReque
 	agent, err := h.Queries.GetAgent(ctx, session.AgentID)
 	if err != nil {
 		return err
+	}
+	// zbs: once a guest has written, only the agent owner may write into the session.
+	if session.HasGuestHistory && agent.OwnerID != actorID {
+		return nil
 	}
 	content := "[Multica] " + strings.TrimSpace(note)
 	sent, err := h.TaskService.SendDirectChatMessage(ctx, session, agent, actorID, content, nil, "member", actorID)
