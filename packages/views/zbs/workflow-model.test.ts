@@ -43,6 +43,12 @@ describe("workflow model", () => {
     expect(waitingOn("cho_duyet_fix", [ask, resumed, note] as never)).toMatchObject({ who: "", what: "", target: "note", approval: true });
   });
 
+  it("does not count a scripted comment from a member account as a person", () => {
+    const comment = (id: string, content: string) => ({ type: "comment", id, actor_type: "member", actor_id: "u", created_at: "2026-01-01T00:00:00Z", content });
+    const events = buildActivity([], [comment("a", "[SRE check 1]\nstill failing"), comment("b", "### ⛔ Blocked"), comment("c", "please retry [SRE]")] as never);
+    expect(events.map((e) => e.kind)).toEqual(["script", "script", "human"]);
+  });
+
   it("flags a run that used a different model than asked", () => {
     const asked = { model: "vendor/model-a" } as never;
     expect(modelMismatch(task("a", "1", "model-b"), asked)).toBe(true);

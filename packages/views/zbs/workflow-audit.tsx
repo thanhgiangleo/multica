@@ -77,7 +77,8 @@ export function WorkflowAudit({ runs, asked, agentName, issueName, now }: {
             <h2 className="text-body font-semibold">{t(($) => $.workflow.audit)} ({runs.length})</h2>
             <Button className="ml-auto" size="sm" variant="outline" disabled={runs.length === 0} onClick={exportCSV}>{t(($) => $.workflow.export)}</Button>
           </div>
-          <div className="overflow-x-auto">
+          {runs.length === 0 && <p className="text-muted-foreground">{t(($) => $.workflow.no_runs)}</p>}
+          <div className={cn("overflow-x-auto", runs.length === 0 && "hidden")}>
             <table className="w-full text-left text-caption">
               <thead className="text-muted-foreground">
                 <tr>
